@@ -1,0 +1,10 @@
+-- expect: accept
+-- covers: 行注释、跨行块注释、块注释夹在语句之间
+
+--[[ block
+comment with "quote" and -- inside ]]
+function main(): int   -- trailing
+  local a = 1;  --[[ inline ]] local b = 2;
+  print(a + b);
+  return 0
+end

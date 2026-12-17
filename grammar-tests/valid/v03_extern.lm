@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: externdef（带库名）、*void 参数
+
+extern fn puts(s: string): int
+extern "user32.dll" fn MessageBoxA(hwnd: *void, text: string, caption: string, flags: int): int
+
+function main(): int
+  puts("hello");
+  local h: *void;
+  MessageBoxA(h, "hi", "Lumen", 0);
+  return 0
+end

@@ -1,0 +1,175 @@
+-- 排序与查找：插入、归并、快排、堆排、二分、top-k
+module sort
+
+  export function s_insert(xs: int[]): int[]
+    local a = copy_of(xs);
+    for i = 1, #a - 1 do
+      local v = a[i];
+      local j = i - 1;
+      while j >= 0 and a[j] > v do
+        a[j + 1] = a[j];
+        j = j - 1;
+      end;
+      a[j + 1] = v;
+    end;
+    return a;
+  end
+
+  export function s_merge(xs: int[]): int[]
+    if #xs <= 1 then
+      return copy_of(xs);
+    end;
+    local mid = #xs / 2;
+    local l = s_merge(slice(xs, 0, mid));
+    local r = s_merge(slice(xs, mid, #xs));
+    local out: int[] = [];
+    local i = 0;
+    local j = 0;
+    while i < #l and j < #r do
+      if l[i] <= r[j] then
+        push(out, l[i]);
+        i = i + 1;
+      else
+        push(out, r[j]);
+        j = j + 1;
+      end;
+    end;
+    while i < #l do
+      push(out, l[i]);
+      i = i + 1;
+    end;
+    while j < #r do
+      push(out, r[j]);
+      j = j + 1;
+    end;
+    return out;
+  end
+
+  export function s_quick(xs: int[]): int[]
+    local a = copy_of(xs);
+    qsort(a, 0, #a - 1);
+    return a;
+  end
+
+  function qsort(a: int[], lo: int, hi: int): void
+    if lo >= hi then
+      return;
+    end;
+    local pivot = a[(lo + hi) / 2];
+    local i = lo;
+    local j = hi;
+    while i <= j do
+      while a[i] < pivot do
+        i = i + 1;
+      end;
+      while a[j] > pivot do
+        j = j - 1;
+      end;
+      if i <= j then
+        local t = a[i];
+        a[i] = a[j];
+        a[j] = t;
+        i = i + 1;
+        j = j - 1;
+      end;
+    end;
+    qsort(a, lo, j);
+    qsort(a, i, hi);
+  end
+
+  export function s_heap(xs: int[]): int[]
+    local a = copy_of(xs);
+    local n = #a;
+    local i = n / 2 - 1;
+    while i >= 0 do
+      sift(a, i, n);
+      i = i - 1;
+    end;
+    local last = n - 1;
+    while last > 0 do
+      local t = a[0];
+      a[0] = a[last];
+      a[last] = t;
+      sift(a, 0, last);
+      last = last - 1;
+    end;
+    return a;
+  end
+
+  function sift(a: int[], i: int, n: int): void
+    while true do
+      local l = i * 2 + 1;
+      local r = l + 1;
+      local big = i;
+      if l < n and a[l] > a[big] then
+        big = l;
+      end;
+      if r < n and a[r] > a[big] then
+        big = r;
+      end;
+      if big == i then
+        return;
+      end;
+      local t = a[i];
+      a[i] = a[big];
+      a[big] = t;
+      i = big;
+    end;
+  end
+
+  export function s_bsearch(xs: int[], v: int): int
+    local lo = 0;
+    local hi = #xs - 1;
+    while lo <= hi do
+      local mid = (lo + hi) / 2;
+      if xs[mid] == v then
+        return mid;
+      end;
+      if xs[mid] < v then
+        lo = mid + 1;
+      else
+        hi = mid - 1;
+      end;
+    end;
+    return 0 - 1;
+  end
+
+  export function s_topk(xs: int[], k: int): int[]
+    local s = s_merge(xs);
+    local out: int[] = [];
+    local i = #s - 1;
+    while i >= 0 and #out < k do
+      push(out, s[i]);
+      i = i - 1;
+    end;
+    return out;
+  end
+
+  export function s_is_sorted(xs: int[]): bool
+    for i = 1, #xs - 1 do
+      if xs[i - 1] > xs[i] then
+        return false;
+      end;
+    end;
+    return true;
+  end
+
+  function copy_of(xs: int[]): int[]
+    local out: int[] = [];
+    for i = 0, #xs - 1 do
+      push(out, xs[i]);
+    end;
+    return out;
+  end
+
+  function slice(xs: int[], a: int, b: int): int[]
+    local out: int[] = [];
+    for i = a, b - 1 do
+      if i >= 0 and i < #xs then
+        push(out, xs[i]);
+      end;
+    end;
+    return out;
+  end
+
+end

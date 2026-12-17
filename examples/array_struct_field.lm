@@ -1,0 +1,17 @@
+-- 结构体字段里放数组，再把结构体装进数组
+type Bucket = struct id: int, xs: int[] end
+
+function main(): int
+  local bs: Bucket[] = [];
+  for i = 0, 2 do
+    local b = Bucket { id = i, xs = [i, i + 1] };
+    push(b.xs, i + 2);
+    push(bs, b)
+  end;
+  local total = 0;
+  for j = 0, #bs - 1 do
+    total = total + #bs[j].xs + bs[j].xs[2]
+  end;
+  print(#bs, total, bs[2].xs[0], bs[2].xs[2]);
+  return 0
+end

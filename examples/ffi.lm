@@ -1,0 +1,39 @@
+-- ffi.lm —— 调用 C 库：数学库要写库名，libc 直接写 extern fn
+--
+-- 语法：extern [库名] fn 名字(参数): 返回类型
+-- 跨 FFI 只允许 int / int32 / int64 / float / bool / string / void
+--
+-- int 在边界上是 64 位。C 原型是 32 位 int 时（strcmp、abs 这类），
+-- 必须写成 int32，否则返回的负数会被读成大正数。
+
+extern "m" fn sqrt(x: float): float
+extern "m" fn pow(x: float, y: float): float
+extern "m" fn floor(x: float): float
+extern fn strlen(s: string): int64
+extern fn strcmp(a: string, b: string): int32
+extern fn abs(x: int32): int32
+extern fn strdup(s: string): string
+
+function sum_sqrt(n: int): float
+  local acc: float = 0.0;
+  local i = 1;
+  while i <= n do
+    acc = acc + sqrt(i);
+    i = i + 1
+  end;
+  return acc
+end
+
+function main(): int
+  print("sqrt(2)", sqrt(2.0));
+  print("pow(2,10)", pow(2.0, 10.0));
+  print("floor(-3.7)", floor(-3.7));
+  print("sum_sqrt(1..4)", sum_sqrt(4));
+  print("strlen", strlen("hello lumen"));
+  print("strcmp(b,a)", strcmp("b", "a"));
+  print("strcmp(a,b)", strcmp("a", "b"));
+  print("abs(-42)", abs(-42));
+  local s = strdup("abc");
+  print("strdup", s .. s);
+  return 0
+end

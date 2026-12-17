@@ -1,0 +1,6 @@
+-- expect: reject(E2001)
+-- covers: export 之后只允许 function
+
+module m
+  export type P = struct x: int end
+end

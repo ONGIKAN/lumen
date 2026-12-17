@@ -1,0 +1,43 @@
+-- 词频统计：映射 + 字符串扫描 + 排序（自举编译器里最常用的模式）
+function is_alpha(c: int): bool
+  if c >= 97 and c <= 122 then
+    return true
+  end;
+  if c >= 65 and c <= 90 then
+    return true
+  end;
+  return false
+end
+
+function main(): int
+  local text = "the quick brown fox jumps over the lazy dog the end";
+  local counts: map[string, int] = {};
+  local i: int = 0;
+  local n = #text;
+  while i < n do
+    local c = text[i];
+    if is_alpha(c) then
+      local j = i;
+      while j < n and is_alpha(text[j]) do
+        j = j + 1
+      end;
+      local w = substr(text, i, j);
+      counts[w] = counts[w] + 1;
+      i = j
+    else
+      i = i + 1
+    end
+  end;
+  print(#counts);
+  print(counts["the"]);
+  print(counts["fox"]);
+  print(counts["cat"]);
+
+  -- 遍历所有键值
+  local total: int = 0;
+  for k, v in counts do
+    total = total + v
+  end;
+  print(total);
+  return 0
+end

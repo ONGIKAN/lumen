@@ -1,0 +1,11 @@
+-- expect: accept
+-- covers: *void 与 *结构体名 两种指针形态
+
+type Node = struct next: *Node, v: int end
+
+function main(): int
+  local p: *void;
+  local n: *Node;
+  print(0);
+  return 0
+end

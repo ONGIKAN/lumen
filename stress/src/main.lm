@@ -1,0 +1,484 @@
+-- tbox：文本工具箱。压测工程入口，子命令式 CLI。
+import "types.lm"
+import "strutil.lm"
+import "glob.lm"
+import "tmpl.lm"
+import "csv.lm"
+import "md.lm"
+import "lru.lm"
+import "log.lm"
+import "cli.lm"
+import "json.lm"
+import "toml.lm"
+import "regex.lm"
+import "date.lm"
+import "diff.lm"
+import "calc.lm"
+import "sort.lm"
+import "table.lm"
+import "bits.lm"
+import "lexer.lm"
+import "minilang.lm"
+import "gen_all.lm"
+
+function help(): void
+  print("tbox 0.2.0");
+  print("文本:  tbox stat <file> | md <file> | tmpl <file> k=v ...");
+  print("数据:  tbox csv-sum <file> <col> | csv-head <file> <n>");
+  print("       tbox json <file> | json-get <file> <path>");
+  print("       tbox toml <file>");
+  print("模式:  tbox re <pattern> <text> | re-replace <pat> <text> <rep>");
+  print("时间:  tbox date <y-m-d>");
+  print("对比:  tbox diff <a> <b>");
+  print("计算:  tbox calc <expr>");
+  print("表格:  tbox table <csv>");
+  print("排序:  tbox top <csv> <col> <n>");
+  print("编码:  tbox b64 <text> | crc32 <file> | hex <text>");
+  print("脚本:  tbox run <file.ml>");
+  print("其他:  tbox glob <pat> <s> | lru | log | selftest");
+end
+
+function read_or(path: string): string
+  local t = read_file(path);
+  if #t == 0 then
+    set_error("读不到或空文件: " .. path);
+  end;
+  return t;
+end
+
+function stat_of(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到或空文件: " .. path);
+    return 1;
+  end;
+  local lines = lines_of(text);
+  local words = 0;
+  for i = 0, #lines - 1 do
+    local ws = split(trim(lines[i]), 32);
+    for j = 0, #ws - 1 do
+      if #ws[j] > 0 then
+        words = words + 1;
+      end;
+    end;
+  end;
+  local s = Stat { lines = #lines, words = words, chars = #text, count = 0, total = 0 };
+  print("行 " .. to_string(s.lines) .. "  词 " .. to_string(s.words) .. "  字符 " .. to_string(s.chars));
+  return 0
+end
+
+function cmd_json(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local v = json_parse(text);
+  if has_error() != 0 then
+    print("JSON 错误: " .. last_error());
+    return 1;
+  end;
+  print(json_pretty(v, 0));
+  return 0;
+end
+
+function cmd_json_get(path: string, p: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local v = json_parse(text);
+  local got = json_get(v, p);
+  print("类型 " .. json_type_name(got.kind) .. " 值 " .. json_stringify(got));
+  return 0
+end
+
+function cmd_toml(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(json_pretty(toml_parse(text), 0));
+  return 0;
+end
+
+function cmd_re(pat: string, text: string): int
+  local n = re_count(pat, text);
+  print("匹配 " .. to_string(n) .. " 处");
+  local all = re_find_all(pat, text);
+  local k = 0;
+  while k < #all do
+    print("  [" .. to_string(all[k]) .. "," .. to_string(all[k + 1]) .. ") " ..
+          substr(text, all[k], all[k + 1]));
+    k = k + 2;
+  end;
+  return 0;
+end
+
+function cmd_date(s: string): int
+  local v = dt_parse(s);
+  print("日期 " .. dt_format(v) .. " " .. dt_weekday_name(dt_weekday(v)));
+  print("年内第 " .. to_string(dt_day_of_year(v)) .. " 天，第 " .. to_string(dt_quarter(v)) .. " 季度");
+  print("闰年 " .. bool_word(dt_leap(dt_year(v))));
+  print("30 天后 " .. dt_format(dt_add_days(v, 30)));
+  print("距 2027-01-01 " .. to_string(dt_diff(v, dt_make(2027, 1, 1))) .. " 天");
+  return 0;
+end
+
+function bool_word(b: bool): string
+  if b then
+    return "是";
+  end;
+  return "否";
+end
+
+function cmd_diff(a: string, b: string): int
+  local x = read_or(a);
+  local y = read_or(b);
+  if #x == 0 or #y == 0 then
+    print("读不到输入");
+    return 1;
+  end;
+  print(diff_unified(x, y, 2));
+  local st = diff_stat(x, y);
+  print("新增 " .. to_string(st[0]) .. " 删除 " .. to_string(st[1]) ..
+        " 相似度 " .. to_string(diff_similarity(x, y)) .. "%");
+  return 0;
+end
+
+function cmd_calc(e: string): int
+  if not calc_ok(e) then
+    print("表达式错误: " .. e);
+    return 1;
+  end;
+  print(to_string(calc_eval(e)));
+  return 0;
+end
+
+function cmd_csv_sum(path: string, col: int): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local rows = csv_parse(text);
+  print(to_string(csv_sum_column(rows, col)));
+  return 0;
+end
+
+function cmd_csv_head(path: string, n: int): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local rows = csv_parse(text);
+  local w = csv_width(rows);
+  local lim = n;
+  if lim > #rows then
+    lim = #rows;
+  end;
+  for r = 0, lim - 1 do
+    local line = "";
+    for c = 0, w - 1 do
+      local cell = "";
+      if c < #rows[r] then
+        cell = rows[r][c];
+      end;
+      line = line .. pad_right(cell, 10, 32);
+    end;
+    print(trim_right(line));
+  end;
+  return 0;
+end
+
+function cmd_md(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(md_render(text));
+  return 0;
+end
+
+function cmd_tmpl(path: string, opts: map[string,string]): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local vars = tmpl_new_vars();
+  local n = cli_npos(opts);
+  for i = 1, n - 1 do
+    local raw = opts["pos" .. to_string(i)];
+    local eq = index_of(raw, "=");
+    if eq > 0 then
+      tmpl_set_var(vars, substr(raw, 0, eq), substr(raw, eq + 1, #raw));
+    end;
+  end;
+  print(tmpl_render(text, vars));
+  return 0;
+end
+
+function cmd_lru(): int
+  local st = lru_new(3);
+  lru_put(st, "a", "1");
+  lru_put(st, "b", "2");
+  lru_put(st, "c", "3");
+  print("放入 a b c → " .. lru_dump(st));
+  print("读 a = " .. lru_get(st, "a") .. " → " .. lru_dump(st));
+  lru_put(st, "d", "4");
+  print("放入 d（淘汰最久未用）→ " .. lru_dump(st));
+  return 0;
+end
+
+function cmd_log(): int
+  print(log_format(1, 0, "load", "reading config"));
+  print(log_format(2, 1, "load", "done"));
+  print(log_format(3, 2, "build", "cache miss"));
+  print(log_format(4, 3, "build", "failed"));
+  print(log_histogram([0, 1, 3, 6, 3, 1], 12));
+  return 0;
+end
+
+function cmd_table(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(tb_from_csv(csv_parse(text)));
+  return 0;
+end
+
+function cmd_top(path: string, col: int, n: int): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  local rows = csv_parse(text);
+  local nums: int[] = [];
+  for r = 1, #rows - 1 do
+    if col < #rows[r] then
+      push(nums, parse_int(rows[r][col]));
+    end;
+  end;
+  local top = s_topk(nums, n);
+  for i = 0, #top - 1 do
+    print(to_string(top[i]));
+  end;
+  return 0;
+end
+
+function cmd_run(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(ml_run(text));
+  return 0;
+end
+
+function cmd_b64(s: string): int
+  print(b_base64(s));
+  return 0;
+end
+
+function cmd_crc32(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(b_crc32_hex(text));
+  return 0;
+end
+
+function cmd_sort(argv: map[string,string]): int
+  local xs: int[] = [];
+  local n = cli_npos(argv);
+  for i = 1, n - 1 do
+    push(xs, parse_int(argv["pos" .. to_string(i)]));
+  end;
+  local a = s_quick(xs);
+  local b = s_merge(xs);
+  local c = s_heap(xs);
+  local line = "";
+  for i = 0, #a - 1 do
+    line = line .. to_string(a[i]);
+    if i < #a - 1 then
+      line = line .. " ";
+    end;
+  end;
+  print("quick : " .. line);
+  print("merge : " .. same_of(b));
+  print("heap  : " .. same_of(c));
+  print("bsearch 9 -> " .. to_string(s_bsearch(a, 9)));
+  return 0;
+end
+
+function same_of(xs: int[]): string
+  local line = "";
+  for i = 0, #xs - 1 do
+    line = line .. to_string(xs[i]);
+    if i < #xs - 1 then
+      line = line .. " ";
+    end;
+  end;
+  return line;
+end
+
+function cmd_lex(path: string): int
+  local text = read_or(path);
+  if #text == 0 then
+    print("读不到: " .. path);
+    return 1;
+  end;
+  print(lex_dump(text));
+  return 0;
+end
+
+function ck(name: string, b: bool, cnt: int[], bad: string[]): void
+  if b then
+    cnt[0] = cnt[0] + 1;
+  else
+    push(bad, name);
+  end;
+end
+
+function selftest(): int
+  local cnt: int[] = [0];
+  local bad: string[] = [];
+  local total = 0;
+  ck("gen.span", g01_span_len(Span { file = "a.lm", lo = 3, hi = 10 }) == 7, cnt, bad);
+  ck("gen.fib", g07_fib(10) == 55, cnt, bad);
+  ck("gen.clamp", g12_clamp(99, 0, 10) == 10, cnt, bad);
+  ck("gen.table", g33_table_width(Table { ncols = 3, nrows = 0, headers = ["a", "bb", "ccc"] }) == 3, cnt, bad);
+  ck("gen.stat", g60_stat_avg(Stat { lines = 0, words = 0, chars = 0, count = 4, total = 100 }) == 25, cnt, bad);
+  local j = json_parse("{\"a\":[1,2,{\"b\":\"x\"}],\"c\":true}");
+  ck("json.path", json_stringify(json_get(j, "a[2].b")) == "\"x\"", cnt, bad);
+  ck("json.round", json_stringify(json_parse("[1, 2, 3]")) == "[1,2,3]", cnt, bad);
+  local t = toml_parse("[server]\nport = 8080\nname = \"tbox\"\ndebug = true\n");
+  ck("toml.port", json_stringify(json_get(t, "server.port")) == "8080", cnt, bad);
+  ck("re.count", re_count("a+b", "aaab xaab") == 2, cnt, bad);
+  ck("re.replace", re_replace_all("[0-9]+", "a1b22c333", "#") == "a#b#c#", cnt, bad);
+  ck("date.weekday", dt_weekday(dt_make(2026, 12, 9)) == 3, cnt, bad);
+  ck("date.doy", dt_day_of_year(dt_make(2024, 3, 1)) == 61, cnt, bad);
+  ck("calc.expr", calc_eval("2+3*4") == 14, cnt, bad);
+  ck("calc.pow", calc_eval("(1+2)^3") == 27, cnt, bad);
+  ck("diff.same", diff_similarity("a\nb\nc\n", "a\nb\nc\n") == 100, cnt, bad);
+  local st = diff_stat("a\nb\n", "a\nx\nb\n");
+  ck("diff.stat", st[0] == 1 and st[1] == 0, cnt, bad);
+  ck("sort.merge", s_is_sorted(s_merge([3, 1, 2])), cnt, bad);
+  local q3 = s_quick([5, 3, 9]);
+  ck("sort.bsearch", s_bsearch(q3, 9) == 2, cnt, bad);
+  ck("bits.b64", b_base64("abc") == "YWJj", cnt, bad);
+  ck("bits.hex", b_to_hex("A") == "41", cnt, bad);
+  ck("table.csv", tb_from_csv([["a", "b"], ["1", "22"]]) == "+---+----+\n| a | b  |\n+---+----+\n| 1 | 22 |\n+---+----+", cnt, bad);
+  ck("ml.let", ml_run("let x = 2\nlet y = x * 3\nprint y\n") == "6", cnt, bad);
+  ck("ml.loop", ml_run("let i = 1\nlet s = 0\nwhile i <= 5 do\n  let s = s + i\n  let i = i + 1\nend\nprint s\n") == "15", cnt, bad);
+  total = 23;
+  print("selftest " .. to_string(cnt[0]) .. "/" .. to_string(total));
+  for i = 0, #bad - 1 do
+    print("  失败: " .. bad[i]);
+  end;
+  if cnt[0] == total then
+    return 0;
+  end;
+  return 1;
+end
+
+function main(): int
+  local argv = get_args();
+  if #argv == 0 then
+    help();
+    return 0;
+  end;
+  local opts = cli_parse(argv);
+  local cmd = opts["pos0"];
+  if cmd == "selftest" then
+    return selftest();
+  end;
+  if cmd == "stat" then
+    return stat_of(opts["pos1"]);
+  end;
+  if cmd == "csv-sum" then
+    return cmd_csv_sum(opts["pos1"], parse_int(opts["pos2"]));
+  end;
+  if cmd == "csv-head" then
+    return cmd_csv_head(opts["pos1"], parse_int(opts["pos2"]));
+  end;
+  if cmd == "md" then
+    return cmd_md(opts["pos1"]);
+  end;
+  if cmd == "tmpl" then
+    return cmd_tmpl(opts["pos1"], opts);
+  end;
+  if cmd == "json" then
+    return cmd_json(opts["pos1"]);
+  end;
+  if cmd == "json-get" then
+    return cmd_json_get(opts["pos1"], opts["pos2"]);
+  end;
+  if cmd == "toml" then
+    return cmd_toml(opts["pos1"]);
+  end;
+  if cmd == "re" then
+    return cmd_re(opts["pos1"], opts["pos2"]);
+  end;
+  if cmd == "re-replace" then
+    print(re_replace_all(opts["pos1"], opts["pos2"], opts["pos3"]));
+    return 0;
+  end;
+  if cmd == "date" then
+    return cmd_date(opts["pos1"]);
+  end;
+  if cmd == "diff" then
+    return cmd_diff(opts["pos1"], opts["pos2"]);
+  end;
+  if cmd == "calc" then
+    return cmd_calc(opts["pos1"]);
+  end;
+  if cmd == "table" then
+    return cmd_table(opts["pos1"]);
+  end;
+  if cmd == "top" then
+    return cmd_top(opts["pos1"], parse_int(opts["pos2"]), parse_int(opts["pos3"]));
+  end;
+  if cmd == "run" then
+    return cmd_run(opts["pos1"]);
+  end;
+  if cmd == "b64" then
+    return cmd_b64(opts["pos1"]);
+  end;
+  if cmd == "sort" then
+    return cmd_sort(opts);
+  end;
+  if cmd == "lex" then
+    return cmd_lex(opts["pos1"]);
+  end;
+  if cmd == "crc32" then
+    return cmd_crc32(opts["pos1"]);
+  end;
+  if cmd == "glob" then
+    if glob_match(opts["pos1"], opts["pos2"]) then
+      print("match");
+    else
+      print("no match");
+    end;
+    return 0;
+  end;
+  if cmd == "lru" then
+    return cmd_lru();
+  end;
+  if cmd == "log" then
+    return cmd_log();
+  end;
+  help();
+  return 2;
+end

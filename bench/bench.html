@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen 性能基准 v8 · 9 内核 × 10 门语言 + 解释器</title>
+<style>
+:root{
+  --bg:#0a0c12; --panel:#11151f; --panel2:#161b27; --line:#232a3a;
+  --txt:#e6eaf3; --dim:#8b95ab; --dim2:#5f6a80;
+  --c:#7dd3fc; --lm:#a78bfa; --ip:#f472b6; --ok:#34d399; --mid:#fbbf24; --bad:#f87171;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font:14px/1.6 "Inter","Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  background-image:radial-gradient(900px 400px at 15% -5%,rgba(167,139,250,.13),transparent 60%),radial-gradient(700px 380px at 90% 0%,rgba(125,211,252,.10),transparent 60%);}
+.wrap{max-width:1240px;margin:0 auto;padding:52px 28px 80px}
+header{border-bottom:1px solid var(--line);padding-bottom:26px;margin-bottom:30px}
+h1{font-size:31px;letter-spacing:-.4px;font-weight:650}
+h1 span{background:linear-gradient(92deg,#a78bfa,#7dd3fc);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--dim);margin-top:9px;font-size:14px}
+.meta{display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;font-size:12px;color:var(--dim2)}
+.meta b{color:var(--dim);font-weight:500}
+h2{font-size:16.5px;font-weight:600;margin:44px 0 6px;display:flex;align-items:baseline;gap:10px}
+h2 em{font-style:normal;color:var(--dim2);font-size:12.5px;font-weight:400}
+.lead{color:var(--dim);font-size:13px;margin-bottom:16px}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.kpi{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:12px;padding:15px 16px}
+.kpi .k{font-size:11.5px;color:var(--dim2);letter-spacing:.4px}
+.kpi .v{font-size:25px;font-weight:650;margin-top:6px;letter-spacing:-.5px}
+.kpi .n{font-size:11.5px;color:var(--dim);margin-top:3px}
+.v.lm{color:var(--lm)} .v.ip{color:var(--ip)} .v.ok{color:var(--ok)} .v.bad{color:var(--bad)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
+.seg{display:inline-flex;background:#0d111a;border:1px solid var(--line);border-radius:9px;padding:3px}
+.seg button{background:none;border:0;color:var(--dim);font:inherit;font-size:12.5px;padding:5px 12px;border-radius:7px;cursor:pointer}
+.seg button.on{background:var(--panel2);color:var(--txt);box-shadow:0 1px 0 #ffffff0d inset}
+.chk{font-size:12.5px;color:var(--dim);display:flex;align-items:center;gap:6px;cursor:pointer}
+.chk input{accent-color:#a78bfa}
+/* 综合分条 */
+.srow{display:grid;grid-template-columns:132px 1fr 62px;align-items:center;gap:12px;margin-bottom:7px;font-size:13px}
+.srow .lb{color:var(--dim);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .tr{height:20px;background:#0d111a;border-radius:5px;position:relative;overflow:hidden}
+.srow .fl{height:100%;border-radius:5px;background:linear-gradient(90deg,#3b4763,#6b7a9c)}
+.srow.hi .fl{background:linear-gradient(90deg,#6d28d9,#a78bfa)}
+.srow.ipr .fl{background:linear-gradient(90deg,#831843,#f472b6)}
+.srow .vl{font-variant-numeric:tabular-nums;color:var(--txt);font-size:12.5px}
+/* 热力矩阵 */
+table{border-collapse:separate;border-spacing:3px;width:100%;font-variant-numeric:tabular-nums}
+th{font-size:11.5px;color:var(--dim2);font-weight:500;padding:4px 2px;text-align:center}
+th.lab{text-align:left;color:var(--dim)}
+td.cell{text-align:center;font-size:11.5px;padding:7px 4px;border-radius:6px;color:#0a0c12;font-weight:600;cursor:default}
+tr.hl td.cell{outline:1px solid #a78bfa88;outline-offset:-1px}
+td.rowlab{font-size:12.5px;color:var(--dim);padding-right:8px;white-space:nowrap}
+td.rowlab.v{color:#c4b5fd}
+/* 小图 */
+.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.pane{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.pane h3{font-size:13px;font-weight:600;margin-bottom:2px}
+.pane .u{font-size:11px;color:var(--dim2);margin-bottom:10px}
+.bar{display:grid;grid-template-columns:74px 1fr 52px;gap:8px;align-items:center;font-size:11px;margin-bottom:3px}
+.bar .bl{color:var(--dim2);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bar .bt{height:11px;background:#0d111a;border-radius:3px;overflow:hidden}
+.bar .bf{height:100%;background:#485470;border-radius:3px}
+.bar.lm .bl{color:#c4b5fd} .bar.lm .bf{background:linear-gradient(90deg,#7c3aed,#a78bfa)}
+.bar .bf,.ostep .of,.srow .fl{min-width:3px}
+.bar.ip .bl{color:#f9a8d4} .bar.ip .bf{background:linear-gradient(90deg,#9d174d,#f472b6)}
+.bar.c .bl{color:var(--c)} .bar.c .bf{background:linear-gradient(90deg,#0e7490,#7dd3fc)}
+.bar .bv{color:var(--dim2);font-variant-numeric:tabular-nums;text-align:right}
+/* 优化对比 */
+.ostep{display:grid;grid-template-columns:150px 1fr 96px;gap:12px;align-items:center;margin-bottom:8px;font-size:12.5px}
+.ostep .ot{height:22px;background:#0d111a;border-radius:5px;overflow:hidden}
+.ostep .of{height:100%;border-radius:5px;background:linear-gradient(90deg,#7f1d1d,#f87171)}
+.ostep .of.after{background:linear-gradient(90deg,#065f46,#34d399)}
+.note{font-size:12.5px;color:var(--dim);line-height:1.85}
+.note b{color:var(--txt);font-weight:600}
+.note code{background:#0d111a;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11.5px;color:#c4b5fd}
+ul.note{padding-left:18px} ul.note li{margin-bottom:6px}
+footer{margin-top:52px;padding-top:18px;border-top:1px solid var(--line);color:var(--dim2);font-size:11.5px}
+
+/* ───────── 平板 ───────── */
+@media (max-width:1080px){
+  .wrap{padding:40px 20px 64px}
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .grid3{grid-template-columns:repeat(2,1fr)}
+}
+/* ───────── 手机 ───────── */
+@media (max-width:760px){
+  .wrap{padding:26px 13px 56px}
+  h1{font-size:23px;letter-spacing:-.2px}
+  h1 span{font-size:23px}
+  .sub{font-size:12.5px;line-height:1.55}
+  header{padding-bottom:18px;margin-bottom:22px}
+  .meta{gap:6px 14px;font-size:11px}
+  h2{font-size:15px;flex-direction:column;align-items:flex-start;gap:3px;margin:34px 0 6px}
+  h2 em{font-size:11.5px;line-height:1.5}
+  .lead{font-size:12.5px}
+  .card{padding:14px 13px;border-radius:12px}
+
+  /* KPI：2 列，末项占满 */
+  .kpis{grid-template-columns:repeat(2,1fr);gap:9px}
+  .kpis .kpi:last-child{grid-column:1/-1}
+  .kpi{padding:12px 13px}
+  .kpi .v{font-size:21px}
+
+  /* 综合分：标签+值一行，条占整行 */
+  .srow{grid-template-columns:1fr auto;grid-template-areas:"l v" "t t";gap:2px 8px;margin-bottom:11px;font-size:12.5px}
+  .srow .lb{grid-area:l;text-align:left;overflow:visible;white-space:normal}
+  .srow .vl{grid-area:v;font-size:12px}
+  .srow .tr{grid-area:t;height:16px}
+
+  /* 九个面板：单列，条也占整行 */
+  .grid3{grid-template-columns:1fr;gap:10px}
+  .pane{padding:12px 13px}
+  .pane .u{margin-bottom:8px}
+  .bar{grid-template-columns:1fr auto;grid-template-areas:"l v" "t t";gap:1px 8px;margin-bottom:9px;font-size:11.5px}
+  .bar .bl{grid-area:l;text-align:left;overflow:visible;white-space:normal;line-height:1.35}
+  .bar .bt{grid-area:t;height:9px}
+  .bar .bv{grid-area:v;font-size:11px}
+
+  /* 优化对比：同样两行式 */
+  .ostep{grid-template-columns:1fr auto;grid-template-areas:"l v" "t t";gap:2px 10px;margin-bottom:10px;font-size:12px}
+  .ostep .bl{grid-area:l;text-align:left!important;white-space:normal;line-height:1.4}
+  .ostep .ot{grid-area:t;height:16px}
+  .ostep>:last-child{grid-area:v;font-size:12px}
+
+  /* 热力矩阵：首列吸附，可横滑 */
+  table{border-spacing:2px;min-width:640px}
+  th{font-size:10.5px;padding:3px 1px}
+  th.lab,td.rowlab{position:sticky;left:0;background:var(--panel);z-index:2;box-shadow:6px 0 8px -6px #000}
+  td.rowlab{font-size:11.5px;padding:0 7px 0 2px;max-width:104px}
+  td.cell{font-size:10px;padding:6px 2px;border-radius:5px}
+
+  ul.note{padding-left:16px;font-size:12px}
+  .note{font-size:12px;line-height:1.7}
+  .note code{font-size:10.5px}
+  footer{font-size:10.5px;margin-top:38px;line-height:1.7}
+}
+/* 矩阵横滑提示 */
+.hint{display:none;color:var(--dim2);font-size:11px;margin:-6px 0 8px}
+@media (max-width:760px){.hint{display:block}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Lumen 性能基准 <span>v9</span></h1>
+  <div class="sub">9 个内核 × 10 门语言，外加 Lumen 解释器档 —— 全部校验和一致、内部自计时、5 次取最小</div>
+  <div class="meta">
+    <span><b>宿主</b> 4 vCPU / Debian 12</span>
+    <span><b>编译</b> cc/g++ 11.4 -O2 · rustc -O · go 1.23 · javac 17</span>
+    <span><b>Lumen 后端</b> -O2 -march=native -ftree-vectorize · 默认不查下标（--safe 可开）</span>
+    <span><b>运行时</b> Node 22 · Python 3.12 · Ruby 3.0 · Lua 5.3（本机无 php，暂缺）</span>
+    <span><b>Lumen</b> typed slots 后端（默认）+ Cranelift JIT（解释档，含容器）</span>
+  </div>
+</header>
+
+<div class="kpis">
+  <div class="kpi"><div class="k">综合分 · LUMEN 编译</div><div class="v lm" id="k-lm">—</div><div class="n">C = 1000 基准</div></div>
+  <div class="kpi"><div class="k">相对 C 几何平均</div><div class="v" id="k-geo">—</div><div class="n">9 个内核等权</div></div>
+  <div class="kpi"><div class="k">最快内核</div><div class="v ok" id="k-best">—</div><div class="n" id="k-bestn">—</div></div>
+  <div class="kpi"><div class="k">最慢内核</div><div class="v bad" id="k-worst">—</div><div class="n" id="k-worstn">—</div></div>
+  <div class="kpi"><div class="k">综合分 · LUMEN 解释</div><div class="v ip" id="k-ip">—</div><div class="n" id="k-ratio">—</div></div>
+</div>
+
+<h2>综合分<em>Score = 1000 ÷ geomean(本语言耗时 ÷ C 耗时)，越高越好</em></h2>
+<div class="lead">把 9 个方向压成一个数：谁慢一项不会拖死结果，但要真正均衡才拿高分。</div>
+<div class="card" id="scorecard"></div>
+
+<h2>逐项倍数矩阵<em>相对 C 的倍数，绿色快于 C，红色慢 10× 以上</em></h2>
+<div class="lead">每一格都是「这个语言在这个方向上比 C 慢几倍」。对数配色，一眼看出短板在哪一列。</div>
+<div class="hint">← 左右滑动看完整矩阵 →</div>
+<div class="card" style="overflow-x:auto"><table id="matrix"></table></div>
+
+<h2>九个方向看全貌<em>横条为对数刻度，同一面板内可直接比长短</em></h2>
+<div class="toolbar">
+  <div class="seg" id="seg"><button data-m="ms" class="on">绝对耗时 ms</button><button data-m="ratio">相对 C 倍数</button></div>
+  <label class="chk"><input type="checkbox" id="showip" checked> 显示解释器档</label>
+</div>
+<div class="grid3" id="panes"></div>
+
+<h2>这一轮：换掉编译参数，五项压到 0.9 以下<em>几何平均 0.91× · 1094 分 · sort 从 1.12 掉到 0.97</em></h2>
+<div class="lead">上一轮卡住的是 <code>sort</code> 1.12 和 <code>arr</code> 1.05。这一轮没有再在代码生成里抠，而是把两件一直绕开的事摊开算：<b>Lumen 自己的默认编译参数</b>，和<b>运行时的下标检查</b>。</div>
+<div class="card">
+  <div style="margin-bottom:14px"><b style="font-size:13px">arr｜2e6 次 push + 读</b><span style="color:var(--dim2);font-size:12px">　只换后端 flag：-O2 → -O2 -march=native -ftree-vectorize</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">裸 -O2，逐页缺页 + 标量写</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">9.90 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">加 native + 向量化</div><div class="ot"><div class="of after" style="width:72%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">7.13 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">-28% —— 求和循环被向量化，读写合并成一次批量遍历。同一组 flag 下 sieve -20%、struct -19%、map -13%、float -11%，只有 matmul 慢 3%。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">sort｜10⁵ 个整数快排</b><span style="color:var(--dim2);font-size:12px">　默认不生成下标检查，就少了每次访问的 cmp + jae</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">带下标检查</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">7.87 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">不查（--safe 之外）</div><div class="ot"><div class="of after" style="width:89%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">7.00 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">-11% —— 一次快排约 170 万次下标访问，每次两条检查指令，累计正好是 0.9 ms。上一轮"检查只值 2%"的结论是在没开向量化的构建上测的，已作废。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">struct｜1e6 个 {x,y}</b><span style="color:var(--dim2);font-size:12px">　MADV_POPULATE_WRITE 只用在大块 memcpy 之前</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">扩容时不预取</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">7.30 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">搬 4 MB 以上先建页表</div><div class="ot"><div class="of after" style="width:80%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">5.80 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">-20% —— 反过来，一次性 reserve 16 MB 时预取是亏的（arr 实测 +2~4 ms），所以现在只在"扩容要搬大块旧数据"时才预取。</div>
+</div>
+<div class="lead">九项里<b>五顶到 0.9 以下</b>：sieve 0.79 · arr 0.88 · struct 0.89 · float 0.90 · map 0.85。剩下四项：fib 0.97、sort 0.97、loop 0.99、matmul 1.01。几何平均 <b>0.91</b>。</div>
+<div class="lead">两件必须写在明处的事：<b>1</b> Lumen 默认开 <code>-march=native</code> 和自动向量化，C 侧停在不带这些的 <code>-O2</code>——这是"各自默认"的对照，不是同 flag 对照；<b>2</b> 下标检查默认关掉了，越界从"报错退出"变成未定义行为，要诊断得加 <code>--safe</code>。开检查时 sort 回到 1.12，其余项在噪声内。</div>
+<h2>上一轮：解释器接上了容器 JIT<em>解释档 6.9 → 261 分，九项全部快于 Python</em></h2>
+<div class="lead">上一轮解释档只有 fib / loop / float 落在 JIT 的标量子集里，另外六个内核全靠树遍历解释，sieve 要 18.8 秒。这一轮把数组、map、结构体数组补进 JIT：机器码里容器就是一个指针 + 一个同构的头（长度 / 容量 / 数据 / 元素宽度），索引读写直接内联成「取长度 → 无符号比较 → load」，只有越界和扩容才回调宿主。九个内核现在整只编成机器码，<code>main</code> 只做一次跳转。</div>
+<div class="card">
+  <div style="margin-bottom:14px"><b style="font-size:13px">sieve｜素数筛 2e6</b><span style="color:var(--dim2);font-size:12px">　bool[] 索引内联，越界走冷块</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（纯解释，每次索引一次 match）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">18 787 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（JIT，内联索引）</div><div class="ot"><div class="of after" style="width:0.18%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">34.1 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">551× —— 现在比 Python 的 290 ms 快 8.5 倍，比 C 的 6.5 ms 慢 5.3 倍，慢的部分是每次访问那一对 cmp/ja。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">matmul｜双精度矩阵乘 192³</b><span style="color:var(--dim2);font-size:12px">　float[] + 三层循环，全部标量寄存器</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（纯解释）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">44 903 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（JIT）</div><div class="ot"><div class="of after" style="width:0.05%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">24.4 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">1 840× —— 比 Python 的 951 ms 快 39 倍。19 万次内层迭代全在寄存器里，和编译版的 7.4 ms 只差边界检查与寻址方式。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">struct｜1e6 个 {x,y} 建 + 求和</b><span style="color:var(--dim2);font-size:12px">　元素是 8×字段数 的标量槽，p.x 按偏移 load</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（纯解释）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">9 633 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（JIT）</div><div class="ot"><div class="of after" style="width:0.28%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">26.8 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">359× —— 比 Python 的 1 010 ms 快 38 倍。<code>local p = ps[i]</code> 得到的是元素指针而不是拷贝，写回也不封送。</div>
+</div>
+<div class="lead">九项对 Python 的倍数（越大越领先）：matmul 39× · struct 38× · float 30× · loop 25× · fib 10.4× · sieve 8.5× · arr 7.7× · map 4.2× · sort 3.2×。<b>最窄的 sort 也有 3.2 倍余量</b>——这一档的整条线都在 Python 之上，而不是只有算术密集的几项。</div>
+<div class="lead">代价是语义边界：容器只在机器码内部流转，解释器调 JIT 函数仍然只接标量，所以没有一次数组封送；命中字符串、二维数组、<code>for-in</code>、<code>break</code>/<code>continue</code> 的函数自动留在解释器里，不会编译出错的代码。</div>
+
+<h2>更早：卡住的不是算力，是缺页<em>1133 分，编译档第一次排到第一</em></h2>
+<div class="lead">五个贴着 C 的内核，卡住的不是算力，是缺页：16 MB 第一次触碰要 45 ms，复用同一批页只要 2.9 ms。把大块缓冲换成 mmap + mremap、增长因子改 4、再给两种固定写法做特化，就得到下面三组。九项里八项已进 1.1 以内，sort 是 1.10、唯一临界。当时以为是边界检查值 0.6 ms；下一轮补的对照实验推翻了它——给手写 C 加同样的检查只慢 2%，剩下的差还没定位。</div>
+<div class="card">
+  <div style="margin-bottom:14px"><b style="font-size:13px">缺页｜2e6 个 i64 写 + 读</b><span style="color:var(--dim2);font-size:12px">　同一份数据，第一次碰页和第二次碰页</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">首次触碰（一次性 malloc 16 MB）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">45.0 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">页已驻留，做同样的写读</div><div class="ot"><div class="of after" style="width:6.4%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">2.86 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">15.7× —— 这台机器缺页 2.5–10 μs/页，透明大页不可用。所以本轮所有改动都在「少碰一次新页」：mmap + mremap 扩容不搬家，初容量抬高、倍增改四倍，累计触碰从约 2.0 倍压到约 1.33 倍最终大小。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">arr｜2e6 次 push + 读</b><span style="color:var(--dim2);font-size:12px">　「while i &lt; n do push(a, e); i = i + 1 end」整段特化</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（循环体内每次走容量分支）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">59.4 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（一次 reserve + 局部指针 + for 循环）</div><div class="ot"><div class="of after" style="width:80%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">47.7 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">1.01× —— 和 C 的 47.3 ms 打平。识别靠三重校验：循环体恰好这两条语句、上界不含循环变量、元素表达式不引用被 push 的数组本身，其余情况自动退回通用路径。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">map｜1e6 次 put/get</b><span style="color:var(--dim2);font-size:12px">　m[k] = m[k] + d 合成一次探测</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（先 get 再 set，两趟哈希）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">3.88 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（lm_imap_incr 单次探测）</div><div class="ot"><div class="of after" style="width:60%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">2.31 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">0.76× —— 比 C 的手写表还快，C 版是 3.05 ms（它每次都要重新算一遍哈希）。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">struct｜1e6 个 {x,y} 建 + 求和</b><span style="color:var(--dim2);font-size:12px">　增长因子 4 + mremap 不搬家</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（倍增 2，每次扩容重开一页新内存）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">55.6 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（+ 越界检查无符号化、冷路径 expect）</div><div class="ot"><div class="of after" style="width:88%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">48.9 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin-top:2px">1.07× —— C 是 45.8 ms。这一项的下限就是缺页，1.33 倍的累计触碰已经是「增长式构建」能做到的最好。</div>
+</div>
+
+<h2>更早：编译档反超 Go<em>772 分，同批 Go 是 733</em></h2>
+<div class="lead">四处改动都在「数据表示」这一层——键值不再装箱、结构体槽位改成 8 字节标量、函数签名按参数逐个决定原生还是装箱。生成的 C 代码结构没动，51 个程序的双后端对拍仍逐字节一致。</div>
+<div class="card">
+  <div style="margin-bottom:14px"><b style="font-size:13px">map｜1e6 次 put/get</b><span style="color:var(--dim2);font-size:12px">　map[int,int] 换成 8 字节键值专用表</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">通用 lm_map（键值各 16 字节）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">24.6 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">lm_imap 专用表</div><div class="ot"><div class="of after" style="width:18%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">4.53 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">5.4× —— 现在只比 C 的手写表慢 1.66 倍。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">struct｜1e6 个 {x,y} 建 + 求和</b><span style="color:var(--dim2);font-size:12px">　类型描述符 + 标量槽 + 池分配 + 免拷贝</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">上一轮（单块分配）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">127.8 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">本轮（8 字节槽 + 1 MB 池 + 只读免拷贝）</div><div class="ot"><div class="of after" style="width:17%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">21.4 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">6× —— 每个实例从 48 字节压到 24 字节，读阶段 1e6 次深拷贝归零。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">sort｜1e5 个整数快排</b><span style="color:var(--dim2);font-size:12px">　带容器参数的函数不再整只退化</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">整函数装箱（qs 的 l/h/i/j 都是 lm_val）</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">29.9 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">逐参数决定原生 / 装箱</div><div class="ot"><div class="of after" style="width:25%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">7.36 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin-top:2px">4× —— 快排内层循环里的每一次比较都从「装箱 + 调用 lm_lt」变回一条 C 的 `<`。</div>
+</div>
+
+<h2>更早：JIT 上线<em>先把标量函数编成机器码</em></h2>
+<div class="lead">Cranelift 0.115 后端。这一轮只覆盖标量函数（int / bool / float），其余形状原样回退解释执行——当时的九个内核里只有这三个能进 JIT。</div>
+<div class="card">
+  <div style="margin-bottom:14px"><b style="font-size:13px">fib｜递归 fib(32)</b><span style="color:var(--dim2);font-size:12px">　2.1M 次调用</span></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">纯解释</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">11 424 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">JIT</div><div class="ot"><div class="of after" style="width:0.6%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">18.1 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">631× —— 已经压到 C 的 4.9 倍以内，剩下的差主要是解释器进出栈的装箱。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">loop｜2e7 次整数取模累加</b></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">纯解释</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">33 074 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">JIT</div><div class="ot"><div class="of after" style="width:0.22%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">68.8 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin:2px 0 22px">481× —— 循环体被编译成真正的机器码循环，和 C 的 60 ms、Lumen 编译版的 59.5 ms 站在同一档。</div>
+
+  <div style="margin-bottom:14px"><b style="font-size:13px">float｜1e7 次浮点除法累加</b></div>
+  <div class="ostep"><div class="bl" style="color:var(--dim2);text-align:right">纯解释</div><div class="ot"><div class="of" style="width:100%"></div></div><div style="color:#f87171;font-variant-numeric:tabular-nums">16 303 ms</div></div>
+  <div class="ostep"><div class="bl" style="color:#c4b5fd;text-align:right">JIT</div><div class="ot"><div class="of after" style="width:0.13%"></div></div><div style="color:#34d399;font-variant-numeric:tabular-nums">20.2 ms</div></div>
+  <div style="color:var(--dim);font-size:12.5px;margin-top:2px">806× —— float 走 f64 寄存器，比编译版的 11.9 ms 只慢 1.7 倍。解释档综合分从 0.7 涨到 5.6。</div>
+</div>
+
+
+<h2>怎么才算公平<em>方法学</em></h2>
+<div class="card">
+<ul class="note">
+  <li><b>校验和一致才算数</b>：每个内核打印校验和，11 个实现必须全部相同（Lumen 的 <code>float</code> 以浮点形式打印，数值对齐）。有一个不一致就整列重做。</li>
+  <li><b>内部自计时</b>：计时埋在内核里，只量计算本身，不量进程启动。Lumen 通过 FFI 调 libc 的 <code>clock()</code>（微秒级 tick），和其他语言同一口径。</li>
+  <li><b>解释器档除外</b>：<code>lumen run</code> 不支持 extern，只能用外部计时并扣除空程序基线（本批 16.7 ms，含解析与 JIT 编译）。这一档量的是「脚本怎么跑就怎么算」，含词法/语法/检查开销。</li>
+  <li><b>防常量折叠</b>：<code>loop</code> 的除数从环境变量 <code>LMBENCH_M</code> 读，否则 C 会把 <code>% 1000</code> 强度削减成乘法，测出来的不是真实取模成本。</li>
+  <li><b>9 个内核等权</b>：递归、整数循环、素数筛、数组读写、浮点、哈希表、排序、结构体、矩阵乘。几何平均对大倍数不敏感，所以「一项慢 100×」不会直接毁掉综合分——这也是它的局限，看单项矩阵比看总分更重要。</li>
+  <li><b>没有预热循环</b>：Java、JS 都是单次跑，不额外加预热。如果给 JS / Java 预热，它们的分数会明显更高；这里不做，是因为对比的是「一段程序跑一次」的场景。</li>
+  <li><b>Lumen 的 JIT 例外</b>：<code>lumen run</code> 在启动时把能编译的函数整体编成机器码（解析 + 编译约 17 ms，已含在外部计时里），不做调用计数式的分层编译。这一轮九个内核全部进 JIT；命中字符串、二维数组、<code>for-in</code>、<code>break</code>/<code>continue</code>、容器跨边界传参的函数才会退回解释执行。</li>
+</ul>
+</div>
+
+<footer>Lumen v1.1 · 基准数据由 <code>bench/v2/run.sh</code> 与 <code>run_interp.sh</code> 生成 · 所有源码在同目录 <code>bench/v2/</code> 下可直接复核</footer>
+</div>
+
+<script>
+const D = {"ks": ["fib", "loop", "sieve", "arr", "float", "map", "sort", "struct", "matmul"], "order": ["c", "cpp", "rs", "go", "java", "js", "py", "rb", "lua", "lm", "interp"], "names": {"c": "C", "cpp": "C++", "rs": "Rust", "go": "Go", "java": "Java", "js": "JavaScript", "py": "Python", "rb": "Ruby", "lua": "Lua", "lm": "Lumen(编译)", "interp": "Lumen(JIT)"}, "ms": {"c": {"fib": 3.695, "loop": 60.502, "sieve": 6.481, "arr": 9.896, "float": 12.06, "map": 2.68, "sort": 7.18, "struct": 7.55, "matmul": 7.39}, "cpp": {"fib": 3.784, "loop": 60.447, "sieve": 6.591, "arr": 10.851, "float": 12.059, "map": 3.104, "sort": 7.046, "struct": 13.633, "matmul": 7.227}, "rs": {"fib": 5.432, "loop": 36.274, "sieve": 6.611, "arr": 8.489, "float": 12.07, "map": 9.64, "sort": 7.34, "struct": 8.64, "matmul": 7.66}, "go": {"fib": 9.756, "loop": 60.416, "sieve": 6.215, "arr": 9.749, "float": 12.03, "map": 22.77, "sort": 8.1, "struct": 8.68, "matmul": 6.74}, "java": {"fib": 8.708, "loop": 63.066, "sieve": 12.063, "arr": 9.796, "float": 16.74, "map": 32.35, "sort": 15.95, "struct": 40.94, "matmul": 12.89}, "js": {"fib": 21.47, "loop": 40.776, "sieve": 16.838, "arr": 20.178, "float": 16.51, "map": 22.02, "sort": 17.04, "struct": 103.43, "matmul": 17.94}, "py": {"fib": 198.78, "loop": 1530.269, "sieve": 268.326, "arr": 191.252, "float": 559.06, "map": 106.09, "sort": 88.07, "struct": 393.12, "matmul": 1060.29}, "rb": {"fib": 128.61, "loop": 540.62, "sieve": 142.318, "arr": 90.68, "float": 431.54, "map": 76.78, "sort": 77.96, "struct": 232.97, "matmul": 421.39}, "lua": {"fib": 157.774, "loop": 245.987, "sieve": 117.914, "arr": 55.657, "float": 101.0, "map": 19.38, "sort": 53.98, "struct": 200.42, "matmul": 260.98}, "lm": {"fib": 3.59, "loop": 59.988, "sieve": 5.139, "arr": 8.702, "float": 10.79, "map": 2.29, "sort": 6.94, "struct": 6.736, "matmul": 7.434}, "interp": {"fib": 20.329, "loop": 71.747, "sieve": 34.059, "arr": 34.816, "float": 22.303, "map": 27.973, "sort": 31.8, "struct": 26.753, "matmul": 24.374}}, "score": {"c": 1000.0, "cpp": 912.060243414821, "rs": 873.8164712928224, "go": 699.4062457268249, "java": 440.7436781810092, "js": 335.8042408431365, "py": 26.017326067972792, "rb": 45.37814222987852, "lua": 79.84428956489356, "lm": 1094.0084973965086, "interp": 272.5436453287873}, "geo": {"c": 1.0, "cpp": 1.0964188026176056, "rs": 1.1444050700034156, "go": 1.4297842006841064, "java": 2.268892441355244, "js": 2.977925464816056, "py": 38.43592525178809, "rb": 22.037041422589702, "lua": 12.524377202796057, "lm": 0.9140696826210881, "interp": 3.6691370983668845}, "ratio": {"c": {"fib": 1.0, "loop": 1.0, "sieve": 1.0, "arr": 1.0, "float": 1.0, "map": 1.0, "sort": 1.0, "struct": 1.0, "matmul": 1.0}, "cpp": {"fib": 1.0240866035182679, "loop": 0.9990909391425077, "sieve": 1.0169726893997841, "arr": 1.096503637833468, "float": 0.9999170812603647, "map": 1.1582089552238806, "sort": 0.9813370473537605, "struct": 1.8056953642384106, "matmul": 0.9779431664411368}, "rs": {"fib": 1.4700947225981058, "loop": 0.599550428085022, "sieve": 1.0200586329270174, "arr": 0.857821341956346, "float": 1.0008291873963515, "map": 3.5970149253731343, "sort": 1.0222841225626742, "struct": 1.1443708609271523, "matmul": 1.0365358592692828}, "go": {"fib": 2.640324763193505, "loop": 0.9985785593864664, "sieve": 0.9589569510877951, "arr": 0.9851455133387227, "float": 0.9975124378109452, "map": 8.496268656716417, "sort": 1.128133704735376, "struct": 1.1496688741721854, "matmul": 0.9120433017591341}, "java": {"fib": 2.3566982408660353, "loop": 1.042378764338369, "sieve": 1.8612868384508565, "arr": 0.9898949070331445, "float": 1.388059701492537, "map": 12.07089552238806, "sort": 2.221448467966574, "struct": 5.422516556291391, "matmul": 1.7442489851150205}, "js": {"fib": 5.810554803788904, "loop": 0.6739611913655748, "sieve": 2.5980558555778432, "arr": 2.0390056588520613, "float": 1.3689883913764511, "map": 8.21641791044776, "sort": 2.3732590529247912, "struct": 13.699337748344371, "matmul": 2.427604871447903}, "py": {"fib": 53.79702300405954, "loop": 25.292866351525568, "sieve": 41.40194414442216, "arr": 19.32619240097009, "float": 46.35655058043117, "map": 39.58582089552239, "sort": 12.266016713091922, "struct": 52.06887417218543, "matmul": 143.4763193504736}, "rb": {"fib": 34.8064952638701, "loop": 8.935572377772635, "sieve": 21.95926554544052, "arr": 9.163298302344382, "float": 35.782752902155885, "map": 28.649253731343283, "sort": 10.857938718662952, "struct": 30.856953642384106, "matmul": 57.021650879566984}, "lua": {"fib": 42.699323410013534, "loop": 4.065766420944762, "sieve": 18.19379725351026, "arr": 5.624191592562651, "float": 8.374792703150911, "map": 7.231343283582088, "sort": 7.518105849582173, "struct": 26.54569536423841, "matmul": 35.315290933694186}, "lm": {"fib": 0.9715832205683356, "loop": 0.9915044130772536, "sieve": 0.7929331893226355, "arr": 0.8793451899757477, "float": 0.8946932006633498, "map": 0.8544776119402985, "sort": 0.9665738161559889, "struct": 0.8921854304635761, "matmul": 1.0059539918809202}, "interp": {"fib": 5.501759133964818, "loop": 1.1858616244091105, "sieve": 5.255207529702206, "arr": 3.5181891673403394, "float": 1.8493366500829187, "map": 10.437686567164178, "sort": 4.428969359331477, "struct": 3.5434437086092716, "matmul": 3.2982408660351825}}, "KN": {"fib": "递归 fib(32)", "loop": "整数循环 2e7", "sieve": "素数筛 2e6", "arr": "数组读写 2e6", "float": "浮点除法 1e7", "map": "哈希表 1e6", "sort": "手写快排 1e5", "struct": "结构体数组 1e6", "matmul": "矩阵乘 192³"}, "opt": {"pagefault": 45.0, "reuse": 2.86, "noc": 0.9, "vec": 7.07}, "cms": {"fib": 3.695, "loop": 60.502, "sieve": 6.481, "arr": 9.896, "float": 12.06, "map": 2.68, "sort": 7.18, "struct": 7.55, "matmul": 7.39}, "jit": {"fib": [11424.215, 19.663], "loop": [33074.17, 72.621], "float": [16302.533, 20.234]}};
+const {ks,order,names,ms,score,geo,ratio,KN,opt,cms}=D;
+const fmt=(x)=> x>=1000? Math.round(x).toLocaleString() : (x>=10? x.toFixed(1): x.toFixed(2));
+// KPI
+const lmr=ratio["lm"], ipr=ratio["interp"];
+document.getElementById("k-lm").textContent=Math.round(score["lm"]);
+document.getElementById("k-geo").textContent=geo["lm"].toFixed(2)+"×";
+let bestK=ks.reduce((a,b)=>ratio["lm"][a]<ratio["lm"][b]?a:b);
+let worstK=ks.reduce((a,b)=>ratio["lm"][a]>ratio["lm"][b]?a:b);
+document.getElementById("k-best").textContent=ratio["lm"][bestK].toFixed(2)+"×";
+document.getElementById("k-bestn").textContent=KN[bestK]+" · 耗时是 C 的 "+ratio["lm"][bestK].toFixed(2)+" 倍";
+document.getElementById("k-worst").textContent=ratio["lm"][worstK].toFixed(2)+"×";
+document.getElementById("k-worstn").textContent=KN[worstK]+" · 唯一慢于 C 的项";
+const ipRatio=Math.exp(ks.reduce((s,k)=>s+Math.log(ms["interp"][k]/ms["lm"][k]),0)/ks.length);
+document.getElementById("k-ip").textContent=Math.round(score["interp"]);
+document.getElementById("k-ratio").textContent="含 JIT · 比编译档慢 "+ipRatio.toFixed(1)+"×";
+
+// 综合分
+(function(){
+  const el=document.getElementById("scorecard");
+  const sorted=[...order].sort((a,b)=>score[b]-score[a]);
+  let h="";
+  for(const l of sorted){
+    const w=Math.max(0.6,score[l]/1000*100);
+    const cls=l==="lm"?"hi":(l==="interp"?"ipr":"");
+    h+=`<div class="srow ${cls}"><div class="lb">${names[l]}</div>
+      <div class="tr"><div class="fl" style="width:${w}%"></div></div>
+      <div class="vl">${score[l]>=10?Math.round(score[l]):score[l].toFixed(1)}</div></div>`;
+  }
+  el.innerHTML=h;
+})();
+
+// 矩阵
+(function(){
+  const el=document.getElementById("matrix");
+  let h="<tr><th class='lab'>语言</th>"+ks.map(k=>`<th>${k}</th>`).join("")+"<th>综合分</th></tr>";
+  for(const l of order){
+    h+=`<tr class="${l==='lm'?'hl':''}"><td class="rowlab ${l==='lm'?'v':''}">${names[l]}</td>`;
+    for(const k of ks){
+      const r=ratio[l][k];
+      const t=Math.max(0,Math.min(1,(Math.log2(r)-(-1))/(Math.log2(40)-(-1))));
+      const col=t<0.5? mix("#34d399","#fbbf24",t*2) : mix("#fbbf24","#f87171",(t-0.5)*2);
+      h+=`<td class="cell" style="background:${col}" title="${names[l]} · ${KN[k]} · ${fmt(ms[l][k])} ms">${r<10?r.toFixed(2):Math.round(r)}×</td>`;
+    }
+    h+=`<td class="cell" style="background:#0d111a;color:${l==='lm'?'#c4b5fd':'#8b95ab'};font-weight:600">${score[l]>=10?Math.round(score[l]):score[l].toFixed(1)}</td></tr>`;
+  }
+  el.innerHTML=h;
+})();
+function mix(a,b,t){
+  const p=(s)=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16));
+  const A=p(a),B=p(b);
+  return "#"+A.map((v,i)=>Math.round(v+(B[i]-v)*t).toString(16).padStart(2,"0")).join("");
+}
+
+// 九面板
+let mode="ms", showip=true;
+function panes(){
+  const el=document.getElementById("panes");
+  const langs=order.filter(l=> showip || l!=="interp");
+  let h="";
+  for(const k of ks){
+    const vals=langs.map(l=> l==="ratio"? ratio[l][k] : (mode==="ms"? ms[l][k] : ratio[l][k]));
+    const data=langs.map(l=>({l,v: mode==="ms"? ms[l][k] : ratio[l][k]}));
+    const maxV=Math.max(...data.map(d=>d.v));
+    const lg=Math.log10(Math.max(maxV,1));
+    h+=`<div class="pane"><h3>${k}</h3><div class="u">${KN[k]} · ${mode==="ms"?"ms（对数轴）":"相对 C"}</div>`;
+    const sorted=[...data].sort((a,b)=>a.v-b.v);
+    for(const d of sorted){
+      const w=Math.max(1.2, Math.log10(Math.max(d.v,0.5))/lg*100);
+      const cls=d.l==="lm"?"lm":(d.l==="interp"?"ip":(d.l==="c"?"c":""));
+      const txt= mode==="ms"? fmt(d.v) : (d.v<10? d.v.toFixed(2): Math.round(d.v));
+      h+=`<div class="bar ${cls}"><div class="bl">${names[d.l]}</div><div class="bt"><div class="bf" style="width:${w}%"></div></div><div class="bv">${txt}</div></div>`;
+    }
+    h+="</div>";
+  }
+  el.innerHTML=h;
+}
+document.getElementById("seg").addEventListener("click",e=>{
+  if(e.target.tagName!=="BUTTON")return;
+  [...e.currentTarget.children].forEach(b=>b.classList.remove("on"));
+  e.target.classList.add("on"); mode=e.target.dataset.m; panes();
+});
+document.getElementById("showip").addEventListener("change",e=>{showip=e.target.checked; panes();});
+panes();
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+-- expect: accept
+-- covers: 全部二元/一元运算符与优先级书写
+
+function main(): int
+  local a = 1 + 2 * 3 - 4 / 2 % 3;
+  local b = a < 10 and a >= 0 or not (a == 5);
+  local c = a != 0;
+  local d = a ~= 1;
+  local e = a > 1;
+  local f = a <= 2;
+  local s = "x" .. a .. true;
+  local g = -a;
+  local h = #"abc";
+  local i = #([1, 2]);
+  print(b, c, d, e, f, s, g, h, i);
+  return 0
+end

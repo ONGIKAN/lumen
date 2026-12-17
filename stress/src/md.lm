@@ -1,0 +1,179 @@
+-- Markdown 子集 → HTML：标题、无序/有序列表、围栏代码块、段落、粗体、行内代码
+module md
+
+  export function md_render(text: string): string
+    local lines = split_lines(text);
+    local out = "";
+    local in_code = false;
+    local in_list = false;
+    local in_para = false;
+    for i = 0, #lines - 1 do
+      local ln = lines[i];
+      if starts("```", ln) then
+        if in_code then
+          out = out .. "</code></pre>\n";
+          in_code = false;
+        else
+          out = out .. "<pre><code>";
+          in_code = true;
+        end;
+      elseif in_code then
+        out = out .. esc(ln) .. "\n";
+      elseif #ln == 0 then
+        if in_list then
+          out = out .. "</ul>\n";
+          in_list = false;
+        end;
+        if in_para then
+          out = out .. "</p>\n";
+          in_para = false;
+        end;
+      elseif starts("# ", ln) then
+        out = out .. "<h1>" .. inline(substr(ln, 2, #ln)) .. "</h1>\n";
+      elseif starts("## ", ln) then
+        out = out .. "<h2>" .. inline(substr(ln, 3, #ln)) .. "</h2>\n";
+      elseif starts("- ", ln) then
+        if not in_list then
+          out = out .. "<ul>\n";
+          in_list = true;
+        end;
+        out = out .. "<li>" .. inline(substr(ln, 2, #ln)) .. "</li>\n";
+      else
+        if in_list then
+          out = out .. "</ul>\n";
+          in_list = false;
+        end;
+        if not in_para then
+          out = out .. "<p>";
+          in_para = true;
+        else
+          out = out .. " ";
+        end;
+        out = out .. inline(ln);
+      end;
+    end;
+    if in_list then
+      out = out .. "</ul>\n";
+    end;
+    if in_para then
+      out = out .. "</p>\n";
+    end;
+    if in_code then
+      out = out .. "</code></pre>\n";
+    end;
+    return out;
+  end
+
+  function split_lines(s: string): string[]
+    local out: string[] = [];
+    local cur = "";
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c == 10 then
+        push(out, cur);
+        cur = "";
+      elseif c != 13 then
+        cur = cur .. chr(c);
+      end;
+    end;
+    push(out, cur);
+    return out;
+  end
+
+  function starts(p: string, s: string): bool
+    if #p > #s then
+      return false;
+    end;
+    return substr(s, 0, #p) == p;
+  end
+
+  -- 行内：**粗体** 与 `代码`
+  function inline(s: string): string
+    local out = "";
+    local i = 0;
+    while i < #s do
+      if i + 1 < #s and char_at(s, i) == 42 and char_at(s, i + 1) == 42 then
+        local close = find_pat(s, "**", i + 2);
+        if close < 0 then
+          out = out .. esc(substr(s, i, #s));
+          return out;
+        end;
+        out = out .. "<b>" .. esc(substr(s, i + 2, close)) .. "</b>";
+        i = close + 2;
+      elseif char_at(s, i) == 96 then
+        local close = find_pat(s, "`", i + 1);
+        if close < 0 then
+          out = out .. esc(substr(s, i, #s));
+          return out;
+        end;
+        out = out .. "<code>" .. esc(substr(s, i + 1, close)) .. "</code>";
+        i = close + 1;
+      else
+        out = out .. esc_byte(char_at(s, i));
+        i = i + 1;
+      end;
+    end;
+    return out;
+  end
+
+  function esc_byte(c: int): string
+    if c == 60 then
+      return "&lt;";
+    end;
+    if c == 62 then
+      return "&gt;";
+    end;
+    if c == 38 then
+      return "&amp;";
+    end;
+    return chr(c);
+  end
+
+  function find_pat(s: string, p: string, from: int): int
+    local i = from;
+    local last = #s - #p;
+    while i <= last do
+      if substr(s, i, i + #p) == p then
+        return i;
+      end;
+      i = i + 1;
+    end;
+    return -1;
+  end
+
+  function esc(s: string): string
+    local out = "";
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c == 60 then
+        out = out .. "&lt;";
+      elseif c == 62 then
+        out = out .. "&gt;";
+      elseif c == 38 then
+        out = out .. "&amp;";
+      else
+        out = out .. chr(c);
+      end;
+    end;
+    return out;
+  end
+
+  export function md_to_text(text: string): string
+    local lines = split_lines(text);
+    local out = "";
+    for i = 0, #lines - 1 do
+      local ln = lines[i];
+      if starts("# ", ln) then
+        out = out .. substr(ln, 2, #ln) .. "\n";
+      elseif starts("## ", ln) then
+        out = out .. substr(ln, 3, #ln) .. "\n";
+      elseif starts("- ", ln) then
+        out = out .. "  * " .. substr(ln, 2, #ln) .. "\n";
+      else
+        out = out .. ln .. "\n";
+      end;
+    end;
+    return out;
+  end
+
+end

@@ -1,0 +1,6 @@
+future 333833500
+shared 55
+cas true 0
+cas2 false 0
+chan 20 4
+snapshot 2

@@ -1,0 +1,9 @@
+-- expect: reject(E2006)
+function f(x: int): int
+  return x
+end
+
+function main(): int
+  f(1) = 2;
+  return 0
+end

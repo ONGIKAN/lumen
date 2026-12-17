@@ -1,0 +1,240 @@
+-- 字符串工具：全部按字节处理（与 char_at / substr 的口径一致）
+module strutil
+
+  export function repeat(s: string, n: int): string
+    local out = "";
+    for i = 0, n - 1 do
+      out = out .. s;
+    end;
+    return out;
+  end
+
+  export function spaces(n: int): string
+    return repeat(" ", n);
+  end
+
+  export function trim_left(s: string): string
+    local i = 0;
+    while i < #s do
+      local c = char_at(s, i);
+      if c == 32 or c == 9 or c == 10 or c == 13 then
+        i = i + 1;
+      else
+        break;
+      end;
+    end;
+    return substr(s, i, #s);
+  end
+
+  export function trim_right(s: string): string
+    local i = #s;
+    while i > 0 do
+      local c = char_at(s, i - 1);
+      if c == 32 or c == 9 or c == 10 or c == 13 then
+        i = i - 1;
+      else
+        break;
+      end;
+    end;
+    return substr(s, 0, i);
+  end
+
+  export function trim(s: string): string
+    return trim_right(trim_left(s));
+  end
+
+  export function starts_with(s: string, p: string): bool
+    if #p > #s then
+      return false;
+    end;
+    return substr(s, 0, #p) == p;
+  end
+
+  export function ends_with(s: string, p: string): bool
+    if #p > #s then
+      return false;
+    end;
+    return substr(s, #s - #p, #s) == p;
+  end
+
+  export function index_of(s: string, p: string): int
+    if #p == 0 then
+      return 0;
+    end;
+    local last = #s - #p;
+    local i = 0;
+    while i <= last do
+      if substr(s, i, i + #p) == p then
+        return i;
+      end;
+      i = i + 1;
+    end;
+    return -1;
+  end
+
+  export function last_index_of(s: string, p: string): int
+    if #p == 0 then
+      return #s;
+    end;
+    local i = #s - #p;
+    while i >= 0 do
+      if substr(s, i, i + #p) == p then
+        return i;
+      end;
+      i = i - 1;
+    end;
+    return -1;
+  end
+
+  export function contains(s: string, p: string): bool
+    return index_of(s, p) >= 0;
+  end
+
+  -- 按单字节分隔符切分；不保留空段尾（与 awk 口径一致）
+  export function split(s: string, sep: int): string[]
+    local out: string[] = [];
+    local cur = "";
+    local i = 0;
+    while i < #s do
+      if char_at(s, i) == sep then
+        push(out, cur);
+        cur = "";
+      else
+        cur = cur .. chr(char_at(s, i));
+      end;
+      i = i + 1;
+    end;
+    push(out, cur);
+    return out;
+  end
+
+  export function join(xs: string[], sep: string): string
+    local out = "";
+    for i = 0, #xs - 1 do
+      if i > 0 then
+        out = out .. sep;
+      end;
+      out = out .. xs[i];
+    end;
+    return out;
+  end
+
+  export function lines_of(s: string): string[]
+    local out: string[] = [];
+    local cur = "";
+    local i = 0;
+    while i < #s do
+      local c = char_at(s, i);
+      if c == 10 then
+        push(out, cur);
+        cur = "";
+      else
+        if c != 13 then
+          cur = cur .. chr(c);
+        end;
+      end;
+      i = i + 1;
+    end;
+    if #cur > 0 then
+      push(out, cur);
+    end;
+    return out;
+  end
+
+  export function replace_all(s: string, from: string, to: string): string
+    if #from == 0 then
+      return s;
+    end;
+    local out = "";
+    local i = 0;
+    while i < #s do
+      if i + #from <= #s and substr(s, i, i + #from) == from then
+        out = out .. to;
+        i = i + #from;
+      else
+        out = out .. chr(char_at(s, i));
+        i = i + 1;
+      end;
+    end;
+    return out;
+  end
+
+  export function upper(s: string): string
+    local out = "";
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c >= 97 and c <= 122 then
+        out = out .. chr(c - 32);
+      else
+        out = out .. chr(c);
+      end;
+    end;
+    return out;
+  end
+
+  export function lower(s: string): string
+    local out = "";
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c >= 65 and c <= 90 then
+        out = out .. chr(c + 32);
+      else
+        out = out .. chr(c);
+      end;
+    end;
+    return out;
+  end
+
+  export function pad_right(s: string, w: int, fill: int): string
+    local out = s;
+    while #out < w do
+      out = out .. chr(fill);
+    end;
+    return out;
+  end
+
+  export function pad_left(s: string, w: int, fill: int): string
+    local out = s;
+    while #out < w do
+      out = chr(fill) .. out;
+    end;
+    return out;
+  end
+
+  export function is_digit_at(s: string, i: int): bool
+    if i < 0 or i >= #s then
+      return false;
+    end;
+    local c = char_at(s, i);
+    return c >= 48 and c <= 57;
+  end
+
+  export function to_int_or(s: string, dflt: int): int
+    local t = trim(s);
+    if #t == 0 then
+      return dflt;
+    end;
+    local i = 0;
+    local neg = false;
+    if char_at(t, 0) == 45 then
+      neg = true;
+      i = 1;
+    end;
+    if i >= #t then
+      return dflt;
+    end;
+    local v = 0;
+    while i < #t do
+      if not is_digit_at(t, i) then
+        return dflt;
+      end;
+      v = v * 10 + (char_at(t, i) - 48);
+      i = i + 1;
+    end;
+    if neg then
+      return 0 - v;
+    end;
+    return v;
+  end
+
+end

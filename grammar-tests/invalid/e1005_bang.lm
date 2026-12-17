@@ -1,0 +1,5 @@
+-- expect: reject(E1005)
+function main(): int
+  local b = !true;
+  return 0
+end

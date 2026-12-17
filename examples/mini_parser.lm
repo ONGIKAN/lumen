@@ -1,0 +1,113 @@
+-- 用 Lumen 写一个递归下降解析器：算术表达式求值。
+-- 这是自举编译器的雏形——证明 Lumen 自身足以承载 lexer/parser 类工作。
+-- 位置用 1 元数组包裹，绕开"结构体是值类型"带来的写不回问题。
+
+function is_digit(c: int): bool
+  return c >= 48 and c <= 57
+end
+
+function skip_spaces(s: string, p: int[]): void
+  while p[0] < #s do
+    local c = s[p[0]];
+    if c == 32 or c == 9 then
+      p[0] = p[0] + 1
+    else
+      return
+    end
+  end
+end
+
+function parse_num(s: string, p: int[]): int
+  skip_spaces(s, p);
+  local v: int = 0;
+  while p[0] < #s and is_digit(s[p[0]]) do
+    v = v * 10 + (s[p[0]] - 48);
+    p[0] = p[0] + 1
+  end;
+  return v
+end
+
+function parse_factor(s: string, p: int[]): int
+  skip_spaces(s, p);
+  if p[0] < #s and s[p[0]] == 45 then        -- 负号
+    p[0] = p[0] + 1;
+    return -parse_factor(s, p)
+  end;
+  if p[0] < #s and s[p[0]] == 40 then        -- '('
+    p[0] = p[0] + 1;
+    local v = parse_expr(s, p);
+    skip_spaces(s, p);
+    if p[0] < #s and s[p[0]] == 41 then
+      p[0] = p[0] + 1
+    end;
+    return v
+  end;
+  return parse_num(s, p)
+end
+
+function parse_term(s: string, p: int[]): int
+  local v = parse_factor(s, p);
+  while true do
+    skip_spaces(s, p);
+    if p[0] >= #s then
+      return v
+    end;
+    local op = s[p[0]];
+    if op != 42 and op != 47 then
+      return v
+    end;
+    p[0] = p[0] + 1;
+    local r = parse_factor(s, p);
+    if op == 42 then
+      v = v * r
+    else
+      v = v / r
+    end
+  end
+end
+
+function parse_expr(s: string, p: int[]): int
+  local v = parse_term(s, p);
+  while true do
+    skip_spaces(s, p);
+    if p[0] >= #s then
+      return v
+    end;
+    local op = s[p[0]];
+    if op != 43 and op != 45 then
+      return v
+    end;
+    p[0] = p[0] + 1;
+    local r = parse_term(s, p);
+    if op == 43 then
+      v = v + r
+    else
+      v = v - r
+    end
+  end
+end
+
+function eval_str(s: string): int
+  local p: int[] = [0];
+  local v = parse_expr(s, p);
+  skip_spaces(s, p);
+  if p[0] != #s then
+    error("表达式未消费完，位置 " .. p[0])
+  end;
+  return v
+end
+
+function main(): int
+  local cases: string[] = [
+    "1 + 2 * 3",
+    "(1 + 2) * 3",
+    "10 - 4 - 3",
+    "2 * (3 + 4) * 5",
+    "-7 + 20 / 4",
+    "((((42))))"
+  ];
+  for i = 0, #cases - 1 do
+    print(cases[i] .. " = " .. to_string(eval_str(cases[i])))
+  end;
+  return 0
+end

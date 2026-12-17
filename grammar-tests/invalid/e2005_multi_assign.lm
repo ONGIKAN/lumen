@@ -1,0 +1,8 @@
+-- expect: reject(E2005)
+-- 多重赋值已取消
+function main(): int
+  local a = 1;
+  local b = 2;
+  a, b = b, a;
+  return 0
+end

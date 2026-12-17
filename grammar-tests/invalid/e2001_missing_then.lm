@@ -1,0 +1,4 @@
+-- expect: reject(E2001)
+function f()
+  if true print(1) end;
+end

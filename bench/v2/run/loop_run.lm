@@ -1,0 +1,17 @@
+extern fn getenv(name: string): string
+extern fn atol(s: string): int64
+
+function main(): int
+  local m = 1000;
+  if m <= 0 then
+    m = 1000
+  end;
+  local s = 0;
+  local i = 1;
+  while i <= 20000000 do
+    s = s + (i * 37) % m;
+    i = i + 1
+  end;
+  print(s);
+  return 0
+end

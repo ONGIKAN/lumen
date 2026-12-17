@@ -1,0 +1,19 @@
+[package]
+name = "lumen"
+version = "0.3.1"
+edition = "2021"
+
+[lib]
+name = "lumen"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lumen"
+path = "src/main.rs"
+
+[dependencies]
+cranelift-jit = "0.115"
+cranelift-module = "0.115"
+cranelift-codegen = "0.115"
+cranelift-frontend = "0.115"
+cranelift-native = "0.115"

@@ -1,0 +1,998 @@
+-- ---------- 代码生成（AST → C） ----------
+-- 与 Rust 版 codegen.rs 逐条对齐。三条铁律：
+--   1. 每个子表达式先落进临时变量，绝不依赖 C 的实参求值顺序；
+--   2. while 条件每轮重新求值（用 for(;;) 包住），不能提到循环外；
+--   3. if/elseif 的条件代码落在各自的 else 作用域里，不能写进上一个分支块。
+-- 状态全部放数组字段里：结构体是值类型，按值传参会丢修改，数组是引用才改得动。
+
+type Scope = struct
+  nm: string[],
+  cn: string[]
+end
+
+type Cg = struct
+  ntmp: int[],
+  nvar: int[],
+  ind: int[],
+  depth: int[],
+  sc: Scope[],
+  body: string[],
+  st: Node[],
+  pr: Node[],
+  bstart: int[]
+end
+
+function no_ty(): Node
+  return nd(0)
+end
+
+function new_scope(): Scope
+  return Scope { nm = [], cn = [] }
+end
+
+function new_cg(prog: Node): Cg
+  local st: Node[] = [];
+  for i = 0, #prog.kids - 1 do
+    if prog.kids[i].kind == 5 then
+      push(st, prog.kids[i])
+    end
+  end;
+  return Cg { ntmp = [0], nvar = [0], ind = [1], depth = [1], sc = [new_scope()], body = [], st = st, pr = [prog], bstart = [0] }
+end
+
+function em(cg: Cg, line: string): void
+  local s = "";
+  for i = 0, cg.ind[0] - 1 do
+    s = s .. "  "
+  end;
+  push(cg.body, s .. line)
+end
+
+function tmp(cg: Cg): string
+  cg.ntmp[0] = cg.ntmp[0] + 1;
+  local n = "t" .. cg.ntmp[0];
+  em(cg, "lm_val " .. n .. ";");
+  return n
+end
+
+function decl(cg: Cg, name: string): string
+  cg.nvar[0] = cg.nvar[0] + 1;
+  local cn = "v" .. cg.nvar[0] .. "_" .. name;
+  local s = cg.sc[cg.depth[0] - 1];
+  push(s.nm, name);
+  push(s.cn, cn);
+  return cn
+end
+
+function push_scope(cg: Cg): void
+  if cg.depth[0] < #cg.sc then
+    cg.sc[cg.depth[0]] = new_scope()
+  else
+    push(cg.sc, new_scope())
+  end;
+  cg.depth[0] = cg.depth[0] + 1
+end
+
+function pop_scope(cg: Cg): void
+  cg.depth[0] = cg.depth[0] - 1
+end
+
+-- 从内到外找最近的同名变量；找不到说明是函数或未定义，boxed 后端不把函数当值
+function resolve(cg: Cg, name: string): string
+  local d = cg.depth[0] - 1;
+  while d >= 0 do
+    local s = cg.sc[d];
+    local i = #s.nm - 1;
+    while i >= 0 do
+      if s.nm[i] == name then
+        return s.cn[i]
+      end;
+      i = i - 1
+    end;
+    d = d - 1
+  end;
+  return "Vvoid()"
+end
+
+function st_find(cg: Cg, name: string): Node
+  for i = 0, #cg.st - 1 do
+    if cg.st[i].sval == name then
+      return cg.st[i]
+    end
+  end;
+  return nd(5)
+end
+
+function find_item(cg: Cg, name: string): int
+  local p = cg.pr[0];
+  for i = 0, #p.kids - 1 do
+    local it = p.kids[i];
+    if it.kind == 2 and it.sval == name then
+      return 2
+    elseif it.kind == 4 and it.kids[0].sval == name then
+      return 4
+    end
+  end;
+  return 0
+end
+
+-- 字节串 → C 字符串字面量（非法字节走八进制，避免 \x 贪婪吞字符）
+function oct3(n: int): string
+  local a = n / 64;
+  local b = (n % 64) / 8;
+  local c = n % 8;
+  local s = "" .. a .. b .. c;
+  return s
+end
+
+function c_lit(s: string): string
+  local r = "\"";
+  for i = 0, #s - 1 do
+    local b = char_at(s, i);
+    if b == 34 then
+      r = r .. "\\\""
+    elseif b == 92 then
+      r = r .. "\\\\"
+    elseif b == 10 then
+      r = r .. "\\n"
+    elseif b == 9 then
+      r = r .. "\\t"
+    elseif b == 13 then
+      r = r .. "\\r"
+    elseif b >= 32 and b <= 126 then
+      r = r .. chr(b)
+    else
+      r = r .. "\\" .. oct3(b)
+    end
+  end;
+  return r .. "\""
+end
+
+function q(s: string): string
+  return "\"" .. s .. "\""
+end
+
+function zero_of(cg: Cg, t: Node): string
+  if t.kind == 10 then
+    return "Vint(0)"
+  elseif t.kind == 11 then
+    return "Vfloat(0.0)"
+  elseif t.kind == 12 then
+    return "Vbool(0)"
+  elseif t.kind == 13 then
+    return "Vstrn(\"\", 0)"
+  elseif t.kind == 15 then
+    return "Vptr(NULL)"
+  elseif t.kind == 16 then
+    return "lm_Varr(lm_arr_new(0))"
+  elseif t.kind == 17 then
+    local z = zero_of(cg, t.kids[1]);
+    return "lm_Vmap(lm_map_new(" .. z .. "))"
+  elseif t.kind == 22 then
+    local s = st_find(cg, t.sval);
+    local v = tmp(cg);
+    em(cg, v .. " = lm_stv(lm_st_new(&lm_desc_" .. t.sval .. "));");
+    for i = 0, #s.kids - 1 do
+      local f = s.kids[i];
+      local z = zero_of(cg, f.kids[0]);
+      em(cg, "lm_st_set(" .. v .. ", " .. q(f.sval) .. ", " .. z .. ");")
+    end;
+    return v
+  end;
+  return "Vvoid()"
+end
+
+-- ---------- 表达式 ----------
+function gen_exp(cg: Cg, e: Node, want: Node): string
+  local k = e.kind;
+  if k == 50 then
+    if want.kind == 11 then
+      return "Vfloat(" .. e.sval .. ".0)"
+    end;
+    return "Vint(" .. e.sval .. "LL)"
+  elseif k == 51 then
+    local t = e.sval;
+    if find(t, ".") < 0 and find(t, "e") < 0 and find(t, "E") < 0 then
+      t = t .. ".0"
+    end;
+    return "Vfloat(" .. t .. ")"
+  elseif k == 52 then
+    return "Vstrn(" .. c_lit(e.sval) .. ", " .. #e.sval .. ")"
+  elseif k == 53 then
+    if e.ival == 1 then
+      return "Vbool(1)"
+    end;
+    return "Vbool(0)"
+  elseif k == 54 then
+    return resolve(cg, e.sval)
+  elseif k == 55 then
+    local a = gen_exp(cg, e.kids[0], no_ty());
+    if e.sval == "not" then
+      return "lm_not(" .. a .. ")"
+    elseif e.sval == "#" then
+      return "lm_len(" .. a .. ")"
+    end;
+    return "lm_neg(" .. a .. ")"
+  elseif k == 56 then
+    return gen_bin(cg, e)
+  elseif k == 57 then
+    -- 调用结果必须落临时变量：C 实参求值顺序未指定，内联会与解释器不一致
+    local v = gen_call(cg, e);
+    local t = tmp(cg);
+    em(cg, t .. " = " .. v .. ";");
+    return t
+  elseif k == 58 then
+    local x = gen_exp(cg, e.kids[0], no_ty());
+    local y = gen_exp(cg, e.kids[1], nd(10));
+    return "lm_idx_get(" .. x .. ", " .. y .. ")"
+  elseif k == 59 then
+    local x = gen_exp(cg, e.kids[0], no_ty());
+    return "lm_st_get(" .. x .. ", " .. q(e.kids[1].sval) .. ")"
+  elseif k == 60 then
+    return gen_array(cg, e, want)
+  elseif k == 61 then
+    return gen_map(cg, e, want)
+  elseif k == 63 then
+    return gen_struct(cg, e)
+  elseif k == 65 then
+    -- spawn：实参先求值，再交给 lm_spawn 拷进堆
+    local na = #e.kids;
+    if na == 0 then
+      return "lm_spawn(lm_fn_" .. e.sval .. ", 0, NULL)"
+    end;
+    local vs = "";
+    for i = 0, na - 1 do
+      if i > 0 then
+        vs = vs .. ", "
+      end;
+      vs = vs .. gen_exp(cg, e.kids[i], no_ty())
+    end;
+    return "lm_spawn(lm_fn_" .. e.sval .. ", " .. na .. ", (lm_val[]){ " .. vs .. " })"
+  elseif k == 66 then
+    local c = gen_exp(cg, e.kids[1], nd(10));
+    local z = zero_of(cg, e.kids[0]);
+    return "lm_chan_new(lm_numi(" .. c .. "), " .. z .. ")"
+  elseif k == 67 then
+    local v = gen_exp(cg, e.kids[1], no_ty());
+    return "lm_shared_new(" .. v .. ")"
+  end;
+  return "Vvoid()"
+end
+
+function gen_bin(cg: Cg, e: Node): string
+  local op = e.sval;
+  local a = e.kids[0];
+  local b = e.kids[1];
+  if op == "and" then
+    local t = tmp(cg);
+    local l = gen_exp(cg, a, nd(12));
+    em(cg, "if (lm_truthy(" .. l .. ")) {");
+    cg.ind[0] = cg.ind[0] + 1;
+    local r = gen_exp(cg, b, nd(12));
+    em(cg, t .. " = Vbool(lm_truthy(" .. r .. "));");
+    cg.ind[0] = cg.ind[0] - 1;
+    em(cg, "} else {");
+    cg.ind[0] = cg.ind[0] + 1;
+    em(cg, t .. " = Vbool(0);");
+    cg.ind[0] = cg.ind[0] - 1;
+    em(cg, "}");
+    return t
+  end;
+  if op == "or" then
+    local t = tmp(cg);
+    local l = gen_exp(cg, a, nd(12));
+    em(cg, "if (lm_truthy(" .. l .. ")) {");
+    cg.ind[0] = cg.ind[0] + 1;
+    em(cg, t .. " = Vbool(1);");
+    cg.ind[0] = cg.ind[0] - 1;
+    em(cg, "} else {");
+    cg.ind[0] = cg.ind[0] + 1;
+    local r = gen_exp(cg, b, nd(12));
+    em(cg, t .. " = Vbool(lm_truthy(" .. r .. "));");
+    cg.ind[0] = cg.ind[0] - 1;
+    em(cg, "}");
+    return t
+  end;
+  local x = gen_exp(cg, a, no_ty());
+  local y = gen_exp(cg, b, no_ty());
+  local f = "lm_eq";
+  if op == "+" then
+    f = "lm_add"
+  elseif op == "-" then
+    f = "lm_sub"
+  elseif op == "*" then
+    f = "lm_mul"
+  elseif op == "/" then
+    f = "lm_div"
+  elseif op == "%" then
+    f = "lm_mod"
+  elseif op == ".." then
+    f = "lm_cat"
+  elseif op == "!=" then
+    f = "lm_ne"
+  elseif op == "~=" then
+    f = "lm_ne"
+  elseif op == "<" then
+    f = "lm_lt"
+  elseif op == "<=" then
+    f = "lm_le"
+  elseif op == ">" then
+    f = "lm_gt"
+  elseif op == ">=" then
+    f = "lm_ge"
+  end;
+  return f .. "(" .. x .. ", " .. y .. ")"
+end
+
+function gen_array(cg: Cg, e: Node, want: Node): string
+  local elem = no_ty();
+  if want.kind == 16 then
+    elem = want.kids[0]
+  end;
+  local t = tmp(cg);
+  em(cg, t .. " = lm_Varr(lm_arr_new(" .. #e.kids .. "));");
+  for i = 0, #e.kids - 1 do
+    local v = gen_exp(cg, e.kids[i], elem);
+    em(cg, "lm_arr_push(" .. t .. ".u.a, " .. v .. ");")
+  end;
+  return t
+end
+
+function gen_map(cg: Cg, e: Node, want: Node): string
+  local vt = no_ty();
+  local zero = "Vvoid()";
+  if want.kind == 17 then
+    vt = want.kids[1];
+    zero = zero_of(cg, vt)
+  end;
+  local t = tmp(cg);
+  em(cg, t .. " = lm_Vmap(lm_map_new(" .. zero .. "));");
+  for i = 0, #e.kids - 1 do
+    local en = e.kids[i];
+    local k = gen_exp(cg, en.kids[0], no_ty());
+    local v = gen_exp(cg, en.kids[1], vt);
+    em(cg, "lm_map_set(" .. t .. ".u.m, " .. k .. ", " .. v .. ");")
+  end;
+  return t
+end
+
+function gen_struct(cg: Cg, e: Node): string
+  local s = st_find(cg, e.sval);
+  local t = tmp(cg);
+  em(cg, t .. " = lm_stv(lm_st_new(&lm_desc_" .. e.sval .. "));");
+  -- 未写出的字段先补零值
+  for i = 0, #s.kids - 1 do
+    local f = s.kids[i];
+    if not has_field(e, f.sval) then
+      local z = zero_of(cg, f.kids[0]);
+      em(cg, "lm_st_set(" .. t .. ", " .. q(f.sval) .. ", " .. z .. ");")
+    end
+  end;
+  for i = 0, #e.kids - 1 do
+    local fi = e.kids[i];
+    local fty = no_ty();
+    for j = 0, #s.kids - 1 do
+      if s.kids[j].sval == fi.sval then
+        fty = s.kids[j].kids[0]
+      end
+    end;
+    local v = gen_exp(cg, fi.kids[0], fty);
+    em(cg, "lm_st_set(" .. t .. ", " .. q(fi.sval) .. ", " .. v .. ");")
+  end;
+  return t
+end
+
+function has_field(e: Node, name: string): bool
+  for i = 0, #e.kids - 1 do
+    if e.kids[i].sval == name then
+      return true
+    end
+  end;
+  return false
+end
+
+-- ---------- 调用 ----------
+function builtin_c(n: string): string
+  if n == "print" then
+    return "lm_print"
+  elseif n == "to_string" then
+    return "lm_to_string"
+  elseif n == "len" then
+    return "lm_len"
+  elseif n == "push" then
+    return "lm_push"
+  elseif n == "substr" then
+    return "lm_substr"
+  elseif n == "find" then
+    return "lm_find"
+  elseif n == "char_at" then
+    return "lm_char_at"
+  elseif n == "ord" then
+    return "lm_ord"
+  elseif n == "chr" then
+    return "lm_chr"
+  elseif n == "parse_int" then
+    return "lm_parse_int"
+  elseif n == "parse_float" then
+    return "lm_parse_float"
+  elseif n == "error" then
+    return "lm_error"
+  elseif n == "read_file" then
+    return "lm_read_file"
+  elseif n == "write_file" then
+    return "lm_write_file"
+  elseif n == "run" then
+    return "lm_run"
+  elseif n == "exec" then
+    return "lm_exec"
+  elseif n == "get_args" then
+    return "lm_get_args"
+  elseif n == "env" then
+    return "lm_env"
+  elseif n == "exit" then
+    return "lm_exit"
+  elseif n == "cpu_count" then
+    return "lm_cpu_count"
+  elseif n == "set_error" then
+    return "lm_set_error"
+  elseif n == "last_error" then
+    return "lm_last_error"
+  elseif n == "clear_error" then
+    return "lm_clear_error"
+  elseif n == "has_error" then
+    return "lm_has_error"
+  end;
+  return ""
+end
+
+function arg_list(cg: Cg, call: Node): string
+  local vs = "";
+  for i = 1, #call.kids - 1 do
+    if i > 1 then
+      vs = vs .. ", "
+    end;
+    vs = vs .. gen_exp(cg, call.kids[i], no_ty())
+  end;
+  return vs
+end
+
+function gen_call(cg: Cg, call: Node): string
+  local callee = call.kids[0];
+  local na = #call.kids - 1;
+  if callee.kind == 54 then
+    local cn = builtin_c(callee.sval);
+    if cn != "" then
+      if callee.sval == "print" then
+        if na == 0 then
+          return "lm_print(0, NULL)"
+        end;
+        return "lm_print(" .. na .. ", (lm_val[]){ " .. arg_list(cg, call) .. " })"
+      end;
+      return cn .. "(" .. arg_list(cg, call) .. ")"
+    end;
+    local kind = find_item(cg, callee.sval);
+    if kind != 0 then
+      local pre = "lm_fn_";
+      if kind == 4 then
+        pre = "lm_ext_"
+      end;
+      if na == 0 then
+        return pre .. callee.sval .. "(NULL)"
+      end;
+      return pre .. callee.sval .. "((lm_val[]){ " .. arg_list(cg, call) .. " })"
+    end
+  end;
+  -- 方法调用：chan / future / shared
+  if callee.kind == 59 then
+    local r = gen_exp(cg, callee.kids[0], no_ty());
+    local rt = tmp(cg);
+    em(cg, rt .. " = " .. r .. ";");
+    local vs = rt;
+    for i = 1, #call.kids - 1 do
+      vs = vs .. ", " .. gen_exp(cg, call.kids[i], no_ty())
+    end;
+    local f = "";
+    local m = callee.kids[1].sval;
+    if m == "send" then
+      f = "lm_chan_send"
+    elseif m == "recv" then
+      f = "lm_chan_recv"
+    elseif m == "close" then
+      f = "lm_chan_close"
+    elseif m == "is_closed" then
+      f = "lm_chan_is_closed"
+    elseif m == "len" then
+      f = "lm_chan_len"
+    elseif m == "get" then
+      f = "lm_future_get"
+    elseif m == "load" then
+      f = "lm_shared_load"
+    elseif m == "store" then
+      f = "lm_shared_store"
+    elseif m == "fetch_add" then
+      f = "lm_shared_fetch_add"
+    elseif m == "compare_exchange" then
+      f = "lm_shared_cas"
+    end;
+    if f == "" then
+      return "Vvoid()"
+    end;
+    return f .. "(" .. vs .. ")"
+  end;
+  return "Vvoid()"
+end
+
+-- ---------- 左值 ----------
+function store_lvalue(cg: Cg, lv: Node, val: string): void
+  if lv.kind == 54 then
+    local cn = resolve(cg, lv.sval);
+    em(cg, cn .. " = lm_clone(" .. val .. ");");
+    return
+  end;
+  -- 把 a[i].f 这种链拆成 基准 + 路径段
+  local segs: Node[] = [];
+  local cur = lv;
+  while cur.kind == 58 or cur.kind == 59 do
+    push(segs, cur);
+    cur = cur.kids[0]
+  end;
+  if cur.kind != 54 then
+    em(cg, "/* 非法赋值目标，已跳过 */");
+    return
+  end;
+  local base = resolve(cg, cur.sval);
+  local i = #segs - 1;
+  while i >= 0 do
+    local sg = segs[i];
+    local last = i == 0;
+    if sg.kind == 58 then
+      local idx = gen_exp(cg, sg.kids[1], nd(10));
+      if last then
+        em(cg, "lm_idx_set(" .. base .. ", " .. idx .. ", " .. val .. ");")
+      else
+        local t = tmp(cg);
+        em(cg, t .. " = lm_idx_get(" .. base .. ", " .. idx .. ");");
+        base = t
+      end
+    else
+      local fname = q(sg.kids[1].sval);
+      if last then
+        em(cg, "lm_st_set(" .. base .. ", " .. fname .. ", " .. val .. ");")
+      else
+        local t = tmp(cg);
+        em(cg, t .. " = lm_st_get(" .. base .. ", " .. fname .. ");");
+        base = t
+      end
+    end;
+    i = i - 1
+  end
+end
+
+-- ---------- 语句 ----------
+function gen_stat(cg: Cg, s: Node): void
+  local k = s.kind;
+  if k == 31 then
+    gen_local(cg, s)
+  elseif k == 33 then
+    local v = gen_exp(cg, s.kids[1], no_ty());
+    store_lvalue(cg, s.kids[0], v)
+  elseif k == 34 then
+    local v = gen_exp(cg, s.kids[0], no_ty());
+    em(cg, "(void)" .. v .. ";")
+  elseif k == 35 then
+    gen_if(cg, s)
+  elseif k == 37 then
+    -- 条件里可能有短路块等语句，必须每轮重新求值
+    em(cg, "for (;;) {");
+    cg.ind[0] = cg.ind[0] + 1;
+    local cv = gen_exp(cg, s.kids[0], nd(12));
+    em(cg, "if (!lm_truthy(" .. cv .. ")) break;");
+    gen_block(cg, s.kids[1]);
+    cg.ind[0] = cg.ind[0] - 1;
+    em(cg, "}")
+  elseif k == 38 then
+    gen_fornum(cg, s)
+  elseif k == 39 then
+    gen_forin(cg, s)
+  elseif k == 40 then
+    if #s.kids == 0 then
+      em(cg, "return Vvoid();")
+    else
+      local v = gen_exp(cg, s.kids[0], no_ty());
+      em(cg, "return lm_clone(" .. v .. ");")
+    end
+  elseif k == 41 then
+    em(cg, "break;")
+  elseif k == 42 then
+    em(cg, "continue;")
+  end
+end
+
+function gen_local(cg: Cg, s: Node): void
+  -- 前缀的 Bind（kind 32）是声明，剩下的是初始化表达式
+  local nb = 0;
+  while nb < #s.kids and s.kids[nb].kind == 32 do
+    nb = nb + 1
+  end;
+  local nin = #s.kids - nb;
+  for i = 0, nb - 1 do
+    local b = s.kids[i];
+    if nin == 0 then
+      local z = "Vvoid()";
+      if #b.kids > 0 then
+        z = zero_of(cg, b.kids[0])
+      end;
+      local cn = decl(cg, b.sval);
+      em(cg, "lm_val " .. cn .. " = " .. z .. ";")
+    else
+      local ty = no_ty();
+      if #b.kids > 0 then
+        ty = b.kids[0]
+      end;
+      local v = gen_exp(cg, s.kids[nb + i], ty);
+      local cn = decl(cg, b.sval);
+      em(cg, "lm_val " .. cn .. " = lm_clone(" .. v .. ");")
+    end
+  end
+end
+
+function gen_if(cg: Cg, s: Node): void
+  local nk = #s.kids;
+  local he = false;
+  if nk > 0 and s.kids[nk - 1].kind == 30 then
+    he = true
+  end;
+  gen_arm(cg, s, 0, he)
+end
+
+function gen_arm(cg: Cg, s: Node, idx: int, he: bool): void
+  local nk = #s.kids;
+  local na = nk;
+  if he then
+    na = nk - 1
+  end;
+  if idx >= na then
+    if he then
+      em(cg, "{");
+      cg.ind[0] = cg.ind[0] + 1;
+      gen_block(cg, s.kids[nk - 1]);
+      cg.ind[0] = cg.ind[0] - 1;
+      em(cg, "}")
+    end;
+    return
+  end;
+  local arm = s.kids[idx];
+  local cv = gen_exp(cg, arm.kids[0], nd(12));
+  em(cg, "if (lm_truthy(" .. cv .. ")) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  gen_block(cg, arm.kids[1]);
+  cg.ind[0] = cg.ind[0] - 1;
+  if idx + 1 < na or he then
+    em(cg, "} else {");
+    cg.ind[0] = cg.ind[0] + 1;
+    gen_arm(cg, s, idx + 1, he);
+    cg.ind[0] = cg.ind[0] - 1
+  end;
+  em(cg, "}")
+end
+
+function gen_fornum(cg: Cg, s: Node): void
+  local nk = #s.kids;
+  local has_step = nk == 4;
+  local lo = gen_exp(cg, s.kids[0], nd(10));
+  local hi = gen_exp(cg, s.kids[1], nd(10));
+  local st = "Vint(1)";
+  if has_step then
+    st = gen_exp(cg, s.kids[2], nd(10))
+  end;
+  em(cg, "{");
+  cg.ind[0] = cg.ind[0] + 1;
+  local hv = tmp(cg);
+  em(cg, hv .. " = " .. hi .. ";");
+  local sv = tmp(cg);
+  em(cg, sv .. " = " .. st .. ";");
+  em(cg, "if (lm_numi(" .. sv .. ") == 0) lm_fatal(\"for 的步长不能为 0\");");
+  local cn = decl(cg, s.sval);
+  em(cg, "lm_val " .. cn .. " = " .. lo .. ";");
+  em(cg, "for (; lm_numi(" .. sv .. ") > 0 ? lm_numi(" .. cn .. ") <= lm_numi(" .. hv .. ") : lm_numi(" .. cn .. ") >= lm_numi(" .. hv .. "); " .. cn .. " = Vint(lm_numi(" .. cn .. ") + lm_numi(" .. sv .. "))) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  gen_block(cg, s.kids[nk - 1]);
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}")
+end
+
+function gen_forin(cg: Cg, s: Node): void
+  local nk = #s.kids;
+  local it = gen_exp(cg, s.kids[nk - 2], no_ty());
+  local blk = s.kids[nk - 1];
+  local two = nk > 2;
+  em(cg, "{");
+  cg.ind[0] = cg.ind[0] + 1;
+  local iv = tmp(cg);
+  em(cg, iv .. " = " .. it .. ";");
+  em(cg, "if (" .. iv .. ".t == T_ARR) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  em(cg, "for (i64 _j = 0; _j < " .. iv .. ".u.a->len; _j++) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  push_scope(cg);
+  local c0 = decl(cg, s.sval);
+  if two then
+    local c1 = decl(cg, s.kids[0].sval);
+    em(cg, "lm_val " .. c0 .. " = Vint(_j);");
+    em(cg, "lm_val " .. c1 .. " = " .. iv .. ".u.a->items[_j];")
+  else
+    em(cg, "lm_val " .. c0 .. " = " .. iv .. ".u.a->items[_j];")
+  end;
+  gen_block(cg, blk);
+  pop_scope(cg);
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "} else if (" .. iv .. ".t == T_MAP) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  em(cg, "for (i64 _j = 0; _j < " .. iv .. ".u.m->n; _j++) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  push_scope(cg);
+  local d0 = decl(cg, s.sval);
+  if two then
+    local d1 = decl(cg, s.kids[0].sval);
+    em(cg, "lm_val " .. d0 .. " = " .. iv .. ".u.m->keys[_j];");
+    em(cg, "lm_val " .. d1 .. " = " .. iv .. ".u.m->vals[_j];")
+  else
+    em(cg, "lm_val " .. d0 .. " = " .. iv .. ".u.m->vals[_j];")
+  end;
+  gen_block(cg, blk);
+  pop_scope(cg);
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "} else {");
+  cg.ind[0] = cg.ind[0] + 1;
+  em(cg, "lm_fatal(\"for..in 不能遍历该类型\");");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}")
+end
+
+function gen_block(cg: Cg, b: Node): void
+  push_scope(cg);
+  for i = 0, #b.kids - 1 do
+    gen_stat(cg, b.kids[i])
+  end;
+  pop_scope(cg)
+end
+
+
+-- ---------- FFI 包装（与 Rust 版 codegen::ffi_wrapper 逐字节一致）----------
+
+function ffi_ctype(t: Node): string
+  if t.kind == 10 then
+    if t.sval == "32" then
+      return "int32_t"
+    end;
+    if t.sval == "64" then
+      return "int64_t"
+    end;
+    return "i64"
+  end;
+  if t.kind == 11 then
+    return "double"
+  end;
+  if t.kind == 12 then
+    return "int"
+  end;
+  if t.kind == 13 then
+    return "const char*"
+  end;
+  return ""
+end
+
+function ffi_arg(t: Node, i: int): string
+  local ix = to_string(i);
+  if t.kind == 10 then
+    if t.sval == "32" then
+      return "lm_ffi_i32(a[" .. ix .. "])"
+    end;
+    return "lm_ffi_i(a[" .. ix .. "])"
+  end;
+  if t.kind == 11 then
+    return "lm_ffi_f(a[" .. ix .. "])"
+  end;
+  if t.kind == 12 then
+    return "lm_ffi_b(a[" .. ix .. "])"
+  end;
+  return "lm_ffi_s(a[" .. ix .. "])"
+end
+
+function ffi_ret_conv(t: Node): string
+  if t.kind == 10 then
+    return "Vint((i64)lm_r)"
+  end;
+  if t.kind == 11 then
+    return "Vfloat(lm_r)"
+  end;
+  if t.kind == 12 then
+    return "Vbool(lm_r)"
+  end;
+  return "lm_ffi_rs(lm_r)"
+end
+
+function gen_extern(it: Node): void
+  local nm = it.kids[0].sval;
+  local lib = it.sval;
+  local ps = it.kids[1];
+  local rt = it.kids[2];
+
+  -- 支持的 ABI 类型：int / float / bool / string，返回再加 void
+  local ok = 1;
+  local atys = "";
+  local acall = "";
+  local n = #ps.kids;
+  for i = 0, n - 1 do
+    local pt = ps.kids[i].kids[0];
+    local ct = ffi_ctype(pt);
+    if ct == "" then
+      ok = 0
+    end;
+    if i > 0 then
+      atys = atys .. ", ";
+      acall = acall .. ", "
+    end;
+    atys = atys .. ct;
+    acall = acall .. ffi_arg(pt, i)
+  end;
+  if rt.kind != 14 then
+    if ffi_ctype(rt) == "" then
+      ok = 0
+    end
+  end;
+  if n == 0 then
+    atys = "void"
+  end;
+
+  print("static lm_val lm_ext_" .. nm .. "(lm_val* a) {");
+  print("  (void)a;");
+  if ok == 0 then
+    print("  lm_fatal(" .. q("extern " .. nm .. " 的签名含 FFI 不支持的类型（只支持 int/float/bool/string/void）") .. ");");
+    print("  return Vvoid();");
+    print("}")
+  else
+    print("  static void* lm_p = NULL;");
+    print("  if (!lm_p) lm_p = lm_ffi_sym(\"" .. lib .. "\", \"" .. nm .. "\");");
+    if rt.kind == 14 then
+      print("  typedef void (*lm_ft)(" .. atys .. ");");
+      print("  lm_ft lm_f = (lm_ft)lm_p;");
+      print("  lm_f(" .. acall .. ");");
+      print("  return Vvoid();")
+    else
+      local ct = ffi_ctype(rt);
+      print("  typedef " .. ct .. " (*lm_ft)(" .. atys .. ");");
+      print("  lm_ft lm_f = (lm_ft)lm_p;");
+      print("  " .. ct .. " lm_r = lm_f(" .. acall .. ");");
+      print("  return " .. ffi_ret_conv(rt) .. ";")
+    end;
+    print("}")
+  end
+end
+
+function gen_func(cg: Cg, f: Node): void
+  cg.depth[0] = 1;
+  cg.sc[0] = new_scope();
+  cg.ind[0] = 1;
+  em(cg, "static lm_val lm_fn_" .. f.sval .. "(lm_val* a) {");
+  cg.ind[0] = cg.ind[0] + 1;
+  local ps = f.kids[0];
+  for i = 0, #ps.kids - 1 do
+    local p = ps.kids[i];
+    local cn = decl(cg, p.sval);
+    -- 结构体是值语义：形参必须拷贝，否则改形参会改到实参
+    em(cg, "lm_val " .. cn .. " = lm_clone(a[" .. i .. "]);")
+  end;
+  gen_block(cg, f.kids[2]);
+  em(cg, "return Vvoid();");
+  cg.ind[0] = cg.ind[0] - 1;
+  em(cg, "}")
+end
+
+function flush(cg: Cg): void
+  for i = cg.bstart[0], #cg.body - 1 do
+    print(cg.body[i])
+  end;
+  cg.bstart[0] = #cg.body
+end
+
+-- ---------- 整程序 ----------
+function gen_prog(prog: Node): void
+  local cg = new_cg(prog);
+  print("/* 由 lumen 自举编译器生成 —— 请勿手改 */");
+
+  -- 结构体字段名表
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 5 then
+      if #it.kids == 0 then
+        print("static const char* lm_fld_" .. it.sval .. "[] = { 0 };");
+        print("static const lm_stdesc lm_desc_" .. it.sval .. " = { \"" .. it.sval .. "\", 0, 0, lm_fld_" .. it.sval .. ", 0 };")
+      else
+        local names = "";
+        for j = 0, #it.kids - 1 do
+          if j > 0 then
+            names = names .. ", "
+          end;
+          names = names .. q(it.kids[j].sval)
+        end;
+        print("static const char* lm_fld_" .. it.sval .. "[] = { " .. names .. " };");
+        print("static const lm_stdesc lm_desc_" .. it.sval .. " = { \"" .. it.sval .. "\", " .. #it.kids .. ", 0, lm_fld_" .. it.sval .. ", 0 };")
+      end
+    end
+  end;
+  print("");
+
+  -- 函数原型
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 2 then
+      print("static lm_val lm_fn_" .. it.sval .. "(lm_val* a);")
+    elseif it.kind == 4 then
+      print("static lm_val lm_ext_" .. it.kids[0].sval .. "(lm_val* a);")
+    end
+  end;
+  print("");
+
+  -- extern 包装：按签名构造函数指针，运行时 dlsym 取地址
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 4 then
+      gen_extern(it);
+      print("")
+    end
+  end;
+
+  -- 函数体
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 2 then
+      gen_func(cg, it);
+      flush(cg)
+    end
+  end;
+
+  -- 入口
+  local m = no_ty();
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 2 and it.sval == "main" then
+      m = it
+    end
+  end;
+  if m.kind == 0 then
+    error("找不到入口函数 main（build 要求存在）")
+  end;
+  local call = "lm_fn_main(NULL)";
+  if #m.kids[0].kids > 0 then
+    call = "lm_fn_main((lm_val[]){ lm_get_args() })"
+  end;
+  print("int main(int argc, char** argv) {");
+  print("  lm_set_args(argc > 0 ? argc - 1 : 0, argv + 1);");
+  print("  lm_val r = " .. call .. ";");
+  print("  fflush(stdout);");
+  print("  i64 code = (r.t == T_INT) ? r.u.i : 0;");
+  print("  return (int)(code & 0xff);");
+  print("}")
+end
+
+function main(): int
+  local args = get_args();
+  if #args < 1 then
+    error("用法: lumenc <file.lm>   （C 源码输出到 stdout）")
+  end;
+  local src = read_file(args[0]);
+  local ts = lex(src);
+  local p = LP { ts = ts, i = [0] };
+  local prog = parse_program(p);
+  gen_prog(prog);
+  return 0
+end

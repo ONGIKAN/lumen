@@ -1,0 +1,13 @@
+-- expect: accept
+-- covers: typedef field structlit sfield，含空结构体
+
+type Point = struct x: int, y: int end
+type Empty = struct end
+
+function main(): int
+  local p = Point { x = 1, y = 2 };
+  local q = Point { x = 3 };
+  local e = Empty {};
+  print(p.x + q.y);
+  return 0
+end

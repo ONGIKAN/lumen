@@ -1,0 +1,141 @@
+-- 行级 diff：LCS 动态规划 + 统一格式输出
+module diff
+
+  -- 返回操作序列编码：1 相同，2 删除，3 新增；配合行号数组
+  export function diff_ops(a: string[], b: string[]): int[]
+    local n = #a;
+    local m = #b;
+    -- dp 用一维 (n+1)*(m+1) 拉平
+    local w = m + 1;
+    local dp: int[] = [];
+    for i = 0, (n + 1) * w - 1 do
+      push(dp, 0);
+    end;
+    local i = n - 1;
+    while i >= 0 do
+      local j = m - 1;
+      while j >= 0 do
+        local best = 0;
+        if a[i] == b[j] then
+          best = dp[(i + 1) * w + j + 1] + 1;
+        else
+          local x = dp[(i + 1) * w + j];
+          local y = dp[i * w + j + 1];
+          if x > y then
+            best = x;
+          else
+            best = y;
+          end;
+        end;
+        dp[i * w + j] = best;
+        j = j - 1;
+      end;
+      i = i - 1;
+    end;
+    local ops: int[] = [];
+    local p = 0;
+    local q = 0;
+    while p < n and q < m do
+      if a[p] == b[q] then
+        push(ops, 1);
+        p = p + 1;
+        q = q + 1;
+      elseif dp[(p + 1) * w + q] >= dp[p * w + q + 1] then
+        push(ops, 2);
+        p = p + 1;
+      else
+        push(ops, 3);
+        q = q + 1;
+      end;
+    end;
+    while p < n do
+      push(ops, 2);
+      p = p + 1;
+    end;
+    while q < m do
+      push(ops, 3);
+      q = q + 1;
+    end;
+    return ops;
+  end
+
+  export function diff_unified(a: string, b: string, ctx: int): string
+    local la = lines(a);
+    local lb = lines(b);
+    local ops = diff_ops(la, lb);
+    local out = "--- a\n+++ b\n";
+    local p = 0;
+    local q = 0;
+    local changed = 0;
+    for k = 0, #ops - 1 do
+      if ops[k] == 1 then
+        if changed > 0 then
+          out = out .. "  " .. la[p] .. "\n";
+        end;
+        p = p + 1;
+        q = q + 1;
+      elseif ops[k] == 2 then
+        out = out .. "- " .. la[p] .. "\n";
+        p = p + 1;
+        changed = changed + 1;
+      else
+        out = out .. "+ " .. lb[q] .. "\n";
+        q = q + 1;
+        changed = changed + 1;
+      end;
+    end;
+    return out;
+  end
+
+  export function diff_stat(a: string, b: string): int[]
+    local ops = diff_ops(lines(a), lines(b));
+    local add = 0;
+    local del = 0;
+    for k = 0, #ops - 1 do
+      if ops[k] == 2 then
+        del = del + 1;
+      elseif ops[k] == 3 then
+        add = add + 1;
+      end;
+    end;
+    return [add, del];
+  end
+
+  export function diff_similarity(a: string, b: string): int
+    local la = lines(a);
+    local lb = lines(b);
+    local ops = diff_ops(la, lb);
+    local same = 0;
+    for k = 0, #ops - 1 do
+      if ops[k] == 1 then
+        same = same + 1;
+      end;
+    end;
+    local total = #la + #lb - same;
+    if total <= 0 then
+      return 100;
+    end;
+    return same * 100 / total;
+  end
+
+  function lines(s: string): string[]
+    local out: string[] = [];
+    local cur = "";
+    local deleted = false;
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c == 10 then
+        push(out, cur);
+        cur = "";
+        deleted = true;
+      else
+        cur = cur .. substr(s, i, i + 1);
+      end;
+    end;
+    if #cur > 0 then
+      push(out, cur);
+    end;
+    return out;
+  end
+
+end

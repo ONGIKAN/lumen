@@ -1,0 +1,11 @@
+# 配置
+title = "tbox demo"
+port = 8080
+
+[server]
+host = "127.0.0.1"
+debug = true
+tags = ["a", "b"]
+
+[server.tls]
+enabled = false

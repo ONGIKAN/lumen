@@ -1,0 +1,165 @@
+-- 位与编码：base64、CRC32、十六进制（Lumen 无移位运算符，用乘除模拟）
+module bits
+
+  export function b_pow2(n: int): int
+    local v = 1;
+    for i = 0, n - 1 do
+      v = v * 2;
+    end;
+    return v;
+  end
+
+  export function b_and(a: int, b: int, bits: int): int
+    local out = 0;
+    local p = 1;
+    local x = a;
+    local y = b;
+    for i = 0, bits - 1 do
+      if x % 2 == 1 and y % 2 == 1 then
+        out = out + p;
+      end;
+      x = x / 2;
+      y = y / 2;
+      p = p * 2;
+    end;
+    return out;
+  end
+
+  export function b_xor(a: int, b: int, bits: int): int
+    local out = 0;
+    local p = 1;
+    local x = a;
+    local y = b;
+    for i = 0, bits - 1 do
+      local bx = x % 2;
+      local by = y % 2;
+      if bx != by then
+        out = out + p;
+      end;
+      x = x / 2;
+      y = y / 2;
+      p = p * 2;
+    end;
+    return out;
+  end
+
+  export function b_hex_byte(v: int): string
+    local digits = "0123456789abcdef";
+    return substr(digits, v / 16, v / 16 + 1) .. substr(digits, v % 16, v % 16 + 1);
+  end
+
+  export function b_to_hex(s: string): string
+    local out = "";
+    for i = 0, #s - 1 do
+      out = out .. b_hex_byte(char_at(s, i));
+    end;
+    return out;
+  end
+
+  export function b_from_hex(h: string): string
+    local out = "";
+    local i = 0;
+    while i + 1 < #h do
+      local hi = hex_val(char_at(h, i));
+      local lo = hex_val(char_at(h, i + 1));
+      out = out .. chr(hi * 16 + lo);
+      i = i + 2;
+    end;
+    return out;
+  end
+
+  function hex_val(c: int): int
+    if c >= 48 and c <= 57 then
+      return c - 48;
+    end;
+    if c >= 97 and c <= 102 then
+      return c - 87;
+    end;
+    if c >= 65 and c <= 70 then
+      return c - 55;
+    end;
+    return 0;
+  end
+
+  export function b_b64_table(): string
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  end
+
+  export function b_base64(s: string): string
+    local tb = b_b64_table();
+    local out = "";
+    local i = 0;
+    while i < #s do
+      local a = char_at(s, i);
+      local b = 0;
+      local c = 0;
+      local rem = #s - i;
+      if rem > 1 then
+        b = char_at(s, i + 1);
+      end;
+      if rem > 2 then
+        c = char_at(s, i + 2);
+      end;
+      local n = a * 65536 + b * 256 + c;
+      out = out .. substr(tb, n / 262144 % 64, n / 262144 % 64 + 1);
+      out = out .. substr(tb, n / 4096 % 64, n / 4096 % 64 + 1);
+      if rem > 1 then
+        out = out .. substr(tb, n / 64 % 64, n / 64 % 64 + 1);
+      else
+        out = out .. "=";
+      end;
+      if rem > 2 then
+        out = out .. substr(tb, n % 64, n % 64 + 1);
+      else
+        out = out .. "=";
+      end;
+      i = i + 3;
+    end;
+    return out;
+  end
+
+  export function b_crc32(s: string): int
+    local crc = 4294967295;
+    for i = 0, #s - 1 do
+      local b = char_at(s, i);
+      crc = b_xor32(crc, b);
+      for k = 0, 7 do
+        if crc % 2 == 1 then
+          crc = b_xor32(crc / 2, 3988292384);
+        else
+          crc = crc / 2;
+        end;
+      end;
+    end;
+    return b_xor32(crc, 4294967295);
+  end
+
+  -- 32 位异或，避免依赖 b_xor 的 32 轮展开
+  export function b_xor32(a: int, b: int): int
+    local out = 0;
+    local p = 1;
+    local x = a;
+    local y = b;
+    for i = 0, 31 do
+      local bx = x % 2;
+      local by = y % 2;
+      if bx != by then
+        out = out + p;
+      end;
+      x = x / 2;
+      y = y / 2;
+      p = p * 2;
+    end;
+    return out;
+  end
+
+  export function b_crc32_hex(s: string): string
+    local v = b_crc32(s);
+    local out = "";
+    for k = 7, 0 do
+      out = out .. b_hex_byte(v / b_pow2(k * 4) % 16);
+    end;
+    return out;
+  end
+
+end

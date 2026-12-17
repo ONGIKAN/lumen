@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: 四种结构的空块体
+
+function f()
+end
+
+function g(): void
+  if true then end;
+  while false do end;
+  for i = 1, 0 do end;
+  parfor i = 1, 0 do end;
+end

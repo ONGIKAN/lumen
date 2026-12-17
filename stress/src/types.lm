@@ -1,0 +1,16 @@
+-- 公共类型：压测工程里所有模块共享的结构体都放这里。
+-- 刻意让它们被多个模块引用——这正是"改一个结构体，多少模块要重编"的场景。
+-- 字段名踩过的坑：end 是关键字，不能作字段名（Span 早期用过 end，报 E2001）。
+module types
+
+  type Span = struct file: string, lo: int, hi: int end
+
+  type Entry = struct key: string, val: string, tag: string end
+
+  type Stat = struct lines: int, words: int, chars: int, count: int, total: int end
+
+  type Table = struct ncols: int, nrows: int, headers: string[] end
+
+  type Opt = struct name: string, val: string, has: bool, v: int end
+
+end

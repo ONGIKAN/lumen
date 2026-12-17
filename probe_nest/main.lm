@@ -1,0 +1,18 @@
+function len_of(xs: int[]): int
+  return #xs;
+end
+function first_of(xs: int[]): int
+  if #xs == 0 then
+    return 0 - 99;
+  end;
+  return xs[0];
+end
+function main(): int
+  local a = [1, 2, 3];
+  print("局部变量 #a = " .. to_string(#a));
+  print("传字面量 # = " .. to_string(len_of([1, 2, 3])));
+  print("传变量   # = " .. to_string(len_of(a)));
+  print("传字面量 [0] = " .. to_string(first_of([7, 8])));
+  print("传变量   [0] = " .. to_string(first_of(a)));
+  return 0
+end

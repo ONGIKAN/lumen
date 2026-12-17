@@ -1,0 +1,24 @@
+extern fn clock(): int64
+
+type P = struct x: int, y: int end
+
+function main(): int
+  local n = 1000000;
+  local ps: P[] = [];
+  local t0 = clock();
+  local i = 0;
+  while i < n do
+    push(ps, P { x = i, y = i * 2 });
+    i = i + 1
+  end;
+  local s = 0;
+  i = 0;
+  while i < n do
+    local p = ps[i];
+    s = s + p.x + p.y;
+    i = i + 1
+  end;
+  local t1 = clock();
+  print(s, (t1 - t0) / 1000.0);
+  return 0
+end

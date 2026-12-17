@@ -1,0 +1,19 @@
+-- 小筛法：数组密集读写 + while 内层循环，校验和与素数个数必对
+function main(): int
+  local n = 1000;
+  local c: int[] = [];
+  for i = 0, n - 1 do push(c, 0) end;
+  local cnt = 0;
+  for i = 2, n - 1 do
+    if c[i] == 0 then
+      cnt = cnt + 1;
+      local j = i * i;
+      while j < n do
+        c[j] = 1;
+        j = j + i
+      end
+    end
+  end;
+  print(cnt, c[994]);
+  return 0
+end

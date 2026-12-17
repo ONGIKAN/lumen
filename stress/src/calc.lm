@@ -1,0 +1,168 @@
+-- 递归下降表达式求值：+ - * / % 括号 一元负 幂（右结合）
+-- 编码：值 * 1000000 + 终止位置；负数表示解析失败
+module calc
+
+  export function calc_eval(src: string): int
+    local r = expr(src, 0);
+    if r < 0 then
+      return 0;
+    end;
+    return r / 1000000;
+  end
+
+  export function calc_ok(src: string): bool
+    return expr(src, 0) >= 0;
+  end
+
+  export function calc_trace(src: string): string
+    local r = expr(src, 0);
+    if r < 0 then
+      return "解析失败";
+    end;
+    return "值 " .. to_string(r / 1000000) .. "，停止于位置 " .. to_string(r % 1000000);
+  end
+
+  function pack(v: int, pos: int): int
+    return v * 1000000 + pos;
+  end
+
+  function expr(s: string, i: int): int
+    local l = term(s, i);
+    if l < 0 then
+      return l;
+    end;
+    local v = l / 1000000;
+    local p = skip(s, l % 1000000);
+    while p < #s do
+      local op = char_at(s, p);
+      if op != 43 and op != 45 then
+        break;
+      end;
+      local r = term(s, p + 1);
+      if r < 0 then
+        return r;
+      end;
+      if op == 43 then
+        v = v + r / 1000000;
+      else
+        v = v - r / 1000000;
+      end;
+      p = skip(s, r % 1000000);
+    end;
+    return pack(v, p);
+  end
+
+  function term(s: string, i: int): int
+    local l = power(s, i);
+    if l < 0 then
+      return l;
+    end;
+    local v = l / 1000000;
+    local p = skip(s, l % 1000000);
+    while p < #s do
+      local op = char_at(s, p);
+      if op != 42 and op != 47 and op != 37 then
+        break;
+      end;
+      local r = power(s, p + 1);
+      if r < 0 then
+        return r;
+      end;
+      local rv = r / 1000000;
+      if op == 42 then
+        v = v * rv;
+      elseif rv == 0 then
+        return 0 - 1;
+      elseif op == 47 then
+        v = v / rv;
+      else
+        v = v % rv;
+      end;
+      p = skip(s, r % 1000000);
+    end;
+    return pack(v, p);
+  end
+
+  function power(s: string, i: int): int
+    local l = unary(s, i);
+    if l < 0 then
+      return l;
+    end;
+    local p = skip(s, l % 1000000);
+    if p < #s and char_at(s, p) == 94 then
+      local r = power(s, p + 1);
+      if r < 0 then
+        return r;
+      end;
+      local base = l / 1000000;
+      local e = r / 1000000;
+      local acc = 1;
+      for k = 0, e - 1 do
+        acc = acc * base;
+      end;
+      return pack(acc, r % 1000000);
+    end;
+    return l;
+  end
+
+  function unary(s: string, i: int): int
+    local p = skip(s, i);
+    if p < #s and char_at(s, p) == 45 then
+      local r = unary(s, p + 1);
+      if r < 0 then
+        return r;
+      end;
+      return pack(0 - r / 1000000, r % 1000000);
+    end;
+    if p < #s and char_at(s, p) == 43 then
+      return unary(s, p + 1);
+    end;
+    return atom(s, p);
+  end
+
+  function atom(s: string, i: int): int
+    local p = skip(s, i);
+    if p >= #s then
+      return 0 - 1;
+    end;
+    if char_at(s, p) == 40 then
+      local r = expr(s, p + 1);
+      if r < 0 then
+        return r;
+      end;
+      local q = skip(s, r % 1000000);
+      if q >= #s or char_at(s, q) != 41 then
+        return 0 - 1;
+      end;
+      return pack(r / 1000000, q + 1);
+    end;
+    local v = 0;
+    local digits = 0;
+    while p < #s do
+      local c = char_at(s, p);
+      if c < 48 or c > 57 then
+        break;
+      end;
+      v = v * 10 + (c - 48);
+      digits = digits + 1;
+      p = p + 1;
+    end;
+    if digits == 0 then
+      return 0 - 1;
+    end;
+    return pack(v, p);
+  end
+
+  function skip(s: string, i: int): int
+    local p = i;
+    while p < #s do
+      local c = char_at(s, p);
+      if c != 32 and c != 9 then
+        break;
+      end;
+      p = p + 1;
+    end;
+    return p;
+  end
+
+end

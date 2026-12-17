@@ -1,0 +1,28 @@
+extern fn clock(): int64
+
+function main(): int
+  local n = 2000000;
+  local mark: bool[] = [];
+  local i = 0;
+  while i < n do
+    push(mark, false);
+    i = i + 1
+  end;
+  local cnt = 0;
+  local t0 = clock();
+  i = 2;
+  while i < n do
+    if not mark[i] then
+      cnt = cnt + 1;
+      local j = i * i;
+      while j < n do
+        mark[j] = true;
+        j = j + i
+      end
+    end;
+    i = i + 1
+  end;
+  local t1 = clock();
+  print(cnt, (t1 - t0) / 1000.0);
+  return 0
+end

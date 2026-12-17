@@ -1,0 +1,6 @@
+-- expect: reject(E2001)
+-- for 不允许类型标注
+function main(): int
+  for i: int = 1, 3 do print(i) end;
+  return 0
+end

@@ -1,0 +1,422 @@
+-- JSON：递归下降解析 + 序列化 + 路径查询
+-- Value 用 tagged 结构体模拟联合体（kind 区分），对象是 keys/vals 平行数组
+module json
+
+  type Value = struct kind: int, s: string, i: int, b: bool, arr: Value[], keys: string[], vals: Value[] end
+
+  -- 解析过程中的游标：pos 是下一个待读字节
+  type Cur = struct pos: int, v: Value, ok: bool end
+
+  export function json_null(): Value
+    return Value { kind = 0, s = "", i = 0, b = false, arr = [], keys = [], vals = [] };
+  end
+
+  export function json_bool(x: bool): Value
+    return Value { kind = 1, s = "", i = 0, b = x, arr = [], keys = [], vals = [] };
+  end
+
+  export function json_int(n: int): Value
+    return Value { kind = 2, s = "", i = n, b = false, arr = [], keys = [], vals = [] };
+  end
+
+  export function json_str(s: string): Value
+    return Value { kind = 3, s = s, i = 0, b = false, arr = [], keys = [], vals = [] };
+  end
+
+  export function json_arr(xs: Value[]): Value
+    return Value { kind = 4, s = "", i = 0, b = false, arr = xs, keys = [], vals = [] };
+  end
+
+  export function json_obj(ks: string[], vs: Value[]): Value
+    return Value { kind = 5, s = "", i = 0, b = false, arr = [], keys = ks, vals = vs };
+  end
+
+  export function json_type_name(k: int): string
+    if k == 0 then
+      return "null";
+    end;
+    if k == 1 then
+      return "bool";
+    end;
+    if k == 2 then
+      return "int";
+    end;
+    if k == 3 then
+      return "str";
+    end;
+    if k == 4 then
+      return "arr";
+    end;
+    return "obj";
+  end
+
+  -- ---------- 解析 ----------
+
+  export function json_parse(text: string): Value
+    local c = p_value(text, skip_ws(text, 0));
+    if not c.ok then
+      set_error("JSON 解析失败，位置 " .. to_string(c.pos));
+      return json_null();
+    end;
+    return c.v;
+  end
+
+  export function json_parse_ok(text: string): bool
+    local c = p_value(text, skip_ws(text, 0));
+    return c.ok;
+  end
+
+  function skip_ws(t: string, p: int): int
+    local i = p;
+    while i < #t do
+      local c = char_at(t, i);
+      if c == 32 or c == 9 or c == 10 or c == 13 then
+        i = i + 1;
+      else
+        return i;
+      end;
+    end;
+    return i;
+  end
+
+  function fail(p: int): Cur
+    return Cur { pos = p, v = json_null(), ok = false };
+  end
+
+  function p_value(t: string, p: int): Cur
+    if p >= #t then
+      return fail(p);
+    end;
+    local c = char_at(t, p);
+    if c == 123 then
+      return p_obj(t, p);
+    end;
+    if c == 91 then
+      return p_arr(t, p);
+    end;
+    if c == 34 then
+      return p_str(t, p);
+    end;
+    if c == 116 then
+      if substr(t, p, p + 4) == "true" then
+        return Cur { pos = p + 4, v = json_bool(true), ok = true };
+      end;
+      return fail(p);
+    end;
+    if c == 102 then
+      if substr(t, p, p + 5) == "false" then
+        return Cur { pos = p + 5, v = json_bool(false), ok = true };
+      end;
+      return fail(p);
+    end;
+    if c == 110 then
+      if substr(t, p, p + 4) == "null" then
+        return Cur { pos = p + 4, v = json_null(), ok = true };
+      end;
+      return fail(p);
+    end;
+    if c == 45 or (c >= 48 and c <= 57) then
+      return p_num(t, p);
+    end;
+    return fail(p);
+  end
+
+  function p_num(t: string, p: int): Cur
+    local i = p;
+    local neg = false;
+    if char_at(t, i) == 45 then
+      neg = true;
+      i = i + 1;
+    end;
+    local stop = i;
+    while stop < #t and char_at(t, stop) >= 48 and char_at(t, stop) <= 57 do
+      stop = stop + 1;
+    end;
+    if stop == i then
+      return fail(p);
+    end;
+    local n = 0;
+    for k = i, stop - 1 do
+      n = n * 10 + (char_at(t, k) - 48);
+    end;
+    -- 小数与指数：不支持，跳过不报错
+    if stop < #t and char_at(t, stop) == 46 then
+      stop = stop + 1;
+      while stop < #t and char_at(t, stop) >= 48 and char_at(t, stop) <= 57 do
+        stop = stop + 1;
+      end;
+    end;
+    if neg then
+      n = 0 - n;
+    end;
+    return Cur { pos = stop, v = json_int(n), ok = true };
+  end
+
+  function p_str(t: string, p: int): Cur
+    local i = p + 1;
+    local out = "";
+    while i < #t do
+      local c = char_at(t, i);
+      if c == 34 then
+        return Cur { pos = i + 1, v = json_str(out), ok = true };
+      end;
+      if c == 92 and i + 1 < #t then
+        local e = char_at(t, i + 1);
+        if e == 110 then
+          out = out .. "\n";
+        elseif e == 116 then
+          out = out .. "\t";
+        elseif e == 114 then
+          out = out .. "\r";
+        elseif e == 34 then
+          out = out .. "\"";
+        elseif e == 92 then
+          out = out .. "\\";
+        elseif e == 47 then
+          out = out .. "/";
+        elseif e == 117 then
+          out = out .. "?";  -- \uXXXX 简化成占位符
+          i = i + 4;
+        else
+          out = out .. chr(e);
+        end;
+        i = i + 2;
+      else
+        out = out .. substr(t, i, i + 1);
+        i = i + 1;
+      end;
+    end;
+    return fail(p);
+  end
+
+  function p_arr(t: string, p: int): Cur
+    local i = skip_ws(t, p + 1);
+    local xs: Value[] = [];
+    if i < #t and char_at(t, i) == 93 then
+      return Cur { pos = i + 1, v = json_arr(xs), ok = true };
+    end;
+    while i < #t do
+      local c = p_value(t, i);
+      if not c.ok then
+        return fail(i);
+      end;
+      push(xs, c.v);
+      i = skip_ws(t, c.pos);
+      if i < #t and char_at(t, i) == 44 then
+        i = skip_ws(t, i + 1);
+      elseif i < #t and char_at(t, i) == 93 then
+        return Cur { pos = i + 1, v = json_arr(xs), ok = true };
+      else
+        return fail(i);
+      end;
+    end;
+    return fail(p);
+  end
+
+  function p_obj(t: string, p: int): Cur
+    local i = skip_ws(t, p + 1);
+    local ks: string[] = [];
+    local vs: Value[] = [];
+    if i < #t and char_at(t, i) == 125 then
+      return Cur { pos = i + 1, v = json_obj(ks, vs), ok = true };
+    end;
+    while i < #t do
+      if char_at(t, i) != 34 then
+        return fail(i);
+      end;
+      local k = p_str(t, i);
+      if not k.ok then
+        return fail(i);
+      end;
+      i = skip_ws(t, k.pos);
+      if i >= #t or char_at(t, i) != 58 then
+        return fail(i);
+      end;
+      i = skip_ws(t, i + 1);
+      local c = p_value(t, i);
+      if not c.ok then
+        return fail(i);
+      end;
+      push(ks, k.v.s);
+      push(vs, c.v);
+      i = skip_ws(t, c.pos);
+      if i < #t and char_at(t, i) == 44 then
+        i = skip_ws(t, i + 1);
+      elseif i < #t and char_at(t, i) == 125 then
+        return Cur { pos = i + 1, v = json_obj(ks, vs), ok = true };
+      else
+        return fail(i);
+      end;
+    end;
+    return fail(p);
+  end
+
+  -- ---------- 序列化 ----------
+
+  export function json_escape(s: string): string
+    local out = "";
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c == 34 then
+        out = out .. "\\\"";
+      elseif c == 92 then
+        out = out .. "\\\\";
+      elseif c == 10 then
+        out = out .. "\\n";
+      elseif c == 9 then
+        out = out .. "\\t";
+      elseif c == 13 then
+        out = out .. "\\r";
+      else
+        out = out .. substr(s, i, i + 1);
+      end;
+    end;
+    return out;
+  end
+
+  export function json_stringify(v: Value): string
+    if v.kind == 0 then
+      return "null";
+    end;
+    if v.kind == 1 then
+      if v.b then
+        return "true";
+      end;
+      return "false";
+    end;
+    if v.kind == 2 then
+      return to_string(v.i);
+    end;
+    if v.kind == 3 then
+      return "\"" .. json_escape(v.s) .. "\"";
+    end;
+    if v.kind == 4 then
+      local out = "[";
+      for i = 0, #v.arr - 1 do
+        if i > 0 then
+          out = out .. ",";
+        end;
+        out = out .. json_stringify(v.arr[i]);
+      end;
+      return out .. "]";
+    end;
+    local out = "{";
+    for i = 0, #v.keys - 1 do
+      if i > 0 then
+        out = out .. ",";
+      end;
+      out = out .. "\"" .. json_escape(v.keys[i]) .. "\":" .. json_stringify(v.vals[i]);
+    end;
+    return out .. "}";
+  end
+
+  export function json_pretty(v: Value, ind: int): string
+    local pad = spaces_of(ind);
+    local pad2 = spaces_of(ind + 2);
+    if v.kind == 4 then
+      if #v.arr == 0 then
+        return "[]";
+      end;
+      local out = "[\n";
+      for i = 0, #v.arr - 1 do
+        out = out .. pad2 .. json_pretty(v.arr[i], ind + 2);
+        if i < #v.arr - 1 then
+          out = out .. ",";
+        end;
+        out = out .. "\n";
+      end;
+      return out .. pad .. "]";
+    end;
+    if v.kind == 5 then
+      if #v.keys == 0 then
+        return "{}";
+      end;
+      local out = "{\n";
+      for i = 0, #v.keys - 1 do
+        out = out .. pad2 .. "\"" .. json_escape(v.keys[i]) .. "\": " .. json_pretty(v.vals[i], ind + 2);
+        if i < #v.keys - 1 then
+          out = out .. ",";
+        end;
+        out = out .. "\n";
+      end;
+      return out .. pad .. "}";
+    end;
+    return json_stringify(v);
+  end
+
+  function spaces_of(n: int): string
+    local out = "";
+    for i = 0, n - 1 do
+      out = out .. " ";
+    end;
+    return out;
+  end
+
+  -- ---------- 查询 ----------
+
+  -- 路径写法：a.b[2].c
+  export function json_get(v: Value, path: string): Value
+    local cur = v;
+    local i = 0;
+    local n = #path;
+    while i < n do
+      local c = char_at(path, i);
+      if c == 46 then
+        i = i + 1;
+      elseif c == 91 then
+        local close = index_from(path, 93, i);
+        if close < 0 then
+          return json_null();
+        end;
+        local idx = to_int_simple(substr(path, i + 1, close));
+        if cur.kind != 4 or idx < 0 or idx >= #cur.arr then
+          return json_null();
+        end;
+        cur = cur.arr[idx];
+        i = close + 1;
+      else
+        local e = i;
+        while e < n and char_at(path, e) != 46 and char_at(path, e) != 91 do
+          e = e + 1;
+        end;
+        local key = substr(path, i, e);
+        if cur.kind != 5 then
+          return json_null();
+        end;
+        cur = obj_find(cur, key);
+        i = e;
+      end;
+    end;
+    return cur;
+  end
+
+  function obj_find(o: Value, key: string): Value
+    for i = 0, #o.keys - 1 do
+      if o.keys[i] == key then
+        return o.vals[i];
+      end;
+    end;
+    return json_null();
+  end
+
+  function index_from(s: string, c: int, from: int): int
+    for i = from, #s - 1 do
+      if char_at(s, i) == c then
+        return i;
+      end;
+    end;
+    return -1;
+  end
+
+  function to_int_simple(s: string): int
+    local n = 0;
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c >= 48 and c <= 57 then
+        n = n * 10 + (c - 48);
+      end;
+    end;
+    return n;
+  end
+
+end

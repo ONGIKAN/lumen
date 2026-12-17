@@ -1,0 +1,5 @@
+-- expect: reject(E1004)
+function main(): int
+  local x = 0x;
+  return 0
+end

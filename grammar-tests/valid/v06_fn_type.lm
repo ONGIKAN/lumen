@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: fn 类型取顶层函数值、函数指针调用
+
+function add(a: int, b: int): int
+  return a + b
+end
+
+function main(): int
+  local f: fn(int, int) -> int = add;
+  print(f(1, 2));
+  return 0
+end

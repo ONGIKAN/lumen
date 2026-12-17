@@ -1,0 +1,17 @@
+-- expect: accept
+-- covers: arraylit 嵌套与空数组、maplit 两种 entry、structlit、统一尾逗号
+
+type P = struct x: int end
+
+function main(): int
+  local a: int[] = [];
+  local b = [1, 2, 3,];
+  local c = [[1], [2, 3], []];
+  local d: map[string, int] = {};
+  local e = { x = 1, y = 2, };
+  local g = { ["k"] = 1, ["m"] = 2, };
+  local h = P { x = 1, };
+  local i = P {};
+  print(#b, #c, #d, #e, #g);
+  return 0
+end

@@ -1,0 +1,6 @@
+-- expect: reject(E2001)
+-- { 不再承担数组字面量
+function main(): int
+  local a = {1, 2};
+  return 0
+end

@@ -1,0 +1,9 @@
+-- expect: reject(E2001)
+-- spawn 必须紧跟 NAME(...)
+function work()
+end
+
+function main(): int
+  spawn work;
+  return 0
+end

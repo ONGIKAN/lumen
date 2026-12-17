@@ -1,0 +1,18 @@
+-- expect: accept
+-- covers: assignstat、lvalue（数组索引 / 映射键 / 字段 / 组合路径）
+
+type P = struct x: int, arr: int[] end
+
+function main(): int
+  local p = P { x = 0, arr = [] };
+  local arr: int[] = [0, 0, 0];
+  local m: map[string, int] = { k = 0 };
+  arr[0] = 1;
+  arr[1] = arr[0] + 1;
+  m["k"] = 2;
+  p.x = 3;
+  p.arr = arr;
+  p.arr[2] = 9;
+  print(arr[1], m["k"], p.x);
+  return 0
+end

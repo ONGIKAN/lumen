@@ -1,0 +1,11 @@
+-- expect: accept
+-- covers: 记号之间无需空格（最长匹配仍成立）
+
+function add(a:int,b:int):int
+return a+b
+end
+function main():int
+local x=add(1,2);
+for i=1,3 do print(i)end;
+return x
+end

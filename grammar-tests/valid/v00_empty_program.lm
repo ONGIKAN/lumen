@@ -1,0 +1,3 @@
+-- expect: accept
+-- covers: program（零个顶层项）
+

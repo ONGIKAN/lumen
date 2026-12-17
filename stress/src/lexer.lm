@@ -1,0 +1,101 @@
+-- 词法分析器：给 minilang 用。产出 Token 数组，同时保留原文位置
+module lexer
+
+  type Tok = struct kind: int, text: string, pos: int end
+
+  -- kind: 1 数字 2 标识符 3 字符串 4 运算符 5 关键字 6 结束
+
+  export function lex_is_kw(s: string): bool
+    if s == "let" or s == "print" or s == "if" or s == "else" or s == "while" or s == "end" then
+      return true;
+    end;
+    if s == "then" or s == "do" then
+      return true;
+    end;
+    return false;
+  end
+
+  export function lex(src: string): Tok[]
+    local out: Tok[] = [];
+    local i = 0;
+    local n = #src;
+    while i < n do
+      local c = char_at(src, i);
+      if c == 32 or c == 9 or c == 10 or c == 13 then
+        i = i + 1;
+      elseif c == 35 then
+        -- 注释到行尾
+        while i < n and char_at(src, i) != 10 do
+          i = i + 1;
+        end;
+      elseif c >= 48 and c <= 57 then
+        local s = i;
+        while i < n and char_at(src, i) >= 48 and char_at(src, i) <= 57 do
+          i = i + 1;
+        end;
+        push(out, Tok { kind = 1, text = substr(src, s, i), pos = s });
+      elseif is_alpha(c) then
+        local s = i;
+        while i < n and (is_alpha(char_at(src, i)) or (char_at(src, i) >= 48 and char_at(src, i) <= 57)) do
+          i = i + 1;
+        end;
+        local w = substr(src, s, i);
+        local k = 2;
+        if lex_is_kw(w) then
+          k = 5;
+        end;
+        push(out, Tok { kind = k, text = w, pos = s });
+      elseif c == 34 then
+        local s = i + 1;
+        i = i + 1;
+        while i < n and char_at(src, i) != 34 do
+          i = i + 1;
+        end;
+        push(out, Tok { kind = 3, text = substr(src, s, i), pos = s });
+        i = i + 1;
+      else
+        local two = 0;
+        if i + 1 < n then
+          two = char_at(src, i) * 256 + char_at(src, i + 1);
+        end;
+        if two == 61 * 256 + 61 or two == 33 * 256 + 61 or two == 60 * 256 + 61 or
+           two == 62 * 256 + 61 or two == 60 * 256 + 60 or two == 62 * 256 + 62 then
+          push(out, Tok { kind = 4, text = substr(src, i, i + 2), pos = i });
+          i = i + 2;
+        else
+          push(out, Tok { kind = 4, text = substr(src, i, i + 1), pos = i });
+          i = i + 1;
+        end;
+      end;
+    end;
+    push(out, Tok { kind = 6, text = "", pos = n });
+    return out;
+  end
+
+  function is_alpha(c: int): bool
+    if c >= 97 and c <= 122 then
+      return true;
+    end;
+    if c >= 65 and c <= 90 then
+      return true;
+    end;
+    return c == 95;
+  end
+
+  export function lex_count(src: string): int
+    return #lex(src);
+  end
+
+  export function lex_dump(src: string): string
+    local ts = lex(src);
+    local out = "";
+    for i = 0, #ts - 1 do
+      out = out .. to_string(ts[i].kind) .. ":" .. ts[i].text;
+      if i < #ts - 1 then
+        out = out .. " ";
+      end;
+    end;
+    return out;
+  end
+
+end

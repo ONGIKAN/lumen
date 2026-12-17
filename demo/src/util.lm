@@ -1,0 +1,17 @@
+module mathx
+  function helper(x: int): int
+    return x + 1
+  end
+
+  export function twice(x: int): int
+    return helper(x) * 2
+  end
+
+  export function safe_div(a: int, b: int): int
+    if b == 0 then
+      set_error("除数为零");
+      return 0;
+    end;
+    return a / b;
+  end
+end

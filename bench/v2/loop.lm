@@ -1,0 +1,20 @@
+extern fn clock(): int64
+extern fn getenv(name: string): string
+extern fn atol(s: string): int64
+
+function main(): int
+  local m = atol(getenv("LMBENCH_M"));
+  if m <= 0 then
+    m = 1000
+  end;
+  local t0 = clock();
+  local s = 0;
+  local i = 1;
+  while i <= 20000000 do
+    s = s + (i * 37) % m;
+    i = i + 1
+  end;
+  local t1 = clock();
+  print(s, (t1 - t0) / 1000.0);
+  return 0
+end

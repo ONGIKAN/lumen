@@ -1,0 +1,23 @@
+-- expect: accept
+-- covers: chanctor（有界/无界）、send / recv / close / is_closed / len
+
+function producer(ch: chan[int], n: int)
+  for i = 1, n do ch.send(i) end;
+  ch.close()
+end
+
+function main(): int
+  local ch = chan[int](8);
+  local unbound = chan[int](0);
+  local f = spawn producer(ch, 4);
+  local s = 0;
+  -- 收固定条数：is_closed()/len() 的组合在收尾瞬间有固有竞态，
+  -- 拿它做循环条件会让用例本身不确定（历史输出 6 与 10 两种）。
+  for i = 1, 4 do
+    local v = ch.recv();
+    s = s + v
+  end;
+  f.get();
+  print(s);
+  return 0
+end

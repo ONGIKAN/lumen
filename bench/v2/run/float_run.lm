@@ -1,0 +1,12 @@
+
+function main(): int
+  local n = 10000000;
+  local s = 0.0;
+  local i = 0;
+  while i < n do
+    s = s + 1.0 / (i + 1);
+    i = i + 1
+  end;
+  print(s * 1000000000.0);
+  return 0
+end

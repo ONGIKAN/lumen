@@ -1,0 +1,15 @@
+function main(): int
+  local m = 1000;
+  local e = env("LMBENCH_M");
+  if len(e) > 0 then
+    m = parse_int(e)
+  end;
+  local s = 0;
+  local i = 1;
+  while i <= 20000000 do
+    s = s + (i * 37) % m;
+    i = i + 1
+  end;
+  print(s);
+  return 0
+end

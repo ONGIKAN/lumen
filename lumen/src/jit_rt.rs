@@ -1,0 +1,289 @@
+//! JIT 侧的容器运行时。
+//!
+//! JIT 生成的机器码**直接**按这里的 `repr(C)` 布局读写数组/映射（不经过任何
+//! 解释器数据结构），思路和编译版 `rt.c` 的 `lm_iarr` / `lm_imap` 一致：
+//! 头里放 `len`/`cap`/`d`，索引访问内联成三五条指令，只有扩容与哈希这类
+//! 有分支的操作才回调到这里。
+//!
+//! 所有函数都是 `extern "C"`，由 `jit.rs::build` 注册进 `JITModule`。
+
+use std::alloc::{alloc, dealloc, Layout};
+
+/// 数组头。`d` 指向 `cap * esz` 字节的缓冲；`esz` 只用 8（int/float）和 1（bool）。
+#[repr(C)]
+pub struct JArr {
+    pub len: i64,
+    pub cap: i64,
+    pub d: *mut u8,
+    pub esz: i64,
+}
+
+/// `map[int,int]` 的开放寻址表。空槽用 `keys[i] == i64::MIN` 标记。
+#[repr(C)]
+pub struct JMap {
+    pub len: i64,
+    pub cap: i64,
+    pub mask: i64,
+    pub keys: *mut i64,
+    pub vals: *mut i64,
+}
+
+const MAP_EMPTY: i64 = i64::MIN;
+
+fn layout(n: usize, esz: usize) -> Layout {
+    Layout::from_size_align(n.max(1) * esz, 16).expect("layout")
+}
+
+extern "C" fn jit_arr_new(esz: i64) -> *mut JArr {
+    let esz = if esz <= 0 { 8 } else { esz };
+    Box::into_raw(Box::new(JArr {
+        len: 0,
+        cap: 0,
+        d: std::ptr::null_mut(),
+        esz,
+    }))
+}
+
+/// 扩容到 `need`（四倍增长，与编译版一致：少碰新页）
+unsafe fn grow(a: &mut JArr, need: i64) {
+    let mut nc = if a.cap == 0 { 1024 } else { a.cap * 4 };
+    if nc < need {
+        nc = need;
+    }
+    let esz = a.esz as usize;
+    let nb = alloc(layout(nc as usize, esz));
+    if nb.is_null() {
+        oom();
+    }
+    if a.len > 0 && !a.d.is_null() {
+        std::ptr::copy_nonoverlapping(a.d, nb, a.len as usize * esz);
+        dealloc(a.d, layout(a.cap as usize, esz));
+    }
+    a.d = nb;
+    a.cap = nc;
+}
+
+extern "C" fn jit_arr_push8(p: *mut JArr, bits: i64) {
+    unsafe {
+        let a = &mut *p;
+        if a.len >= a.cap {
+            grow(a, a.len + 1);
+        }
+        (a.d as *mut i64).add(a.len as usize).write(bits);
+        a.len += 1;
+    }
+}
+
+extern "C" fn jit_arr_push1(p: *mut JArr, v: i64) {
+    unsafe {
+        let a = &mut *p;
+        if a.len >= a.cap {
+            grow(a, a.len + 1);
+        }
+        *a.d.add(a.len as usize) = if v != 0 { 1 } else { 0 };
+        a.len += 1;
+    }
+}
+
+/// 结构体数组：确保容量后返回第 `len` 个元素的地址，并把 len 加一。
+/// 调用方随后按字段偏移逐格写。
+extern "C" fn jit_arr_alloc1(p: *mut JArr) -> *mut u8 {
+    unsafe {
+        let a = &mut *p;
+        if a.len >= a.cap {
+            grow(a, a.len + 1);
+        }
+        let addr = a.d.add(a.len as usize * a.esz as usize);
+        a.len += 1;
+        addr
+    }
+}
+
+extern "C" fn jit_oob(idx: i64, len: i64) {
+    eprintln!(
+        "lumen runtime error: 数组下标越界（{} 不在 [0, {})）",
+        idx, len
+    );
+    std::process::exit(1);
+}
+
+fn oom() -> ! {
+    eprintln!("lumen runtime error: 内存不足");
+    std::process::exit(1);
+}
+
+// ---------- map[int,int] ----------
+
+extern "C" fn jit_map_new() -> *mut JMap {
+    Box::into_raw(Box::new(JMap {
+        len: 0,
+        cap: 0,
+        mask: 0,
+        keys: std::ptr::null_mut(),
+        vals: std::ptr::null_mut(),
+    }))
+}
+
+#[inline]
+fn hash(k: i64) -> u64 {
+    let mut x = k as u64;
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xff51afd7ed558ccd);
+    x ^= x >> 33;
+    x = x.wrapping_mul(0xc4ceb9fe1a85ec53);
+    x ^= x >> 33;
+    x
+}
+
+unsafe fn map_grow(m: &mut JMap) {
+    let oc = m.cap as usize;
+    let nc: usize = if oc == 0 { 1024 } else { oc * 2 };
+    let nk = alloc(layout(nc, 8)) as *mut i64;
+    let nv = alloc(layout(nc, 8)) as *mut i64;
+    if nk.is_null() || nv.is_null() {
+        oom();
+    }
+    for i in 0..nc {
+        *nk.add(i) = MAP_EMPTY;
+        *nv.add(i) = 0;
+    }
+    if oc > 0 {
+        for i in 0..oc {
+            let k = *m.keys.add(i);
+            if k != MAP_EMPTY {
+                let mut j = (hash(k) as usize) & (nc - 1);
+                while *nk.add(j) != MAP_EMPTY {
+                    j = (j + 1) & (nc - 1);
+                }
+                *nk.add(j) = k;
+                *nv.add(j) = *m.vals.add(i);
+            }
+        }
+        dealloc(m.keys as *mut u8, layout(oc, 8));
+        dealloc(m.vals as *mut u8, layout(oc, 8));
+    }
+    m.keys = nk;
+    m.vals = nv;
+    m.cap = nc as i64;
+    m.mask = (nc - 1) as i64;
+}
+
+extern "C" fn jit_map_get(p: *mut JMap, k: i64) -> i64 {
+    unsafe {
+        let m = &mut *p;
+        if m.cap == 0 {
+            return 0;
+        }
+        let mask = m.mask as usize;
+        let mut i = (hash(k) as usize) & mask;
+        loop {
+            let kk = *m.keys.add(i);
+            if kk == k {
+                return *m.vals.add(i);
+            }
+            if kk == MAP_EMPTY {
+                return 0;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+}
+
+extern "C" fn jit_map_set(p: *mut JMap, k: i64, v: i64) {
+    unsafe {
+        let m = &mut *p;
+        if (m.len + 1) * 2 >= m.cap {
+            map_grow(m);
+        }
+        let mask = m.mask as usize;
+        let mut i = (hash(k) as usize) & mask;
+        loop {
+            let kk = *m.keys.add(i);
+            if kk == k {
+                *m.vals.add(i) = v;
+                return;
+            }
+            if kk == MAP_EMPTY {
+                *m.keys.add(i) = k;
+                *m.vals.add(i) = v;
+                m.len += 1;
+                return;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+}
+
+/// `m[k] = m[k] + d`：一次探测完成读改写，返回新值
+extern "C" fn jit_map_incr(p: *mut JMap, k: i64, d: i64) -> i64 {
+    unsafe {
+        let m = &mut *p;
+        if (m.len + 1) * 2 >= m.cap {
+            map_grow(m);
+        }
+        let mask = m.mask as usize;
+        let mut i = (hash(k) as usize) & mask;
+        loop {
+            let kk = *m.keys.add(i);
+            if kk == k {
+                let nv = *m.vals.add(i) + d;
+                *m.vals.add(i) = nv;
+                return nv;
+            }
+            if kk == MAP_EMPTY {
+                *m.keys.add(i) = k;
+                *m.vals.add(i) = d;
+                m.len += 1;
+                return d;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+}
+
+// ---------- print（多参） ----------
+
+fn out(s: &str) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = o.write_all(s.as_bytes());
+    let _ = o.flush();
+}
+
+extern "C" fn jit_print_i_sep(v: i64) {
+    out(&format!("{}", v));
+}
+
+extern "C" fn jit_print_f_sep(v: f64) {
+    out(&format!("{}", crate::value::fmt_float(v)));
+}
+
+extern "C" fn jit_print_b_sep(v: i64) {
+    out(if v != 0 { "true" } else { "false" });
+}
+
+extern "C" fn jit_tab() {
+    out("\t");
+}
+
+extern "C" fn jit_nl() {
+    out("\n");
+}
+
+/// 注册表：`jit.rs::build` 遍历这里注册符号名与地址
+pub const SYMS: &[(&str, *const u8)] = &[
+    ("lumen_jit_arr_new", jit_arr_new as *const u8),
+    ("lumen_jit_arr_push8", jit_arr_push8 as *const u8),
+    ("lumen_jit_arr_push1", jit_arr_push1 as *const u8),
+    ("lumen_jit_oob", jit_oob as *const u8),
+    ("lumen_jit_arr_alloc1", jit_arr_alloc1 as *const u8),
+    ("lumen_jit_map_new", jit_map_new as *const u8),
+    ("lumen_jit_map_get", jit_map_get as *const u8),
+    ("lumen_jit_map_set", jit_map_set as *const u8),
+    ("lumen_jit_map_incr", jit_map_incr as *const u8),
+    ("lumen_jit_pi", jit_print_i_sep as *const u8),
+    ("lumen_jit_pf", jit_print_f_sep as *const u8),
+    ("lumen_jit_pb", jit_print_b_sep as *const u8),
+    ("lumen_jit_nl", jit_nl as *const u8),
+    ("lumen_jit_tab", jit_tab as *const u8),
+];

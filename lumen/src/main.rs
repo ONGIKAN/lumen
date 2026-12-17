@@ -1,0 +1,663 @@
+//! Lumen 编译器驱动。
+//!
+//!   lumen run   <file.lm> [-- args…]   解释执行
+//!   lumen check <file.lm>              仅语法检查
+//!   lumen parse <file.lm>              只跑词法+语法，打印顶层项数
+//!   lumen version
+
+use std::process::ExitCode;
+
+const VERSION: &str = "0.3.1";
+
+fn usage() {
+    eprintln!("Lumen 编译器 {}\n", VERSION);
+    eprintln!("用法:");
+    eprintln!("  lumen run   <file.lm> [-- args…]   解释执行");
+    eprintln!("  lumen build <file.lm> -o <exe>     编译为原生可执行文件");
+    eprintln!("  lumen tokens <file.lm>             打印 token 流（供自举对照）");
+    eprintln!("  lumen check <file.lm>              语法检查");
+    eprintln!("  lumen parse <file.lm>              只做词法+语法分析");
+    eprintln!("  lumen fmt   [<file.lm>…] [--check]  规范化缩进与空行（不给文件则按 lumen.toml 的源）");
+    eprintln!("  lumen lsp                         启动语言服务器（stdio）");
+    eprintln!("  lumen version");
+    eprintln!("\n有 lumen.toml 时，build/run/fmt 可以省略文件名：");
+    eprintln!("  lumen build                       读 [build] entry/sources，产物名取 [build] out");
+}
+
+fn main() -> ExitCode {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.is_empty() {
+        usage();
+        return ExitCode::from(2);
+    }
+    match argv[0].as_str() {
+        "version" | "--version" | "-v" => {
+            println!("lumen {}", VERSION);
+            ExitCode::SUCCESS
+        }
+        "help" | "--help" | "-h" => {
+            usage();
+            ExitCode::SUCCESS
+        }
+        "lsp" => return ExitCode::from(lumen::lsp::serve() as u8),
+        cmd @ ("run" | "check" | "parse" | "build" | "tokens" | "items" | "fmt") => {
+            // fmt / build / run 允许省略文件名（改从 lumen.toml 取）
+            if argv.len() < 2 && !matches!(cmd, "fmt" | "build" | "run") {
+                eprintln!("{} 需要一个 .lm 文件", cmd);
+                return ExitCode::from(2);
+            }
+            let mut inputs = collect_inputs(&argv);
+            // 没有文件名时尝试 lumen.toml（build / run / fmt 三个命令受益）
+            let mut manifest: Option<lumen::toml::Manifest> = None;
+            if inputs.is_empty() {
+                if let Some(mf) = lumen::toml::find(".") {
+                    match lumen::toml::load(&mf) {
+                        Ok(m) => {
+                            if let Some(e) = &m.entry {
+                                inputs.push(e.clone());
+                            }
+                            for src in &m.sources {
+                                if !inputs.contains(src) {
+                                    inputs.push(src.clone());
+                                }
+                            }
+                            manifest = Some(m);
+                        }
+                        Err(e) => {
+                            eprintln!("{}", e);
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+            }
+            if cmd == "fmt" {
+                return do_fmt(&inputs, &argv);
+            }
+            if inputs.is_empty() {
+                eprintln!("{} 需要至少一个 .lm 文件（或在当前目录放一个 lumen.toml）", cmd);
+                return ExitCode::from(2);
+            }
+            let path = inputs[0].clone();
+            // `--` 之后是程序自己的参数
+            let prog_args: Vec<String> = if cmd == "run" {
+                match argv.iter().position(|a| a == "--") {
+                    Some(i) => argv[i + 1..].to_vec(),
+                    None => Vec::new(),
+                }
+            } else {
+                Vec::new()
+            };
+
+            // parse 只做语法层：不展开 import（grammar-tests 里有指向不存在文件的用例）
+            if cmd == "parse" {
+                for f in &inputs {
+                    let src = match std::fs::read_to_string(f) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            eprintln!("无法读取 {}: {}", f, e);
+                            return ExitCode::from(2);
+                        }
+                    };
+                    match lumen::parse_program(&src) {
+                        Ok(p) => {
+                            println!(
+                                "{}: ok（{} 个顶层项，{} 条 import）",
+                                f,
+                                p.items.len(),
+                                p.imports.len()
+                            )
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "{}:{}:{}: error[{}]: {}",
+                                f, e.pos.line, e.pos.col, e.code, e.msg
+                            );
+                            return ExitCode::from(1);
+                        }
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+
+            let prog = match load_program(&inputs) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return ExitCode::from(1);
+                }
+            };
+
+            if cmd == "items" {
+                println!("items: {}", prog.items.len());
+                for it in &prog.items {
+                    match it {
+                        lumen::ast::Item::Func(f) => println!(
+                            "func {} params={} ret={} stats={} kinds={}",
+                            f.name,
+                            f.params.len(),
+                            ty_name(&f.ret),
+                            f.body.stats.len(),
+                            stat_kinds(&f.body)
+                        ),
+                        lumen::ast::Item::Extern(e) => println!(
+                            "extern {} params={} ret={}",
+                            e.name,
+                            e.params.len(),
+                            ty_name(&e.ret)
+                        ),
+                        lumen::ast::Item::Struct(s) => {
+                            println!("struct {} fields={}", s.name, s.fields.len())
+                        }
+                    }
+                }
+                return ExitCode::SUCCESS;
+            }
+
+            if cmd == "tokens" {
+                // 与自举版同格式，便于逐行 diff。多文件时只看入口文件。
+                let src = match std::fs::read_to_string(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        eprintln!("无法读取 {}: {}", path, e);
+                        return ExitCode::from(2);
+                    }
+                };
+                let toks = match lumen::lexer::lex(&src) {
+                    Ok(t) => t,
+                    Err(e) => {
+                        eprintln!("{}:{}:{}: error[{}]: {}", path, e.pos.line, e.pos.col, e.code, e.msg);
+                        return ExitCode::from(1);
+                    }
+                };
+                println!("tokens: {}", toks.len().saturating_sub(1));
+                for t in &toks {
+                    let (k, text) = match &t.tok {
+                        lumen::token::Tok::Eof => (0, "<eof>".to_string()),
+                        lumen::token::Tok::Name(n) => (1, n.clone()),
+                        lumen::token::Tok::Int(i) => (2, i.to_string()),
+                        lumen::token::Tok::Float(f) => (3, format!("{:?}", f)),
+                        lumen::token::Tok::Str(b) => {
+                            (4, String::from_utf8_lossy(b).to_string())
+                        }
+                        lumen::token::Tok::Sym(s) => (5, s.text().to_string()),
+                        lumen::token::Tok::Kw(k) => (6, k.text().to_string()),
+                    };
+                    println!("{}:{}  k={}  [{}]", t.pos.line, t.pos.col, k, text);
+                }
+                return ExitCode::SUCCESS;
+            }
+
+            if cmd == "build" {
+                if std::env::var("LUMEN_NO_CHECK").is_err() {
+                    let errs = lumen::checker::check(&prog);
+                    if !errs.is_empty() {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!(
+                            "{}: {} 个类型错误，编译中止（LUMEN_NO_CHECK=1 可跳过）",
+                            path,
+                            errs.len()
+                        );
+                        return ExitCode::from(1);
+                    }
+                }
+                let defout = manifest
+                    .as_ref()
+                    .and_then(|m| m.out.clone())
+                    .or_else(|| manifest.as_ref().map(|m| m.name.clone()));
+                // lumen.toml 里的 safe = true 等价于命令行 --safe
+                let mut argv2 = argv.clone();
+                if manifest.as_ref().map(|m| m.safe).unwrap_or(false)
+                    && !argv2.iter().any(|a| a == "--safe")
+                {
+                    argv2.push("--safe".into());
+                }
+                return build(&path, &prog, &argv2, defout.as_deref());
+            }
+
+            match cmd {
+                "parse" => {
+                    println!("{}: ok（{} 个顶层项）", path, prog.items.len());
+                    ExitCode::SUCCESS
+                }
+                "check" => {
+                    let errs = lumen::checker::check(&prog);
+                    if errs.is_empty() {
+                        println!("{}: ok（类型检查通过）", path);
+                        ExitCode::SUCCESS
+                    } else {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!("{}: {} 个类型错误", path, errs.len());
+                        ExitCode::from(1)
+                    }
+                }
+                _ => std::panic::catch_unwind(|| lumen::run_program(&prog, prog_args))
+                    .map(|r| match r {
+                        Ok(code) => ExitCode::from((code & 0xff) as u8),
+                        Err(e) => {
+                            eprintln!("{}", e);
+                            ExitCode::from(1)
+                        }
+                    })
+                    .unwrap_or_else(|_| {
+                        eprintln!("lumen runtime error: 内部错误（执行引擎 panic）");
+                        ExitCode::from(70)
+                    }),
+            }
+        }
+        other => {
+            eprintln!("未知子命令 `{}`", other);
+            usage();
+            ExitCode::from(2)
+        }
+    }
+}
+/// 从 argv 里挑出输入文件：跳过选项本身与 `-o` 的取值，`--` 之后是程序参数。
+/// `lumen fmt`：默认原地重写，--check 只报需要改的文件
+fn do_fmt(inputs: &[String], argv: &[String]) -> ExitCode {
+    let check_only = argv.iter().any(|a| a == "--check");
+    let mut files: Vec<String> = inputs.to_vec();
+    if files.is_empty() {
+        // 没给文件也没 manifest：把当前目录的 .lm 全扫一遍（浅层，不递归）
+        if let Ok(rd) = std::fs::read_dir(".") {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().map(|x| x == "lm").unwrap_or(false) {
+                    files.push(p.to_string_lossy().to_string());
+                }
+            }
+            files.sort();
+        }
+    }
+    if files.is_empty() {
+        eprintln!("fmt: 没有可格式化的 .lm 文件");
+        return ExitCode::from(2);
+    }
+    let mut dirty = 0;
+    for f in &files {
+        let src = match std::fs::read_to_string(f) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{}: 读不到（{}）", f, e);
+                return ExitCode::from(2);
+            }
+        };
+        let out = lumen::fmt::format_src(&src);
+        if out == src {
+            println!("{}: 已是规范格式", f);
+            continue;
+        }
+        dirty += 1;
+        if check_only {
+            println!("{}: 需要格式化", f);
+        } else {
+            if let Err(e) = std::fs::write(f, &out) {
+                eprintln!("{}: 写回失败（{}）", f, e);
+                return ExitCode::from(1);
+            }
+            println!("{}: 已格式化", f);
+        }
+    }
+    if check_only && dirty > 0 {
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}
+
+fn collect_inputs(argv: &[String]) -> Vec<String> {
+    let mut v = Vec::new();
+    let mut i = 1;
+    while i < argv.len() {
+        let a = &argv[i];
+        if a == "--" {
+            break;
+        }
+        if a == "-o" {
+            i += 2;
+            continue;
+        }
+        if a.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        v.push(a.clone());
+        i += 1;
+    }
+    v
+}
+
+/// 读入所有输入文件，递归展开 import，合并成一个编译单元。
+fn load_program(files: &[String]) -> Result<lumen::Program, String> {
+    lumen::loader::load(files)
+}
+
+/// 找出可用的 C 编译器
+fn find_cc() -> Option<String> {
+    if let Ok(c) = std::env::var("LUMEN_CC") {
+        if !c.is_empty() {
+            return Some(c);
+        }
+    }
+    for c in ["cc", "gcc", "clang"] {
+        if std::process::Command::new(c)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+        {
+            return Some(c.to_string());
+        }
+    }
+    None
+}
+
+fn write_if_changed(path: &std::path::Path, content: &str) -> Result<bool, String> {
+    if let Ok(old) = std::fs::read_to_string(path) {
+        if old == content {
+            return Ok(false);
+        }
+    }
+    std::fs::write(path, content).map_err(|e| format!("写 {} 失败: {}", path.display(), e))?;
+    Ok(true)
+}
+
+fn run_cmd(cc: &str, args: &[&str], verbose: bool) -> Result<bool, String> {
+    if verbose {
+        eprintln!("  {} {}", cc, args.join(" "));
+    }
+    match std::process::Command::new(cc).args(args).status() {
+        Ok(s) => Ok(s.success()),
+        Err(e) => Err(format!("调用 {} 失败: {}", cc, e)),
+    }
+}
+
+fn build(
+    path: &str,
+    prog: &lumen::Program,
+    argv: &[String],
+    default_out: Option<&str>,
+) -> ExitCode {
+    let out = match argv.iter().position(|a| a == "-o").and_then(|i| argv.get(i + 1)) {
+        Some(o) => o.clone(),
+        None => match default_out {
+            Some(o) => o.to_string(),
+            None => {
+                eprintln!("build 需要 -o <输出文件>（或在 lumen.toml 里配 [build] out）");
+                return ExitCode::from(2);
+            }
+        },
+    };
+    let keep_c = argv.iter().any(|a| a == "--emit-c");
+    let safe = argv.iter().any(|a| a == "--safe");
+    let legacy = argv.iter().any(|a| a == "--legacy");
+    let verbose = argv.iter().any(|a| a == "--verbose");
+    let force = argv.iter().any(|a| a == "--force");
+
+    let stem = std::path::Path::new(&out)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "a".into());
+    let dir = std::path::PathBuf::from(format!(".lumen-build/{}", stem));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        eprintln!("创建构建目录失败 {}: {}", dir.display(), e);
+        return ExitCode::from(1);
+    }
+
+    let cc = match find_cc() {
+        Some(c) => c,
+        None => {
+            eprintln!("找不到 C 编译器（试过 cc / gcc / clang，可设 LUMEN_CC）");
+            return ExitCode::from(2);
+        }
+    };
+
+    // 运行时：胖头 + 瘦 .o
+    let split = lumen::rt::split_rt();
+    let hdr = dir.join("lm_rt.h");
+    let rtc = dir.join("rt.c");
+    let rto = dir.join("rt.o");
+    match (write_if_changed(&hdr, &split.header), write_if_changed(&rtc, &split.body)) {
+        (Ok(h), Ok(b)) => {
+            if h || b || force || !rto.exists() {
+                let mut args: Vec<&str> = vec![
+                    "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread", "-c",
+                ];
+                let rtc_s = rtc.to_string_lossy().to_string();
+                let rto_s = rto.to_string_lossy().to_string();
+                args.extend_from_slice(&[&rtc_s, "-o", &rto_s]);
+                match run_cmd(&cc, &args, verbose) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        eprintln!("运行时 rt.c 编译失败");
+                        return ExitCode::from(1);
+                    }
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    }
+
+    // 单 TU 路径：--legacy 或 --emit-c（后者用户要一份能直接看的 C）
+    let single = legacy || keep_c;
+    let mut objects: Vec<std::path::PathBuf> = vec![rto.clone()];
+    let mut cfiles: Vec<std::path::PathBuf> = Vec::new();
+
+    if single {
+        let csrc = match if legacy {
+            lumen::codegen::generate(prog)
+        } else {
+            lumen::codegen::generate_fast(prog)
+        } {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{}: error: {}", path, e);
+                return ExitCode::from(1);
+            }
+        };
+        let cfile = if keep_c {
+            std::path::PathBuf::from(format!("{}.c", stem))
+        } else {
+            dir.join("main.c")
+        };
+        if let Err(e) = write_if_changed(&cfile, &csrc) {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+        let obj = dir.join("main.o");
+        if !single_fresh(&cfile, &obj, force) {
+            let mut args: Vec<&str> = vec![
+                "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
+            ];
+            if !safe {
+                args.push("-DLM_NO_BOUNDS");
+            }
+            args.push("-c");
+            let cs = cfile.to_string_lossy().to_string();
+            let os = obj.to_string_lossy().to_string();
+            args.extend_from_slice(&[&cs, "-o", &os]);
+            match run_cmd(&cc, &args, verbose) {
+                Ok(true) => {}
+                Ok(false) => {
+                    eprintln!("C 编译失败（{}）", cc);
+                    return ExitCode::from(1);
+                }
+                Err(e) => {
+                    eprintln!("{}", e);
+                    return ExitCode::from(2);
+                }
+            }
+        }
+        objects.push(obj);
+    } else {
+        // 分模块：每个源文件一份 .c/.o，内容不变就跳过
+        if prog.segments.is_empty() {
+            eprintln!("{}: 内部错误：没有源文件分段信息", path);
+            return ExitCode::from(1);
+        }
+        let mut built = 0;
+        let mut skipped = 0;
+        for (idx, seg) in prog.segments.iter().enumerate() {
+            let set: std::collections::HashSet<String> = seg.funcs.iter().cloned().collect();
+            let csrc = match lumen::codegen::generate_fast_module(
+                prog,
+                Some(&set),
+                seg.is_entry,
+                Some(&seg.structs),
+            ) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("{}: error: {}", seg.file, e);
+                    return ExitCode::from(1);
+                }
+            };
+            let base = format!("m{:02}", idx);
+            let cfile = dir.join(format!("{}.c", base));
+            let obj = dir.join(format!("{}.o", base));
+            if let Err(e) = write_if_changed(&cfile, &csrc) {
+                eprintln!("{}", e);
+                return ExitCode::from(1);
+            }
+            if single_fresh(&cfile, &obj, force) {
+                skipped += 1;
+            } else {
+                let mut args: Vec<&str> = vec![
+                    "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
+                ];
+                if !safe {
+                    args.push("-DLM_NO_BOUNDS");
+                }
+                args.push("-c");
+                let cs = cfile.to_string_lossy().to_string();
+                let os = obj.to_string_lossy().to_string();
+                args.extend_from_slice(&[&cs, "-o", &os]);
+                match run_cmd(&cc, &args, verbose) {
+                    Ok(true) => built += 1,
+                    Ok(false) => {
+                        eprintln!("{} 编译失败", seg.file);
+                        return ExitCode::from(1);
+                    }
+                    Err(e) => {
+                        eprintln!("{}", e);
+                        return ExitCode::from(2);
+                    }
+                }
+            }
+            objects.push(obj);
+            cfiles.push(cfile);
+        }
+        if verbose {
+            eprintln!("  模块 {} 个：重编 {}，命中缓存 {}", prog.segments.len(), built, skipped);
+        }
+    }
+
+    // 链接
+    let mut largs: Vec<String> = objects
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    largs.push("-o".into());
+    largs.push(out.clone());
+    for extra in ["-lm", "-ldl", "-pthread"] {
+        largs.push(extra.into());
+    }
+    let lref: Vec<&str> = largs.iter().map(|s| s.as_str()).collect();
+    if verbose {
+        eprintln!("  链接 {} 个目标文件", objects.len());
+    }
+    match run_cmd(&cc, &lref, verbose) {
+        Ok(true) => {
+            println!("{}: ok → {}", path, out);
+            ExitCode::SUCCESS
+        }
+        Ok(false) => {
+            eprintln!("链接失败（{}）", cc);
+            ExitCode::from(1)
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// 源文件比目标文件新 → 需要重编
+fn single_fresh(src: &std::path::Path, obj: &std::path::Path, force: bool) -> bool {
+    if force {
+        return false;
+    }
+    let (Ok(s), Ok(o)) = (std::fs::metadata(src), std::fs::metadata(obj)) else {
+        return false;
+    };
+    match (s.modified(), o.modified()) {
+        (Ok(st), Ok(ot)) => ot >= st,
+        _ => false,
+    }
+}
+
+
+fn ty_name(t: &lumen::ast::Type) -> String {
+    use lumen::ast::Type::*;
+    match t {
+        Int => "int".into(),
+        Int32 => "int32".into(),
+        Int64 => "int64".into(),
+        Float => "float".into(),
+        Bool => "bool".into(),
+        Str => "string".into(),
+        Void => "void".into(),
+        Ptr(x) => format!("*{}", ty_name(x)),
+        Array(x) => format!("{}[]", ty_name(x)),
+        Map(k, v) => format!("map[{},{}]", ty_name(k), ty_name(v)),
+        Chan(x) => format!("chan[{}]", ty_name(x)),
+        Future(x) => format!("future[{}]", ty_name(x)),
+        Shared(x) => format!("shared[{}]", ty_name(x)),
+        Fn(args, ret) => format!(
+            "fn({})->{}",
+            args.iter().map(ty_name).collect::<Vec<_>>().join(","),
+            ty_name(ret)
+        ),
+        Named(n) => n.clone(),
+    }
+}
+
+fn stat_kinds(b: &lumen::ast::Block) -> String {
+    use lumen::ast::Stat::*;
+    let ks: Vec<String> = b
+        .stats
+        .iter()
+        .map(|s| {
+            match s {
+                Local { .. } => 31,
+                Assign { .. } => 33,
+                Call(_) => 34,
+                If { .. } => 35,
+                While { .. } => 37,
+                ForNum { parallel, .. } => {
+                    if *parallel {
+                        38
+                    } else {
+                        38
+                    }
+                }
+                ForIn { .. } => 39,
+                Return(_) => 40,
+                Break => 41,
+                Continue => 42,
+            }
+            .to_string()
+        })
+        .collect();
+    format!("[{}]", ks.join(","))
+}

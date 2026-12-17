@@ -1,0 +1,343 @@
+# Lumen 走向"能建大型项目"的可执行路线图
+
+> **实施状态（2026-12-09）**：P0–P6 已按顺序全部落地，验收基线全绿。下面各阶段保留的是**当时的计划原文**，实际做了什么、踩了哪些坑、实测数据是多少，统一记在文末「实施记录」里。看计划看各章，看结果看文末。
+
+| 阶段 | 状态 | 关键交付 |
+|---|---|---|
+| P0 多文件输入 | ✅ 完成 | `build a.lm b.lm -o app`；`Program::merge`；重名报错指明两个文件 |
+| P1 import | ✅ 完成 | `import` 关键字（第 35 个）、`loader.rs`、菱形去重、循环链路报错 |
+| P2 分单元编译 + 增量 | ✅ 完成 | 运行时刻成 `lm_rt.h` + `rt.o`；每模块 `mNN.o`；内容比对 + 时间戳双缓存；`--verbose`/`--force` |
+| P3 命名空间 | ✅ 完成 | `module ... end` + `export`（第 37 个关键字）；AST 改名 `{mod}__{name}` |
+| P4 错误传播 | ✅ 完成（廉价版） | `set_error`/`last_error`/`clear_error`/`has_error`；错误槽跨 `.o` 全局唯一；**没有做 `?`** |
+| P5 闭包 | ✅ 完成 | 表达式位置 `function(...) end`；按值捕获；复用 parfor 的 env 思路；可作参数/返回值/进数组 |
+| P6 工程化 | ✅ 完成 | `lumen.toml`、`lumen fmt`、`lumen lsp` |
+
+
+面向当前 v0.2.0 代码库（Rust 编译器 11345 行：codegen 3092 / jit 1570 / rt 1507 / interp 1398 / checker 1162 / parser 884）。
+
+先说清一件事：**这份路线图排序的依据是"哪一步解锁的规模最大"，不是"哪个特性最酷"。** 当前卡死的不是性能，也不是类型系统，而是**编译单元只有一个**——所有符号挤在一张平坦表里，多文件只能靠 `selfhost/mk.py` 切片硬拼。所以 P0–P2 全部围绕"拆开编译"，闭包、异常排在后面。
+
+---
+
+## 现状基线（改造前必须记住的四条约束）
+
+| 位置 | 现状 | 对改造的含义 |
+|---|---|---|
+| `lumen/src/main.rs` `build()` | 只取一个 `.lm`，生成一份 `.c`，一次 `cc` 直接出可执行 | 没有 `.o` 中转，一改全重编 |
+| `lumen/src/rt.rs` | 运行时是 `pub const RT: &str`，1507 行 C 作为字符串常量**内联进每份产物** | 一旦拆成多个 `.o`，运行时会在每个 `.o` 里重复定义 → 链接期炸 |
+| `lumen/src/codegen.rs:674,695` | 函数一律 `static lm_val lm_fn_{name}(...)` | `static` 是内部链接，跨 `.o` 调用会找不到符号 |
+| `lumen/src/checker.rs` | `check(&prog)` 单入口，`scopes: Vec<HashMap<String, Type>>` 扁平 | 没有"模块"这一层，同名即冲突 |
+
+这四条决定了顺序：**不能先做增量编译，必须先把运行时和符号从"每份产物一个整体"里拆出来**，否则 P2 会卡在链接错误上反复打补丁。
+
+---
+
+## P0 · 多文件输入，先不引入语法（1–2 天）
+
+**目标**：`lumen build a.lm b.lm c.lm -o app` 直接接受多个文件，把 AST 合并后走原有单文件流程。语言不变，只是入口能收多个。
+
+**为什么放最前**：零语法改动、零后端改动，一天内就能删掉 `selfhost/mk.py`——那是当前最大的技术债，也是"多文件靠外挂"的活证据。做完立刻暴露真实的重名冲突，为 P3 提供一份真实符号清单。
+
+改动：
+
+- `main.rs` `main()`：`argv[1]` 改为收集所有非 `-` 开头的参数，逐个 `read_to_string` + `parse_program`
+- `ast.rs`：新增 `Program::merge(Vec<Program>)`，按出现顺序拼接 `items`，遇到重名 `Func`/`Struct` 报 `E30xx` 并附两个来源文件名
+- `main.rs` `build()`：错误信息里的 `path` 从单值改成 `file:line:col` 三元组
+
+验收（P0 只要求"合并"这件事成立，不要求能吃下 selfhost）：
+
+```bash
+# 1) 把 examples 里任意一个程序按顶层项拆成两个文件，分别编译与合并编译，输出必须逐字节相同
+./target/debug/lumen build examples/wordcount.lm -o /tmp/a
+./target/debug/lumen build /tmp/split/part1.lm /tmp/split/part2.lm -o /tmp/b
+diff <(/tmp/a) <(/tmp/b)
+
+# 2) 先重名撞墙，确认报错带两个来源文件名而不是沉默覆盖
+./target/debug/lumen build /tmp/dup/a.lm /tmp/dup/b.lm -o /tmp/c   # 期望 error 指出 a.lm 与 b.lm 各有一个 f()
+```
+
+`selfhost` 四文件合并**不作为 P0 验收**：`lexer.lm` 里带着自己的 `type Tok` 和 `main`，`mk.py` 是靠字符串下标把它们切掉的，AST 合并没法用位置表达"排除"。这件事要等 P1 的 import + 显式重命名机制，放到 P1 验收里做。
+
+风险与实测：这份债有多深我数过了——`parser.lm` 与 `lexer.lm` 一共 9 个同名函数，其中 6 个（`from_bytes`、`is_alnum`、`is_alpha`、`is_digit`、`is_hex`、`make_kw`）**逐字节相同**，是纯复制粘贴；真正冲突的只有 5 个符号：`lex`、`skip_ws`（两份不同实现）和 `main`（三个文件各一个）。
+
+所以 P0 撞墙后的第一件事不是加语言特性，而是**把这份重复消掉**：把 6 个逐字相同的函数只留一份、`lex`/`skip_ws` 保留 lexer 版（parser 里那份是早期拷贝）、两个多余 `main` 删掉。这一步是纯体力活，但必须先做，否则 P0 的验收无处落脚。顺带说明：这份重复本身就是"没有模块系统"的直接产物，代码复制是唯一可用的复用手段。
+
+---
+
+## P1 · `import` 与模块发现（3–5 天）
+
+**目标**：顶层允许 `import "lexer.lm";`，编译器递归解析、去重、按依赖顺序合并。
+
+改动：
+
+- `token.rs` / `lexer.rs`：新增关键字 `import`（34 → 35 个关键字，需同步 `docs/Lumen-语法规格.md`、`grammar-tests/`、自举侧 `selfhost/lexer.lm`）
+- `ast.rs`：`Item::Import { path: String, pos: Pos }`
+- `parser.rs`：`item()` 增加 `import` 分支，只接受字符串字面量
+- 新增 `lumen/src/loader.rs`：以入口文件为根做 DFS，`canonicalize` 后去重、检测循环 import（报 `E2001` 环形依赖）、记录每个 item 的来源文件
+- `checker.rs`：报错位置从"全局"变成"来自哪个文件"，需要给每个 `Item` 挂 `src_file` 字段
+
+验收：
+
+- `examples/` 里挑一个程序拆成 `lib.lm` + `main.lm`，两档输出与拆前逐字节一致
+- `selfhost/` 去重（P0 做掉的 6 个重复 + 2 个多余 main）之后改成互相 `import`，删掉 `mk.py`，`bootstrap.sh` 仍输出"完全一致"——这是 P1 真正的验收，也是整份路线图第一个"看得见的成果"
+- 循环 import 用例：`a.lm` ↔ `b.lm`，期望 `error[E2001]` 且不栈溢出
+
+风险：类型检查顺序。当前 `check(&prog)` 一次过全部 items，函数之间没有顺序要求（都是先收集签名再检查体）。加入 import 后若按文件顺序检查，会出现"用到了后面文件的 struct"误报；修法是保持现有的"两遍"结构（先收集全局签名表，再逐个检查函数体），只是签名表带上来源模块。**这一点必须在 P1 就做对，P3 的命名空间才有地方挂。**
+
+---
+
+## P2 · 分单元编译与增量（8–15 天，最大的一块）
+
+**目标**：每个模块产出 `.o`，只重编改动的模块，最后链接。这是"大型项目"的物理前提——5 万行项目每次全量走 `cc -O2 -march=native` 是不可接受的。
+
+**已实测的部分（本轮）**：`rt.rs` 增加了 `split_rt()`，把 1502 行运行时切成"胖头 + 瘦 .o"。两只方案都试过，数据如下（4 vCPU Debian 12，各取 3 次最好值，比值 = 拆分 / 单 TU）：
+
+| 内核 | 单 TU | A 方案：重 .o + 瘦头 | B 方案：胖头 + 瘦 .o |
+|---|---|---|---|
+| fib | 6.2 ms | 6.4 ms（1.03×） | 6.2 ms（1.001×） |
+| arr | 27.0 ms | 28.5 ms（1.06×） | 26.5 ms（0.982×） |
+| matmul | 11.9 ms | **22.2 ms（1.90×）** | 11.6 ms（0.973×） |
+
+A 方案把非 inline 的 `static` 函数搬进 `rt.c` 做成外部链接、头里只留原型，matmul 直接慢 90%——热点 `lm_farr_getf/setf` 在双循环里被调用，跨 TU 后编译器没法内联。所以**结论是 B 方案**：所有函数留在头文件里作为 `static inline`（每个 TU 各复制一份，因为 static 所以不冲突），`rt.c` 只放全局变量定义，切出来不到 20 行。
+
+代价：每个模块多解析约 1600 行头、目标文件变大；换来热点内联与零链接冲突。`tests/rt_split.rs` 已锁死这件事：切出的头能被独立 TU 使用、瘦实现能编成 `.o`、两者链接后行为正确。
+
+这一阶段要连带解决三个必须先拆开的东西：
+
+1. **运行时独立成 `rt.o`（方案已定并验证）**。`rt.rs::split_rt()` 产出 `lm_rt.h`（宏 + 类型 + 全部 `static inline` 函数 + 全局变量 extern 声明）与 `rt.c`（只定义全局变量）。编译时先 `cc -c rt.c -o rt.o` 一次，各模块 C 改写成 `#include "lm_rt.h"` 而不是内联 1500 行。**不做这一步，多 `.o` 链接必然 `multiple definition`。**
+2. **符号链接性**。`codegen.rs:674,695` 的 `static` 要去掉，改成普通外部链接；内部辅助函数（`lm_pf_*` 并行闭包、字符串字面量表）保留 `static` 并加模块前缀避免跨模块撞名。
+3. **结构体定义去重**。`type P = struct ... end` 现在在每个产物里 `typedef` 一次。多模块共用同一结构体时，需要把 struct 定义提到 `<build>lmtypes.h`，或给 typedef 加 include guard。
+
+改动：
+
+- 新增 `lumen/src/link.rs`：`build_objects(modules, build_dir)` → 每个 `.lm` 一份 `.c` + `.o`；用 `mtime` + 源文件内容哈希做缓存判断；串行 `cc -c`，后续可换 `-j`
+- `codegen.rs`：`generate_fast()` 增加参数（`is_root: bool`），非根模块不生成 `int main`（第 637–640 行那段）；函数声明段改为写进 `rt.h`/`lmtypes.h` 而不是各文件重复
+- `main.rs` `build()`：从"写一个临时 `.c` 然后删掉"改成"写进 `<build>/`，编 `.o`，最后 `cc *.o -o out -lm -ldl -pthread"`；`--emit-c` 保留（输出全部 `.c`）
+- `rt.rs`：新增 `fn split_rt() -> (header, body)`，用一次人工切分 + 单测锁定（header 里的原型必须与 body 中的定义一一对应，用一个测试比对符号集合）
+
+验收（这三条必须全过，缺一条都算没做完）：
+
+```bash
+# 1) 全量正确性不变
+./verify.sh                       # 21/21 双档
+./selfhost/bootstrap.sh           # 完全一致
+./bench/fastcmp.sh                # 一致 51 个；问题:无
+
+# 2) 真增量：改一个模块，只重编它（--verbose 是 P2 要新增的选项，打印每条 cc 命令）
+touch src/b.lm && ./lumen build src/main.lm -o app --verbose
+# 期望：只出现 b.o 的编译命令，其余命中缓存
+
+# 3) 链接冒烟：同项目里 20 个模块互相调用，运行结果与单文件编译一致
+```
+
+风险（按踩坑概率排序）：
+
+- `multiple definition`：RT 拆分不彻底，尤其是 `static` 全局数组和 `__thread` 变量
+- `-march=native` 与增量缓存的冲突：换机器后旧 `.o` 仍命中缓存 → 必须把编译器名 + 完整参数哈希写进缓存键
+- 并行闭包 `lm_pf_*_ctx` 的 `static` 函数在跨模块重名 → 加模块前缀
+- 调试信息：现在没有任何 `-g` 与行号映射，`.o` 拆开后 `gdb` 只能看到 C 行号，这是后续 P6 的事，别在这里开分支
+
+---
+
+## P3 · 命名空间与可见性（3–5 天）
+
+**目标**：`module lexer ... end`，模块内符号默认私有，`export` 的才对外。做完两个模块可以各有一个 `helper()`。
+
+改动：
+
+- `ast.rs`：`Item::Module { name, items }`；`FuncDef` 加 `is_export: bool`
+- `checker.rs`：`scopes` 从 `Vec<HashMap>` 进化成"模块表 → 符号表"两级；顶层查名顺序 = 本模块 → 显式 `import` 的模块（不做链式传递，避免变成 Python 的隐式全局）
+- `codegen.rs`：`lm_fn_{name}` → `lm_fn_{module}__{name}`（第 581/588/674/695/2331/2431 行共 6 处拼接点，集中成一个 `fn csym(module, name)` 函数，别散着改）
+- `interp.rs` + `jit.rs`：解释器与 JIT 的全局符号表同样需要加模块维度；JIT 的 `Entry` 已经是按名字索引，加前缀即可
+
+验收：两个模块定义同名 `helper()` 编译通过且各自调各自的；未 `export` 的函数跨模块调用报 `E3003`。
+
+---
+
+## P4 · 错误传播（4–6 天）
+
+**目标**：二选一，不要两个都做——推荐 `Result` 风格（`type Result = struct ok: bool, val: T end` 不行，没有泛型；所以走**返回码 + `?` 短路**）：
+
+```
+function read_all(p: string) : string {
+    local f = open(p)?;      // 失败则整个函数按零值返回，并把 errno 带出去
+    ...
+}
+```
+
+改动跨三个后端（checker 推断"可能失败"、interp 抛内部异常对象、codegen 用 `goto fail` + 统一出口标签），是这份路线图里"改动面 / 收益"比最差的一项，所以放在模块化之后。
+
+替代方案（成本 1/3）：只加 `error(...)` + `last_error()` 两个内建，靠手写检查。够用，但 5 万行项目里会到处都是 `if err != 0 { return ... }`。**建议先做替代方案，观察真实项目里错误处理代码占比，再决定要不要上 `?`。**
+
+---
+
+## P5 · 闭包（8–12 天）
+
+**目标**：`function(x) { ... }` 作为表达式，捕获外层局部变量。
+
+改动：
+
+- `ast.rs`：新增 `Expr::Closure { params, ret, body }`
+- `checker.rs`：捕获分析（自由变量集合），做"按值捕获、捕获后不可写"的保守规则，避免引入引用计数
+- `codegen.rs`：生成 env struct + 函数指针，**已有现成雏形**——`parfor` 的 `lm_pf_{id}_ctx`（第 1237–1282 行）就是"捕获上下文 + 函数指针"的手工版，把它泛化即可，别从零设计
+- `interp.rs`：环境链；`jit.rs`：闭包调用走解释器兜底（先不做 JIT，别一次改两个引擎）
+
+为什么排在 P4 后：闭包一旦能做回调，就会立刻需要"回调里怎么报错"，两者绑定。
+
+---
+
+## P6 · 工程化外围（按需，1–2 周起）
+
+按投入产出排序，前两项优先：
+
+1. **`lumen.toml` + 工作区**：`[package] name/version`、`[deps]`（先只支持本地路径依赖与 git，不做注册中心）、`lumen build` 无参数时读配置
+2. **`lumen fmt`**：自己写（不依赖 tree-sitter），输入 token 流重排缩进，风险低、体感提升大
+3. **LSP**：复用 parser + checker，提供跳转、补全、实时诊断；工作量最大，建议等前面稳定后再开
+4. **增量缓存持久化**：把 P2 的缓存从"每次跑重新算 mtime"升级成磁盘上的 manifest 文件
+
+---
+
+## 里程碑：做到哪一步，能扛多大项目
+
+| 完成到 | 单项目规模上限 | 卡点 |
+|---|---|---|
+| 现在（v0.2.0） | 单文件 ~4 千行（自举编译器实测 4317 行） | 全靠人工拼接、无命名空间 |
+| P0 + P1 | 多文件 1–2 万行 | 每次全量重编；符号仍全局唯一 |
+| P2 | 3–5 万行 | 命名靠人工前缀；无错误传播 |
+| P3 + P4 | 5–10 万行 | 无闭包，回调式代码写不动 |
+| P5 | 10 万行以上，可以做解释器/服务这类真项目 | 生态（标准库、包管理） |
+
+规模数字是**按"每千行需要多少个独立符号"折算的估算**，不是实测——真正确认要靠一个压力测试项目：把 `selfhost` 之外再造一个 2 万行的东西（比如一个 JSON/TOML 解析库 + 一个模板引擎 + 一个 CLI），每完成一个阶段就重编一次，记录编译时间与撞墙次数。
+
+## 建议的动手顺序
+
+先做 **P2 的第 1 步（RT 拆成 `rt.c` + `rt.h`）**，看起来反直觉——它不产生任何用户可见功能，但它是唯一一个"晚做就要推翻重做"的决定：如果等到 P3 命名空间做完再拆运行时，`lmtypes.h` 和模块前缀会跟现在内联的 RT 纠缠在一起，返工量翻倍。
+
+一句话版本：**先让运行时和符号能跨文件存在（P2 的第 1、2、3 步），再让文件能互相 import（P1），两者顺序可以对调，但都必须在做命名空间之前完成。**
+
+## 明确不建议做的
+
+- 在这个阶段做泛型（没有模块系统，泛型实例化会立刻要求跨单元单态化，成本爆炸）
+- 一次性重写 codegen 换成 LLVM（现在的 typed slots 后端已经能到 C 的 0.9×，收益远小于模块化）
+- 做 `-O3`/PGO 这类性能微调（v9 基准已证明九项里五项顶到 0.9 以下，剩下的差距是内核规模而非编译参数）
+- 引入 GC（`lm_val` + `lm_clone` 的引用计数模型已经在跑，换 GC 会推翻整个运行时）
+---
+
+# 实施记录（P0–P6，2026-12-09）
+
+这一节只写**已经跑过的**东西：改了什么、踩了什么坑、拿什么数据验收。计划里没做到的、做偏的，一并标出来。
+
+## 验收基线（每阶段收尾都跑一遍）
+
+| 项 | 命令 | 结果 |
+|---|---|---|
+| 单元/集成测试 | `cd lumen && cargo test` | 全绿（9 个套件） |
+| 自举一致性 | `./selfhost/bootstrap.sh` | 自举成功，产出与原编译器完全一致 |
+| 双后端对拍 | `./bench/fastcmp.sh` | 一致 54 个；问题:无 |
+| 端到端 | `FAST=1 ./verify.sh` | 21/21 通过，全部通过 |
+| 语法用例 | `cargo test --test grammar` | valid 32 个 / invalid 27 个全过 |
+
+## P0 · 多文件输入
+
+- `ast.rs`：`Program::merge(Vec<(String, Program)>)`，函数名/类型名全局唯一，冲突报错并指出两个文件；`extern` 允许重复声明（同一 C 符号被头文件带进来很正常）。
+- `main.rs`：`collect_inputs()`（跳过 `-o` 的取值、`-` 开头的选项，`--` 之后算程序参数）+ `load_program()`。
+- 验收：`a.lm` 定义 `twice`、`b.lm` 是 `main`，两文件输出 42；重名报 `c.lm: 重复定义函数 twice（已在 a.lm 定义）`。
+
+## P1 · import
+
+- `token.rs`：`Kw::Import`（34→35）；`ast.rs`：`Import { path, pos }`、`Program.imports`；`parser.rs：importdef()`（分号可省，路径必须是 STR，否则 E2001）。
+- 新增 `lumen/src/loader.rs`：canonicalize 去重、循环 import 报 E2001 并打印链路、路径相对发起 import 的文件解析。
+- 坑：`if let Some(at) = stack.iter().position(...)` 遮蔽了同名的 `at` 参数，报错前缀打成 `0:`；改名 `idx` 正常。
+- 坑：`parse` 子命令不能走 loader——`grammar-tests` 里有指向不存在文件的 import 用例，改回纯语法层。
+- 验收：基本 import、菱形依赖（只展开一次）、缺文件、循环链路、跨文件重名五种情况都对。
+
+## P2 · 分单元编译 + 增量
+
+**运行时切分**：实测两套方案（4 vCPU Debian 12，各 3 次最好值，比值 = 拆分/单 TU）：
+
+| 内核 | 单 TU | A：重 .o + 瘦头 | B：胖头 + 瘦 .o |
+|---|---|---|---|
+| fib | — | 1.03× | 1.001× |
+| arr | — | 1.06× | 0.982× |
+| matmul | — | **1.90×** | 0.973× |
+
+A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf/setf` 跨 TU 后无法内联，matmul 直接慢 90% → 否决。**采用 B**：所有函数留头文件当 `static inline`，`rt.c` 只放全局变量定义（不到 20 行）。
+
+- `rt.rs`：`RtSplit { header, body }` + `split_rt()`；`tests/rt_split.rs` 锁死"头能被独立 TU 使用、瘦实现能编成 `.o`、链接后行为正确"。
+- `codegen.rs`：`only: Option<HashSet<String>>`、`emit_main: bool`，头部改 `#include "lm_rt.h"`，原型与定义去掉 `static`；新增 `generate_fast_module()`。
+- `ast.rs`：`Segment { file, funcs, is_entry }`，`loader.rs` 在 merge 后按"谁定义 main 谁 is_entry"标注。
+- 坑：初版按"第一个输入文件"标 is_entry，导致两个模块都生成 C 的 `main`；`if !emit_main { return Ok(out + &bodies) }` 又重复拼了一次 bodies，报 redefinition。两处都已修。
+- 增量：`write_if_changed` 内容比对 + 时间戳判断；`--verbose` 打印每条 cc 命令与"模块 N 个：重编 a，命中缓存 b"，`--force` 全量重编。
+- 验收：两文件项目生成 2 个 `.o`；内容不变"重编 0，命中缓存 2"；改 `b.lm` 只重编 1 个；改造后 fib 1.010×、arr 0.952×、matmul 1.051×（抖动范围内）。
+- 副作用：仓库根会出现 `.lumen-build/<产物名>/`，打包发布时需要忽略。
+
+## P3 · 命名空间
+
+计划写的是"codegen 加 `csym(module, name)`"，**实际换了做法**：在 AST 层做重命名（新增 `names.rs`），三个后端一行没改。
+
+- `token.rs`：`Kw::Module`、`Kw::Export`（35→37）；`FuncDef` 加 `module` / `exported`；`parser.rs` 的 `funcdef(module, exported)` 加参数，新增 `module_block()`（缺 `end` → E2004，`export` 后不是 function → E2001）。
+- `names.rs::resolve(&mut Program)`：收集每个模块的私有函数（非 export 且非 main），定义名改成 `{module}__{name}`，并把函数体内所有引用（Name/Call/Spawn/赋值目标/LValue.base）同步替换，最后修 `segments.funcs` 里的旧名。
+- **顺序坑**：`resolve` 必须在 loader 的 `parse` 之后、`merge` 之前（每个文件单独 resolve），否则 merge 的重名检测先炸，直接报 `重复定义函数 helper`。
+- 语义边界（已写进手册 2.2 与语法规格）：导出函数保持原名且全局唯一；私有函数可跨模块同名；`main` 永不改名；结构体不参与命名空间。
+- 验收：两模块各有 `helper()` 分别输出 11/22，两档一致；同名 `export` 报重名。
+
+## P4 · 错误传播（廉价版，没上 `?`）
+
+- `rt.rs`：`lm_set_error` / `lm_last_error` / `lm_clear_error` / `lm_has_error` 四个函数 + 一个 256 字节槽。
+- **关键设计**：槽写成 `static char lm_errbuf[256]`，靠 `split_rt()` 切成"头里 `extern` + `rt.o` 里唯一实例"。这样 `set_error` 在 A 模块写、`last_error` 在 B 模块读，拿到的是同一块内存；如果写成各 TU 的 static，多模块下语义直接断掉。
+- 坑：`has_error` 初版返回 `i64`，而 C 后端把它当 `lm_val` 用，链接期报 `incompatible types`；改回 `Vint(...)`。
+- 坑：`extern char lm_errbuf[256];;` 双分号——`split_rt` 拼接时没剥掉原声明的 `;`。
+- 接入四处：`checker` 内建签名、`interp` 内建分支 + `is_builtin` 名单（+ `Interp.errbuf` 字段）、`codegen` 的 `builtin_c_name`、自举侧 `codegen_part.lm` 的同一张表。
+- 验收：解释档与编译档输出逐字节一致（`5 / 0 / 出错: 除数为零 / 0`）；跨模块用例（`lib.lm` 里 set、`main.lm` 里读）两档都是 `跨模块出错 / 1`。
+- 没做的：`?` 短路、`Result` 风格、errno 传递。计划里本来就建议"先别上 `?`"，这一版就是那个替代方案。
+
+## P5 · 闭包
+
+复用 parfor 的 `lm_pf_*_ctx` 思路，但没有复用代码——它是"一次性、单线程、不逃逸"的特例，闭包要能嵌套、能存变量、能返回。
+
+- `ast.rs`：`Exp::Closure { params, ret, body }`；新增 `free_vars()`（保守候选集：体内引用到的名字减掉形参/体内局部声明）。
+- `parser.rs`：`primary` 加 `function` 分支（`closurelit()`）；`starts_exp()` 加 `Kw::Function`（否则 `return function...` 被当成空 return）；`base_type` 加 `(T)`（为了写出 `(fn() -> int)[]`）。
+- `checker.rs`：闭包表达式推 `Type::Fn(参数类型, 返回类型)`；`check_call` 支持"变量是函数类型"与"`fs[0](...)` 这种表达式形式的可调用值"。
+- `interp.rs`：`Value::Closure(Rc<ClosureVal>)`，创建时把自由变量从作用域里按值拷进 `caps`，`call_closure` 建新作用域跑。
+- `codegen.rs`：每个闭包生成 `lm_cl_N_env` 结构体 + `static lm_val lm_cl_N(void* ep, i64 argc, lm_val* a)`；创建点 `malloc` 一块 env、逐字段 `lm_clone` 装进去，值是 `lm_mkfn(lm_cl_N, envN)`。闭包体一律走装箱值（先保证正确，不追性能）。
+- `rt.rs`：加 `T_FN`、`lm_fnobj { fp, ep }`、`lm_mkfn()`、`lm_call_fn()`——闭包就是个普通 `lm_val`，所以能存变量、进数组、当参数/返回值。
+- 坑：`local f = function...` 之后 `f(10)` 生成成 `Vvoid()`——`vtypes` 只登记了形参类型，没登记闭包字面量的类型。在 `Stat::Local` 生成处补登记后正常。
+- 坑：`[]` 空数组推不出元素类型（`E3015`），闭包数组必须先标注 `local fs: (fn() -> int)[] = [];`。
+- 验收：`/tmp/p5` 两组用例（捕获、高阶、返回闭包、循环里建多个闭包、数组存闭包）解释档与编译档输出一致：`42 / 13 / n=7 / 0 / 20`。
+- 没做的：JIT 编译闭包（含闭包的函数自动退回解释）；闭包作为结构体字段；自引用递归。
+
+## P6 · 工程化
+
+三件都做了，都是"够用"而不是"完整"：
+
+1. **`lumen.toml`**（新增 `src/toml.rs`，手写解析，不引 serde）：`[package] name/version`、`[build] entry/sources/out/safe`。`build` / `run` / `fmt` 在没有文件名时自动读它。验收：`src/main.lm` + `import util.lm` 的项目，`lumen build` 不带参数 → 2 个模块 → 输出 `demo` → 运行 42。
+2. **`lumen fmt`**（新增 `src/fmt.rs`）：只做三件不改变语义的事——按块深度重排缩进、删行尾空白、连续空行压成 1 行；`--check` 只报不改。块深度用**词法层**统计（`function`/`if`/`while`/`for`/`parfor`/`module`/`type` 开，`end` 闭），不碰行内空格与分号。验收：乱缩进文件 → `--check` 返回 1 → 格式化后 `run` 输出不变 → 再跑 `--check` 返回 0（幂等）。
+3. **`lumen lsp`**（新增 `src/lsp.rs`）：stdio + JSON-RPC 2.0，手写迷你 JSON（继续零依赖）。支持 `initialize`/`initialized`/`shutdown`/`exit` + `didOpen`/`didChange`/`didSave`/`didClose`，全量同步，诊断=编译器前端（语法优先，过了再跑 checker）。验收：脚本化会话跑通——类型错 `E3003`、修好后诊断为空、语法错 `E2001`、`shutdown` 回 null、`exit` 退出码 0。
+   没做：补全、跳转、重命名、range 格式化、增量文档同步。
+
+## 与计划不一致的地方（如实记录）
+
+1. **P3 没动 codegen**：计划写"集中成 `csym(module, name)`，别散着改"，实际是 AST 改名，后端零改动——因为三个后端都要改，而 AST 只有一处。
+2. **P4 没做 `?`**：按计划里的"替代方案"执行，只加了错误槽。
+3. **P2 的 `link.rs` 没单独建**：逻辑写进了 `main.rs` 的 `build()`（`write_if_changed` + `single_fresh`）。模块化更好看，但当时改动面更小。
+4. **`lmtypes.h` 没做**：结构体仍是每个模块各自 `typedef`。目前不冲突（都是 `static`），代价只是头文件重复解析；跨模块共享结构体定义等真需要时再做。
+5. **P6 的 `[deps]` 与增量缓存持久化没做**：`lumen.toml` 解析器只认 package/build 两段；缓存仍是"每次比对内容 + 时间戳"，没有落盘的 manifest。
+
+## 下一步真正该做的（按收益排）
+
+1. ~~用这套工具链写一个 2 万行的真项目，压力测试撞墙点~~ **已完成**：`stress/` 的 tbox 工程，22528 行 / 131 编译单元 / 24 个子命令，实测数据与 8 条撞墙点见 `stress/REPORT.md`。
+2. `lmtypes.h`：结构体描述符已改成"定义模块生成、其余模块 `extern`"（v0.3.1），跨模块共享布局这条路已经走通，剩下的只是把 `lm_stdesc` 的声明也提到公共头。
+3. 闭包进 JIT（现在含闭包的函数整段退回解释，写回调很吃亏）。
+4. `?` 短路——但要先有真项目统计"错误处理代码占比"，别凭感觉上。
+
+## v0.3.1 · 压测后的三项修复
+
+压测（`stress/REPORT.md`）暴露的 8 条撞墙点里，前 3 条已修：
+
+| 问题 | 根因 | 改动 |
+|---|---|---|
+| 编译档数组字面量读错数据 | `int[]` 有 `T_IARR`（紧凑）与 `T_ARR`（装箱）两种表示，字面量在推不出元素类型时退成装箱，形参却按 `i64*` 直读 | 字面量按元素类型推断表示；调用点把形参类型传给实参；形参/局部入口加运行时归一化 |
+| 解释档字符串拼接丢字节 | `..` 走 `format!` → `from_utf8_lossy`，单字节被替换成 3 字节 U+FFFD | 改按原始字节拼接，与 C 后端 `memcpy` 对齐 |
+| 改公共类型全量重编（80.9 s） | 每个模块各背一份全量结构体描述符 | `Segment` 加 `structs`，描述符只在拥有者模块生成，其余出 `extern`；降到 2 个模块 / 3.5 s |
+
+同时暴露一条新的语言约束：**结构体字段顺序是 ABI**。同一个字段追加在末尾只重编 2 个模块，插在开头就是 112 个——因为紧凑结构体按字段下标访问。已写进 `README.md` 的「已知边界」。

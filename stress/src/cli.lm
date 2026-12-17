@@ -1,0 +1,79 @@
+-- 参数解析：--k=v / --k v / -k / 位置参数（pos0, pos1, …）
+module cli
+
+  export function cli_parse(argv: string[]): map[string,string]
+    local out: map[string,string] = {};
+    local npos = 0;
+    local i = 0;
+    while i < #argv do
+      local a = argv[i];
+      if #a > 2 and substr(a, 0, 2) == "--" then
+        local eq = find_byte(a, 61);
+        if eq >= 0 then
+          out[substr(a, 2, eq)] = substr(a, eq + 1, #a);
+          i = i + 1;
+        else
+          local key = substr(a, 2, #a);
+          if i + 1 < #argv and not dash(argv[i + 1]) then
+            out[key] = argv[i + 1];
+            i = i + 2;
+          else
+            out[key] = "1";
+            i = i + 1;
+          end;
+        end;
+      elseif #a == 2 and substr(a, 0, 1) == "-" then
+        out[substr(a, 1, 2)] = "1";
+        i = i + 1;
+      else
+        out["pos" .. to_string(npos)] = a;
+        npos = npos + 1;
+        i = i + 1;
+      end;
+    end;
+    out["__npos"] = to_string(npos);
+    return out;
+  end
+
+  export function cli_get(opts: map[string,string], k: string, d: string): string
+    if cli_has(opts, k) then
+      return opts[k];
+    end;
+    return d;
+  end
+
+  -- map 缺键返回零值，所以用 "键存在性" 无法直接判断；这里约定：
+  -- 选项值不会为空串，因此 #v > 0 即视为存在。
+  export function cli_has(opts: map[string,string], k: string): bool
+    return #opts[k] > 0;
+  end
+
+  export function cli_flag(opts: map[string,string], k: string): bool
+    if not cli_has(opts, k) then
+      return false;
+    end;
+    local v = opts[k];
+    return v == "1" or v == "true";
+  end
+
+  export function cli_npos(opts: map[string,string]): int
+    return parse_int(opts["__npos"]);
+  end
+
+  function find_byte(s: string, b: int): int
+    for i = 0, #s - 1 do
+      if char_at(s, i) == b then
+        return i;
+      end;
+    end;
+    return -1;
+  end
+
+  function dash(s: string): bool
+    if #s == 0 then
+      return false;
+    end;
+    return char_at(s, 0) == 45;
+  end
+
+end

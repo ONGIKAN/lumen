@@ -1,0 +1,10 @@
+BASE	interp	-	-	16746
+RES	fib	interp	2178309	20329
+RES	loop	interp	9990000000	71747
+RES	sieve	interp	148933	34059
+RES	arr	interp	95998839	34816
+RES	float	interp	16695311365.857	22303
+RES	map	interp	1000000	27973
+RES	sort	interp	5044089	31800
+RES	struct	interp	1499998500000	26753
+RES	matmul	interp	1765502948224	24374

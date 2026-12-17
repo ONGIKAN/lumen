@@ -1,0 +1,53 @@
+extern fn clock(): int64
+
+function qs(a: int[], lo: int, hi: int): void
+  local l = lo;
+  local h = hi;
+  while l < h do
+    local p = a[(l + h) / 2];
+    local i = l;
+    local j = h;
+    while i <= j do
+      while a[i] < p do i = i + 1 end;
+      while a[j] > p do j = j - 1 end;
+      if i <= j then
+        local t = a[i];
+        a[i] = a[j];
+        a[j] = t;
+        i = i + 1;
+        j = j - 1
+      end
+    end;
+    if j - l < h - i then
+      if l < j then qs(a, l, j) end;
+      l = i
+    else
+      if i < h then qs(a, i, h) end;
+      h = j
+    end
+  end;
+  return
+end
+
+function main(): int
+  local n = 100000;
+  local x = 12345;
+  local a: int[] = [];
+  local i = 0;
+  while i < n do
+    x = (x * 1103515245 + 12345) % 2147483648;
+    push(a, x % 100000);
+    i = i + 1
+  end;
+  local t0 = clock();
+  qs(a, 0, n - 1);
+  local s = 0;
+  i = 0;
+  while i < n do
+    s = s + a[i];
+    i = i + 997
+  end;
+  local t1 = clock();
+  print(s, (t1 - t0) / 1000.0);
+  return 0
+end

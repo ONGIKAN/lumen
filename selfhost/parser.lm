@@ -1,0 +1,1071 @@
+-- Lumen 自举前端 · 语法分析器
+-- 统一节点树：kind 区分节点类别，sval/ival 放叶子值，kids 放子节点。
+-- 结构体是值类型，但 kids 是数组（引用），所以 add() 的 push 能真正挂上去。
+
+type Tok = struct
+  kind: int,
+  text: string,
+  line: int,
+  col: int
+end
+
+type Node = struct
+  kind: int,
+  sval: string,
+  ival: int,
+  kids: Node[]
+end
+
+-- ---------- 节点种类 ----------
+-- 1  Program   2  Func      3  Param     4  Extern    5  Struct    6  Field
+-- 10 TInt      11 TFloat    12 TBool     13 TStr     14 TVoid     15 TPtr
+-- 16 TArr      17 TMap      18 TChan     19 TFuture  20 TShared   21 TFn
+-- 22 TNamed
+-- 30 Block     31 Local     32 Bind      33 Assign   34 CallStat
+-- 35 If        36 Arm       37 While     38 ForNum   39 ForIn     40 Return
+-- 41 Break     42 Continue
+-- 50 IntLit    51 FloatLit  52 StrLit    53 BoolLit  54 Name     55 Unary
+-- 56 Binary    57 Call      58 Index     59 Field    60 ArrayLit  61 MapLit
+-- 62 Entry     63 StructLit 64 FieldInit 65 Spawn    66 ChanCtor  67 SharedCtor
+
+type LP = struct
+  ts: Tok[],
+  i: int[]
+end
+
+function is_eof(t: Tok): bool
+  return t.kind == 0
+end
+
+function peek(p: LP): Tok
+  return p.ts[p.i[0]]
+end
+
+function at_sym(p: LP, s: string): bool
+  local t = peek(p);
+  return t.kind == 5 and t.text == s
+end
+
+function at_kw(p: LP, s: string): bool
+  local t = peek(p);
+  return t.kind == 6 and t.text == s
+end
+
+function adv(p: LP): Tok
+  local t = peek(p);
+  p.i[0] = p.i[0] + 1;
+  return t
+end
+
+function eat_sym(p: LP, s: string): bool
+  if at_sym(p, s) then
+    adv(p);
+    return true
+  end;
+  return false
+end
+
+function eat_kw(p: LP, s: string): bool
+  if at_kw(p, s) then
+    adv(p);
+    return true
+  end;
+  return false
+end
+
+function expect_sym(p: LP, s: string): void
+  if not eat_sym(p, s) then
+    local t = peek(p);
+    error("期望 `" .. s .. "`，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）")
+  end
+end
+
+function expect_kw(p: LP, s: string): void
+  if not eat_kw(p, s) then
+    local t = peek(p);
+    error("期望 " .. s .. "，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）")
+  end
+end
+
+function expect_name(p: LP): string
+  local t = peek(p);
+  if t.kind != 1 then
+    error("期望标识符，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）")
+  end;
+  adv(p);
+  return t.text
+end
+
+-- ---------- 节点构造 ----------
+function nd(k: int): Node
+  return Node { kind = k }
+end
+
+function nd_s(k: int, s: string): Node
+  return Node { kind = k, sval = s }
+end
+
+function nd_i(k: int, v: int): Node
+  return Node { kind = k, ival = v }
+end
+
+function add(n: Node, k: Node): void
+  push(n.kids, k)
+end
+
+-- ---------- 类型 ----------
+function is_base_kw(w: string): bool
+  return w == "int" or w == "float" or w == "bool" or w == "string" or w == "void"
+end
+
+function base_type_kind(w: string): int
+  if w == "int" then
+    return 10
+  elseif w == "float" then
+    return 11
+  elseif w == "bool" then
+    return 12
+  elseif w == "string" then
+    return 13
+  elseif w == "void" then
+    return 14
+  end;
+  return 0
+end
+
+function parse_type(p: LP): Node
+  local t = parse_base_type(p);
+  while at_sym(p, "[") and p.i[0] + 1 < #p.ts and p.ts[p.i[0] + 1].kind == 5 and p.ts[p.i[0] + 1].text == "]" do
+    adv(p);
+    adv(p);
+    local a = nd(16);
+    add(a, t);
+    t = a
+  end;
+  return t
+end
+
+function parse_base_type(p: LP): Node
+  if at_sym(p, "*") then
+    adv(p);
+    local n = nd(15);
+    add(n, parse_base_type(p));
+    return n
+  end;
+  local t = peek(p);
+  if t.kind == 6 then
+    if is_base_kw(t.text) then
+      adv(p);
+      return nd(base_type_kind(t.text))
+    end;
+    if t.text == "map" then
+      adv(p);
+      expect_sym(p, "[");
+      local k = parse_type(p);
+      expect_sym(p, ",");
+      local v = parse_type(p);
+      expect_sym(p, "]");
+      local n = nd(17);
+      add(n, k);
+      add(n, v);
+      return n
+    end;
+    if t.text == "chan" or t.text == "future" or t.text == "shared" then
+      local kd = 18;
+      if t.text == "future" then
+        kd = 19
+      elseif t.text == "shared" then
+        kd = 20
+      end;
+      adv(p);
+      expect_sym(p, "[");
+      local inner = parse_type(p);
+      expect_sym(p, "]");
+      local n = nd(kd);
+      add(n, inner);
+      return n
+    end;
+    if t.text == "fn" then
+      adv(p);
+      expect_sym(p, "(");
+      local n = nd(21);
+      local any = false;
+      while not at_sym(p, ")") do
+        add(n, parse_type(p));
+        any = true;
+        if not eat_sym(p, ",") then
+          break
+        end
+      end;
+      expect_sym(p, ")");
+      if eat_sym(p, "->") then
+        add(n, parse_type(p))
+      else
+        add(n, nd(14))
+      end;
+      return n
+    end;
+    error("期望类型，实际 " .. t.text)
+  end;
+  if t.kind == 1 then
+    adv(p);
+    -- int32 / int64：边界宽度标注，用 kind 10 + sval 表示，不新增节点号
+    if t.text == "int32" then
+      return nd_s(10, "32")
+    end;
+    if t.text == "int64" then
+      return nd_s(10, "64")
+    end;
+    return nd_s(22, t.text)
+  end;
+  error("期望类型，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）");
+  return nd(14)
+end
+
+-- ---------- 表达式 ----------
+function parse_primary(p: LP): Node
+  local t = peek(p);
+  if t.kind == 2 then
+    adv(p);
+    return nd_s(50, t.text)
+  end;
+  if t.kind == 3 then
+    adv(p);
+    return nd_s(51, t.text)
+  end;
+  if t.kind == 4 then
+    adv(p);
+    return nd_s(52, t.text)
+  end;
+  if t.kind == 6 and (t.text == "true" or t.text == "false") then
+    adv(p);
+    local n = nd(53);
+    if t.text == "true" then
+      n.ival = 1
+    end;
+    return n
+  end;
+  if t.kind == 6 and t.text == "spawn" then
+    adv(p);
+    local n = nd(65);
+    n.sval = expect_name(p);
+    expect_sym(p, "(");
+    parse_args_into(p, n);
+    expect_sym(p, ")");
+    return n
+  end;
+  if t.kind == 6 and (t.text == "chan" or t.text == "shared") then
+    local kd = 66;
+    if t.text == "shared" then
+      kd = 67
+    end;
+    adv(p);
+    expect_sym(p, "[");
+    local inner = parse_type(p);
+    expect_sym(p, "]");
+    expect_sym(p, "(");
+    local arg = parse_exp(p);
+    expect_sym(p, ")");
+    local n = nd(kd);
+    add(n, inner);
+    add(n, arg);
+    return n
+  end;
+  if at_sym(p, "(") then
+    adv(p);
+    local e = parse_exp(p);
+    expect_sym(p, ")");
+    return e
+  end;
+  if at_sym(p, "[") then
+    adv(p);
+    local n = nd(60);
+    while not at_sym(p, "]") do
+      add(n, parse_exp(p));
+      if not eat_sym(p, ",") then
+        break
+      end
+    end;
+    expect_sym(p, "]");
+    return n
+  end;
+  if at_sym(p, "{") then
+    adv(p);
+    local n = nd(61);
+    while not at_sym(p, "}") do
+      local en = nd(62);
+      if at_sym(p, "[") then
+        adv(p);
+        add(en, parse_exp(p));
+        expect_sym(p, "]");
+        expect_sym(p, "=");
+        add(en, parse_exp(p))
+      else
+        local key = expect_name(p);
+        local kn = nd_s(52, key);
+        add(en, kn);
+        expect_sym(p, "=");
+        add(en, parse_exp(p))
+      end;
+      add(n, en);
+      if not eat_sym(p, ",") then
+        break
+      end
+    end;
+    expect_sym(p, "}");
+    return n
+  end;
+  if t.kind == 1 then
+    adv(p);
+    -- 结构体字面量 Name{...}
+    if at_sym(p, "{") then
+      adv(p);
+      local n = nd_s(63, t.text);
+      while not at_sym(p, "}") do
+        local fld = nd_s(64, expect_name(p));
+        expect_sym(p, "=");
+        add(fld, parse_exp(p));
+        add(n, fld);
+        if not eat_sym(p, ",") then
+          break
+        end
+      end;
+      expect_sym(p, "}");
+      return n
+    end;
+    return nd_s(54, t.text)
+  end;
+  error("此处期望表达式，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）");
+  return nd(54)
+end
+
+function parse_args_into(p: LP, n: Node): void
+  while not at_sym(p, ")") do
+    add(n, parse_exp(p));
+    if not eat_sym(p, ",") then
+      break
+    end
+  end
+end
+
+function parse_postfix(p: LP): Node
+  local e = parse_primary(p);
+  while true do
+    if at_sym(p, "(") then
+      adv(p);
+      local n = nd(57);
+      add(n, e);
+      parse_args_into(p, n);
+      expect_sym(p, ")");
+      e = n
+    elseif at_sym(p, "[") then
+      adv(p);
+      local n = nd(58);
+      add(n, e);
+      add(n, parse_exp(p));
+      expect_sym(p, "]");
+      e = n
+    elseif at_sym(p, ".") then
+      adv(p);
+      local n = nd(59);
+      add(n, e);
+      add(n, nd_s(54, expect_name(p)));
+      e = n
+    else
+      return e
+    end
+  end;
+  return e
+end
+
+function parse_unary(p: LP): Node
+  if at_kw(p, "not") then
+    adv(p);
+    local n = nd_s(55, "not");
+    add(n, parse_unary(p));
+    return n
+  end;
+  if at_sym(p, "-") then
+    adv(p);
+    local n = nd_s(55, "-");
+    add(n, parse_unary(p));
+    return n
+  end;
+  if at_sym(p, "#") then
+    adv(p);
+    local n = nd_s(55, "#");
+    add(n, parse_unary(p));
+    return n
+  end;
+  return parse_postfix(p)
+end
+
+function parse_mul(p: LP): Node
+  local e = parse_unary(p);
+  while at_sym(p, "*") or at_sym(p, "/") or at_sym(p, "%") do
+    local op = adv(p).text;
+    local n = nd_s(56, op);
+    add(n, e);
+    add(n, parse_unary(p));
+    e = n
+  end;
+  return e
+end
+
+function parse_add(p: LP): Node
+  local e = parse_mul(p);
+  while at_sym(p, "+") or at_sym(p, "-") do
+    local op = adv(p).text;
+    local n = nd_s(56, op);
+    add(n, e);
+    add(n, parse_mul(p));
+    e = n
+  end;
+  return e
+end
+
+function parse_cat(p: LP): Node
+  local e = parse_add(p);
+  if at_sym(p, "..") then
+    adv(p);
+    local n = nd_s(56, "..");
+    add(n, e);
+    add(n, parse_cat(p));
+    return n
+  end;
+  return e
+end
+
+function is_cmp_op(s: string): bool
+  return s == "==" or s == "!=" or s == "~=" or s == "<" or s == "<=" or s == ">" or s == ">="
+end
+
+function parse_cmp(p: LP): Node
+  local e = parse_cat(p);
+  while true do
+    local t = peek(p);
+    if t.kind != 5 or not is_cmp_op(t.text) then
+      return e
+    end;
+    adv(p);
+    local n = nd_s(56, t.text);
+    add(n, e);
+    add(n, parse_cat(p));
+    e = n
+  end;
+  return e
+end
+
+function parse_and(p: LP): Node
+  local e = parse_cmp(p);
+  while at_kw(p, "and") do
+    adv(p);
+    local n = nd_s(56, "and");
+    add(n, e);
+    add(n, parse_cmp(p));
+    e = n
+  end;
+  return e
+end
+
+function parse_or(p: LP): Node
+  local e = parse_and(p);
+  while at_kw(p, "or") do
+    adv(p);
+    local n = nd_s(56, "or");
+    add(n, e);
+    add(n, parse_and(p));
+    e = n
+  end;
+  return e
+end
+
+function parse_exp(p: LP): Node
+  return parse_or(p)
+end
+
+-- ---------- 语句 ----------
+function at_stop(p: LP): bool
+  local t = peek(p);
+  if t.kind == 0 then
+    return true
+  end;
+  if t.kind != 6 then
+    return false
+  end;
+  return t.text == "end" or t.text == "elseif" or t.text == "else"
+end
+
+function parse_block(p: LP): Node
+  local n = nd(30);
+  while not at_stop(p) do
+    local s = parse_stat(p);
+    add(n, s);
+    if at_sym(p, ";") then
+      adv(p);
+      if at_sym(p, ";") then
+        error("空语句不合法")
+      end
+    elseif not at_stop(p) then
+      local t = peek(p);
+      error("缺少 `;`，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）")
+    end
+  end;
+  return n
+end
+
+function parse_stat(p: LP): Node
+  local t = peek(p);
+  if t.kind == 6 then
+    if t.text == "local" then
+      return parse_local(p)
+    elseif t.text == "if" then
+      return parse_if(p)
+    elseif t.text == "while" then
+      return parse_while(p)
+    elseif t.text == "for" then
+      return parse_for(p)
+    elseif t.text == "parfor" then
+      return parse_parfor(p)
+    elseif t.text == "return" then
+      adv(p);
+      local n = nd(40);
+      if not at_stop(p) and not at_sym(p, ";") then
+        add(n, parse_exp(p))
+      end;
+      return n
+    elseif t.text == "break" then
+      adv(p);
+      return nd(41)
+    elseif t.text == "continue" then
+      adv(p);
+      return nd(42)
+    end
+  end;
+  return parse_assign_or_call(p)
+end
+
+function parse_local(p: LP): Node
+  adv(p);
+  local n = nd(31);
+  local binds = nd(30);
+  while true do
+    local b = nd_s(32, expect_name(p));
+    if eat_sym(p, ":") then
+      add(b, parse_type(p))
+    end;
+    add(n, b);
+    if not eat_sym(p, ",") then
+      break
+    end
+  end;
+  if eat_sym(p, "=") then
+    while true do
+      add(n, parse_exp(p));
+      if not eat_sym(p, ",") then
+        break
+      end
+    end
+  end;
+  return n
+end
+
+function parse_if(p: LP): Node
+  adv(p);
+  local n = nd(35);
+  local arm = nd(36);
+  add(arm, parse_exp(p));
+  expect_kw(p, "then");
+  add(arm, parse_block(p));
+  add(n, arm);
+  while at_kw(p, "elseif") do
+    adv(p);
+    local a = nd(36);
+    add(a, parse_exp(p));
+    expect_kw(p, "then");
+    add(a, parse_block(p));
+    add(n, a)
+  end;
+  if at_kw(p, "else") then
+    adv(p);
+    add(n, parse_block(p))
+  end;
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_while(p: LP): Node
+  adv(p);
+  local n = nd(37);
+  add(n, parse_exp(p));
+  expect_kw(p, "do");
+  add(n, parse_block(p));
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_for(p: LP): Node
+  adv(p);
+  local v1 = expect_name(p);
+  if at_sym(p, ",") or at_kw(p, "in") then
+    local n = nd_s(39, v1);
+    while eat_sym(p, ",") do
+      add(n, nd_s(54, expect_name(p)))
+    end;
+    expect_kw(p, "in");
+    add(n, parse_exp(p));
+    expect_kw(p, "do");
+    add(n, parse_block(p));
+    expect_kw(p, "end");
+    return n
+  end;
+  local n = nd_s(38, v1);
+  expect_sym(p, "=");
+  add(n, parse_exp(p));
+  expect_sym(p, ",");
+  add(n, parse_exp(p));
+  if eat_sym(p, ",") then
+    add(n, parse_exp(p))
+  end;
+  expect_kw(p, "do");
+  add(n, parse_block(p));
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_parfor(p: LP): Node
+  adv(p);
+  local n = nd_s(38, expect_name(p));
+  n.ival = 1;
+  expect_sym(p, "=");
+  add(n, parse_exp(p));
+  expect_sym(p, ",");
+  add(n, parse_exp(p));
+  if eat_sym(p, ",") then
+    add(n, parse_exp(p))
+  end;
+  expect_kw(p, "do");
+  add(n, parse_block(p));
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_assign_or_call(p: LP): Node
+  local e = parse_postfix(p);
+  if at_sym(p, "=") then
+    adv(p);
+    local n = nd(33);
+    add(n, e);
+    add(n, parse_exp(p));
+    return n
+  end;
+  if e.kind != 57 then
+    local t = peek(p);
+    error("表达式语句只允许函数调用（" .. t.line .. ":" .. t.col .. "）")
+  end;
+  local n = nd(34);
+  add(n, e);
+  return n
+end
+
+-- ---------- 顶层 ----------
+function parse_params(p: LP): Node
+  local n = nd(30);
+  if at_sym(p, ")") then
+    return n
+  end;
+  while true do
+    local pr = nd_s(3, expect_name(p));
+    expect_sym(p, ":");
+    add(pr, parse_type(p));
+    add(n, pr);
+    if not eat_sym(p, ",") then
+      break
+    end;
+    if at_sym(p, ")") then
+      break
+    end
+  end;
+  return n
+end
+
+function parse_func(p: LP): Node
+  adv(p);
+  local n = nd_s(2, expect_name(p));
+  expect_sym(p, "(");
+  add(n, parse_params(p));
+  expect_sym(p, ")");
+  local ret = nd(14);
+  if eat_sym(p, ":") then
+    ret = parse_type(p)
+  end;
+  add(n, ret);
+  add(n, parse_block(p));
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_extern(p: LP): Node
+  adv(p);
+  local n = nd(4);
+  local t = peek(p);
+  if t.kind == 4 then
+    adv(p);
+    n.sval = t.text
+  end;
+  expect_kw(p, "fn");
+  add(n, nd_s(54, expect_name(p)));
+  expect_sym(p, "(");
+  add(n, parse_params(p));
+  expect_sym(p, ")");
+  local ret = nd(14);
+  if eat_sym(p, ":") then
+    ret = parse_type(p)
+  end;
+  add(n, ret);
+  return n
+end
+
+function parse_struct(p: LP): Node
+  adv(p);
+  local n = nd_s(5, expect_name(p));
+  expect_sym(p, "=");
+  expect_kw(p, "struct");
+  while not at_kw(p, "end") do
+    local f = nd_s(6, expect_name(p));
+    expect_sym(p, ":");
+    add(f, parse_type(p));
+    add(n, f);
+    if not eat_sym(p, ",") then
+      break
+    end
+  end;
+  expect_kw(p, "end");
+  return n
+end
+
+function parse_program(p: LP): Node
+  local n = nd(1);
+  while not is_eof(peek(p)) do
+    if at_kw(p, "function") then
+      add(n, parse_func(p))
+    elseif at_kw(p, "extern") then
+      add(n, parse_extern(p))
+    elseif at_kw(p, "type") then
+      add(n, parse_struct(p))
+    else
+      local t = peek(p);
+      error("顶层只允许 function / extern / type，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）")
+    end
+  end;
+  return n
+end
+
+-- ---------- 摘要输出（与 Rust 版对照用） ----------
+function type_name(n: Node): string
+  if n.kind == 10 then
+    if n.sval == "32" then
+      return "int32"
+    end;
+    if n.sval == "64" then
+      return "int64"
+    end;
+    return "int"
+  elseif n.kind == 11 then
+    return "float"
+  elseif n.kind == 12 then
+    return "bool"
+  elseif n.kind == 13 then
+    return "string"
+  elseif n.kind == 14 then
+    return "void"
+  elseif n.kind == 15 then
+    return "*" .. type_name(n.kids[0])
+  elseif n.kind == 16 then
+    return type_name(n.kids[0]) .. "[]"
+  elseif n.kind == 17 then
+    return "map[" .. type_name(n.kids[0]) .. "," .. type_name(n.kids[1]) .. "]"
+  elseif n.kind == 18 then
+    return "chan[" .. type_name(n.kids[0]) .. "]"
+  elseif n.kind == 19 then
+    return "future[" .. type_name(n.kids[0]) .. "]"
+  elseif n.kind == 20 then
+    return "shared[" .. type_name(n.kids[0]) .. "]"
+  elseif n.kind == 21 then
+    local s = "fn(";
+    for i = 0, #n.kids - 2 do
+      if i > 0 then
+        s = s .. ","
+      end;
+      s = s .. type_name(n.kids[i])
+    end;
+    return s .. ")->" .. type_name(n.kids[#n.kids - 1])
+  end;
+  return n.sval
+end
+
+function stat_kinds(blk: Node): string
+  local s = "";
+  for i = 0, #blk.kids - 1 do
+    if i > 0 then
+      s = s .. ","
+    end;
+    s = s .. blk.kids[i].kind
+  end;
+  return "[" .. s .. "]"
+end
+
+function summarize(prog: Node): void
+  print("items: " .. #prog.kids);
+  for i = 0, #prog.kids - 1 do
+    local it = prog.kids[i];
+    if it.kind == 2 then
+      print("func " .. it.sval .. " params=" .. #it.kids[0].kids .. " ret=" .. type_name(it.kids[1]) .. " stats=" .. #it.kids[2].kids .. " kinds=" .. stat_kinds(it.kids[2]))
+    elseif it.kind == 4 then
+      print("extern " .. it.kids[0].sval .. " params=" .. #it.kids[1].kids .. " ret=" .. type_name(it.kids[2]))
+    elseif it.kind == 5 then
+      print("struct " .. it.sval .. " fields=" .. #it.kids)
+    end
+  end
+end
+
+-- ---------- 复用词法器 ----------
+function is_digit(c: int): bool
+  return c >= 48 and c <= 57
+end
+
+function is_alpha(c: int): bool
+  return (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+end
+
+function is_alnum(c: int): bool
+  return is_alpha(c) or is_digit(c)
+end
+
+function is_hex(c: int): bool
+  return is_digit(c) or (c >= 97 and c <= 102) or (c >= 65 and c <= 70)
+end
+
+function make_kw(): map[string, bool]
+  local m: map[string, bool] = {};
+  m["local"] = true;      m["function"] = true;  m["end"] = true;
+  m["if"] = true;         m["then"] = true;      m["elseif"] = true;
+  m["else"] = true;       m["while"] = true;     m["do"] = true;
+  m["for"] = true;        m["in"] = true;        m["parfor"] = true;
+  m["spawn"] = true;      m["return"] = true;    m["break"] = true;
+  m["continue"] = true;   m["extern"] = true;    m["type"] = true;
+  m["struct"] = true;     m["true"] = true;      m["false"] = true;
+  m["and"] = true;        m["or"] = true;        m["not"] = true;
+  m["void"] = true;       m["int"] = true;       m["float"] = true;
+  m["bool"] = true;       m["string"] = true;    m["map"] = true;
+  m["chan"] = true;       m["future"] = true;    m["shared"] = true;
+  m["fn"] = true;
+  return m
+end
+
+function from_bytes(bs: int[]): string
+  local s = "";
+  for i = 0, #bs - 1 do
+    s = s .. chr(bs[i])
+  end;
+  return s
+end
+
+function skip_ws(src: string, st: int[]): void
+  while st[0] < #src do
+    local c = src[st[0]];
+    if c == 32 or c == 9 or c == 13 then
+      st[0] = st[0] + 1;
+      st[2] = st[2] + 1
+    elseif c == 10 then
+      st[0] = st[0] + 1;
+      st[1] = st[1] + 1;
+      st[2] = 1
+    elseif c == 45 and st[0] + 1 < #src and src[st[0] + 1] == 45 then
+      if st[0] + 3 < #src and src[st[0] + 2] == 91 and src[st[0] + 3] == 91 then
+        st[0] = st[0] + 4;
+        local closed = false;
+        while st[0] + 1 < #src do
+          if src[st[0]] == 93 and src[st[0] + 1] == 93 then
+            st[0] = st[0] + 2;
+            closed = true;
+            break
+          end;
+          if src[st[0]] == 10 then
+            st[1] = st[1] + 1;
+            st[2] = 0
+          end;
+          st[0] = st[0] + 1
+        end;
+        if not closed then
+          error("块注释未终止")
+        end
+      else
+        while st[0] < #src and src[st[0]] != 10 do
+          st[0] = st[0] + 1
+        end
+      end
+    else
+      return
+    end
+  end
+end
+
+function lex(src: string): Tok[]
+  local st: int[] = [0, 1, 1];
+  local out: Tok[] = [];
+  local kws = make_kw();
+  while true do
+    skip_ws(src, st);
+    local p = st[0];
+    if p >= #src then
+      push(out, Tok { kind = 0, text = "<eof>", line = st[1], col = st[2] });
+      return out
+    end;
+    local c = src[p];
+    local ln = st[1];
+    local cl = st[2];
+    if is_alpha(c) then
+      local j = p;
+      while j < #src and is_alnum(src[j]) do
+        j = j + 1
+      end;
+      local w = substr(src, p, j);
+      st[0] = j;
+      st[2] = st[2] + (j - p);
+      if kws[w] then
+        push(out, Tok { kind = 6, text = w, line = ln, col = cl })
+      else
+        push(out, Tok { kind = 1, text = w, line = ln, col = cl })
+      end
+    elseif is_digit(c) then
+      local j = p;
+      local isf = false;
+      if src[p] == 48 and p + 1 < #src and (src[p + 1] == 120 or src[p + 1] == 88) then
+        j = p + 2;
+        while j < #src and is_hex(src[j]) do
+          j = j + 1
+        end
+      else
+        while j < #src and is_digit(src[j]) do
+          j = j + 1
+        end;
+        if j < #src and src[j] == 46 then
+          if j + 1 < #src and src[j + 1] == 46 then
+            local dummy = 0
+          elseif j + 1 < #src and is_digit(src[j + 1]) then
+            isf = true;
+            j = j + 1;
+            while j < #src and is_digit(src[j]) do
+              j = j + 1
+            end
+          else
+            error("小数点后必须有数字")
+          end
+        end;
+        if j < #src and (src[j] == 101 or src[j] == 69) then
+          isf = true;
+          j = j + 1;
+          if j < #src and (src[j] == 43 or src[j] == 45) then
+            j = j + 1
+          end;
+          while j < #src and is_digit(src[j]) do
+            j = j + 1
+          end
+        end
+      end;
+      local txt = substr(src, p, j);
+      st[0] = j;
+      st[2] = st[2] + (j - p);
+      local kd = 2;
+      if isf then
+        kd = 3
+      end;
+      push(out, Tok { kind = kd, text = txt, line = ln, col = cl })
+    elseif c == 34 or c == 39 then
+      local j = p + 1;
+      local buf: int[] = [];
+      local closed = false;
+      while j < #src do
+        local d = src[j];
+        if d == c then
+          closed = true;
+          break
+        end;
+        if d == 10 then
+          error("字符串不能跨行")
+        end;
+        if d == 92 then
+          j = j + 1;
+          if j >= #src then
+            error("字符串未终止")
+          end;
+          local e = src[j];
+          if e == 110 then
+            push(buf, 10)
+          elseif e == 116 then
+            push(buf, 9)
+          elseif e == 114 then
+            push(buf, 13)
+          elseif e == 92 then
+            push(buf, 92)
+          elseif e == 34 then
+            push(buf, 34)
+          elseif e == 39 then
+            push(buf, 39)
+          elseif e == 48 then
+            push(buf, 0)
+          else
+            error("非法转义字符")
+          end;
+          j = j + 1
+        else
+          push(buf, d);
+          j = j + 1
+        end
+      end;
+      if not closed then
+        error("字符串未终止")
+      end;
+      j = j + 1;
+      st[0] = j;
+      st[2] = st[2] + (j - p);
+      push(out, Tok { kind = 4, text = from_bytes(buf), line = ln, col = cl })
+    else
+      local two = "";
+      if p + 1 < #src then
+        two = substr(src, p, p + 2)
+      end;
+      local istwo = false;
+      if two == "->" or two == ".." or two == "==" or two == "!=" or two == "~=" or two == "<=" or two == ">=" then
+        istwo = true
+      end;
+      if istwo then
+        st[0] = p + 2;
+        st[2] = st[2] + 2;
+        push(out, Tok { kind = 5, text = two, line = ln, col = cl })
+      else
+        if c == 33 or c == 126 then
+          error("非法字符 ! 或 ~（应写作 != 或 ~=）")
+        end;
+        st[0] = p + 1;
+        st[2] = st[2] + 1;
+        push(out, Tok { kind = 5, text = substr(src, p, p + 1), line = ln, col = cl })
+      end
+    end
+  end;
+  return out
+end
+
+function main(): int
+  local args = get_args();
+  if #args < 1 then
+    error("用法: selfparse <file.lm>")
+  end;
+  local src = read_file(args[0]);
+  local ts = lex(src);
+  local p = LP { ts = ts, i = [0] };
+  local prog = parse_program(p);
+  summarize(prog);
+  return 0
+end

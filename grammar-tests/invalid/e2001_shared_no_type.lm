@@ -1,0 +1,5 @@
+-- expect: reject(E2001)
+function main(): int
+  local s = shared(0);
+  return 0
+end

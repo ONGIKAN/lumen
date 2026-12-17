@@ -1,0 +1,99 @@
+# Lumen v0.3.1
+
+自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
+
+这个版本的重点不是语言本身好看，而是**能不能建大型项目**——P0 到 P6 六个阶段全部落地。
+
+## 快速开始
+
+```bash
+cd lumen
+cargo build --release
+./target/release/lumen run ../examples/hello.lm
+./target/release/lumen build ../examples/fib.lm -o fib && ./fib
+```
+
+多文件：
+
+```bash
+./target/release/lumen build a.lm b.lm -o app
+```
+
+有 `lumen.toml` 时可以不带文件名：
+
+```bash
+cd ../demo
+../lumen/target/release/lumen build   # 读 [build] entry，产物名取 out
+./demo
+```
+
+## v0.3.1 修了什么
+
+三项，都是压测工程 tbox（22528 行 / 131 编译单元）顶出来的问题：
+
+| 问题 | 现象 | 修法 |
+|---|---|---|
+| 编译档数组字面量读错数据 | `local a = [7,8]` 打成 `[1,7]` | 字面量按元素类型推断表示 + 调用点传形参类型 + 形参/局部入口做表示归一化 |
+| 解释档字符串拼接会丢字节 | 逐字节重建中文，12 字节变 36 字节 | `..` 改按原始字节拼接，与 C 后端一致 |
+| 改公共类型全量重编 | 改一个字段重编 130 个、80.9 s | 结构体描述符只在定义模块生成，其余模块出 `extern`，降到 2 个、3.5 s |
+
+## 这个版本新增了什么
+
+| 阶段 | 能力 | 试一下 |
+|---|---|---|
+| P0 | 多文件输入 | `lumen build a.lm b.lm -o app` |
+| P1 | `import` + 依赖图 | `examples/` 与 `demo/src/main.lm` |
+| P2 | 分单元编译 + 增量 | `build --verbose` 看"重编 N，命中缓存 M" |
+| P3 | `module ... end` + `export` | `demo/src/util.lm` 两个模块各有 `helper()` |
+| P4 | 可恢复错误槽 | `set_error` / `last_error` / `has_error` / `clear_error` |
+| P5 | 闭包 | `demo/src/main.lm` 的高阶函数与循环建闭包 |
+| P6 | 工程化 | `lumen.toml`、`lumen fmt`、`lumen lsp` |
+
+## 目录
+
+```
+lumen/            编译器（Rust）：src/ 是全部实现
+  src/lexer.rs    词法
+  src/parser.rs   语法（含 import / module / 闭包）
+  src/loader.rs   import 展开 + 依赖图 + 循环检测
+  src/names.rs    模块私有函数改名（{mod}__{name}）
+  src/checker.rs  类型检查
+  src/interp.rs   解释执行
+  src/jit.rs      JIT（闭包不走这里）
+  src/codegen.rs  C 后端
+  src/rt.rs       C 运行时（split_rt 切成 lm_rt.h + rt.c）
+  src/toml.rs     lumen.toml 解析
+  src/fmt.rs      lumen fmt
+  src/lsp.rs      lumen lsp
+selfhost/         用 Lumen 写的编译器 + 自举脚本
+examples/         21 个示例程序（verify.sh 双档比对的对象）
+grammar-tests/    语法用例：valid 32 / invalid 27
+tests/cases/      编译版端到端用例
+bench/            基准（BENCH.md 是数据说明）
+docs/             使用手册、路线图与实施记录
+demo/             lumen.toml 演示工程
+verify.sh         一键验收
+```
+
+## 验收
+
+```bash
+cd lumen && cargo test      # 单元 + 集成
+./selfhost/bootstrap.sh     # 自举固定点：产出与原编译器完全一致
+./bench/fastcmp.sh          # 默认后端 vs --legacy 逐字节对拍
+FAST=1 ./verify.sh          # 21 个示例双档比对
+```
+
+本版本实测：cargo test 全绿、自举一致、对拍 54 个零问题、verify 21/21。
+
+## 已知边界
+
+- 闭包按值捕获，不支持自引用递归；含闭包的函数不进 JIT（自动退回解释，结果一致）。
+- **结构体字段顺序是 ABI**：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。
+- 导出函数名仍全局唯一，命名空间只隔离私有实现。
+- 错误处理是"字符串槽 + 手动判断"，没有 `?`、没有异常。
+- 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
+- `lumen fmt` 只做缩进与空行，不重排行内空格。
+- `lumen lsp` 只有实时诊断，没有补全/跳转。
+
+详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。

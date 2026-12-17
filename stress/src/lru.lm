@@ -1,0 +1,107 @@
+-- LRU 缓存：状态装在一个 map[string,string] 里（Lumen 没有对象，map 是引用语义）
+-- 键布局：cap / n / k<i> / v<i>，i 越小越"新"
+module lru
+
+  export function lru_new(cap: int): map[string,string]
+    local st: map[string,string] = {};
+    set(st, "cap", to_string(cap));
+    set(st, "n", "0");
+    return st;
+  end
+
+  export function lru_size(st: map[string,string]): int
+    return parse_int(get(st, "n"));
+  end
+
+  export function lru_get(st: map[string,string], k: string): string
+    local n = parse_int(get(st, "n"));
+    for i = 0, n - 1 do
+      if get(st, "k" .. to_string(i)) == k then
+        -- 先取值再挪动：touch 会整体后移，挪完再读拿到的是邻居的值
+        local v = get(st, "v" .. to_string(i));
+        touch(st, i, n);
+        return v;
+      end;
+    end;
+    return "";
+  end
+
+  export function lru_put(st: map[string,string], k: string, v: string): void
+    local n = parse_int(get(st, "n"));
+    local cap = parse_int(get(st, "cap"));
+    if cap <= 0 then
+      return;
+    end;
+    -- 命中：更新并挪到最前
+    for i = 0, n - 1 do
+      if get(st, "k" .. to_string(i)) == k then
+        set(st, "v" .. to_string(i), v);
+        touch(st, i, n);
+        return;
+      end;
+    end;
+    -- 未命中：满了先淘汰最后一个
+    if n >= cap then
+      n = n - 1;
+      set(st, "n", to_string(n));
+    end;
+    -- 整体后移一格，新元素插到 0
+    local i = n;
+    while i > 0 do
+      set(st, "k" .. to_string(i), get(st, "k" .. to_string(i - 1)));
+      set(st, "v" .. to_string(i), get(st, "v" .. to_string(i - 1)));
+      i = i - 1;
+    end;
+    set(st, "k0", k);
+    set(st, "v0", v);
+    set(st, "n", to_string(n + 1));
+  end
+
+  -- 把第 i 项挪到第 0 项
+  function touch(st: map[string,string], i: int, n: int): void
+    if i == 0 then
+      return;
+    end;
+    local k = get(st, "k" .. to_string(i));
+    local v = get(st, "v" .. to_string(i));
+    local j = i;
+    while j > 0 do
+      set(st, "k" .. to_string(j), get(st, "k" .. to_string(j - 1)));
+      set(st, "v" .. to_string(j), get(st, "v" .. to_string(j - 1)));
+      j = j - 1;
+    end;
+    set(st, "k0", k);
+    set(st, "v0", v);
+  end
+
+  export function lru_keys(st: map[string,string]): string[]
+    local out: string[] = [];
+    local n = parse_int(get(st, "n"));
+    for i = 0, n - 1 do
+      push(out, get(st, "k" .. to_string(i)));
+    end;
+    return out;
+  end
+
+  export function lru_dump(st: map[string,string]): string
+    local ks = lru_keys(st);
+    local out = "";
+    for i = 0, #ks - 1 do
+      if i > 0 then
+        out = out .. " ";
+      end;
+      out = out .. ks[i];
+    end;
+    return out;
+  end
+
+  -- map 缺失键返回零值，所以 get 不会失败；这里封装一下只是为了少写几处括号
+  function get(st: map[string,string], k: string): string
+    return st[k];
+  end
+
+  function set(st: map[string,string], k: string, v: string): void
+    st[k] = v;
+  end
+
+end

@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: 七种转义、单双引号、空串
+
+function main(): int
+  local a = "line\n\ttab";
+  local b = 'single \'quoted\'';
+  local c = "back\\slash";
+  local d = "nul\0end";
+  local e = "";
+  print(a, b, c, d, e);
+  return 0
+end

@@ -1,0 +1,11 @@
+selftest 22/23
+  失败: sort.bsearch
+cold 1 {'sec': 79.759, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
+cold 2 {'sec': 80.579, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
+written /home/user/Doubao/chats/38459291799475202/stress/bench.json
+leaf 1 {'sec': 2.471, 'mods': 130, 'rebuild': 1, 'hit': 129, 'rc': 0, 'err': ''}
+leaf 2 {'sec': 2.485, 'mods': 130, 'rebuild': 1, 'hit': 129, 'rc': 0, 'err': ''}
+leaf 3 {'sec': 2.446, 'mods': 130, 'rebuild': 1, 'hit': 129, 'rc': 0, 'err': ''}
+written /home/user/Doubao/chats/38459291799475202/stress/bench.json
+types 1 {'sec': 80.91, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
+written /home/user/Doubao/chats/38459291799475202/stress/bench.json

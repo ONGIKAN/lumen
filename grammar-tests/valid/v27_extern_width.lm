@@ -1,0 +1,14 @@
+-- expect: accept
+-- covers: externdef 的边界宽度类型 int32 / int64（只用于标注 C 侧整数宽度）
+
+extern fn strcmp(a: string, b: string): int32
+extern fn strlen(s: string): int64
+extern "m" fn sqrt(x: float): float
+
+function main(): int
+  local c: int = strcmp("a", "b");
+  if c < 0 then
+    return 1
+  end;
+  return 0
+end

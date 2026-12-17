@@ -1,0 +1,20 @@
+-- 第一个 Lumen 程序
+function add(a: int, b: int): int
+  return a + b
+end
+
+function main(): int
+  local x: int = 42;
+  local s = "hi" .. "!";
+  local arr: int[] = [1, 2, 3];
+  local m: map[string, int] = { a = 1, b = 2 };
+  print("hello, lumen");
+  print(add(x, 1));
+  print(#arr);
+  print(m["a"]);
+  print(s);
+  for i = 0, #arr - 1 do
+    print(arr[i])
+  end;
+  return 0
+end

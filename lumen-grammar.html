@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen 语法规格 · 互动手册</title>
+<link rel="preconnect" href="https://miaoda.feishu.cn">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@500;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{
+  --bg:#fbfaf6; --panel:#f4f2ec; --ink:#1b1a18; --ink2:#45423c; --muted:#86817a;
+  --line:#e2ded4; --line2:#efece4; --accent:#a8432f; --accent-soft:#f7eae5;
+  --code-bg:#1c1e24; --code-ink:#e6e3dc; --mark:#ffe98a;
+  --shadow:0 1px 2px rgba(28,26,22,.06),0 10px 30px rgba(28,26,22,.08);
+}
+html[data-theme="dark"]{
+  --bg:#12141a; --panel:#181b22; --ink:#e9e6df; --ink2:#c2beb5; --muted:#8a857d;
+  --line:#2d333e; --line2:#242a34; --accent:#e0765c; --accent-soft:#33221d;
+  --code-bg:#0d0f13; --code-ink:#e6e3dc; --mark:#5c4a12;
+  --shadow:0 1px 2px rgba(0,0,0,.45),0 10px 30px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:78px}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:16px;line-height:1.78;-webkit-font-smoothing:antialiased}
+#progress{position:fixed;left:0;top:0;height:3px;width:0;background:var(--accent);z-index:60;transition:width .12s linear}
+header{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);opacity:.97;backdrop-filter:saturate(160%) blur(8px)}
+.hbar{max-width:1200px;margin:0 auto;padding:11px 20px;display:flex;align-items:center;gap:14px}
+.brand{display:flex;align-items:baseline;gap:9px;flex:0 0 auto}
+.brand b{font-family:"Noto Serif SC",serif;font-size:17px;letter-spacing:.01em}
+.brand span{font-size:10.5px;color:var(--muted);letter-spacing:.15em;text-transform:uppercase}
+.search{position:relative;flex:1 1 auto;min-width:0;max-width:430px}
+.search input{width:100%;padding:8px 12px 8px 33px;border:1px solid var(--line);border-radius:9px;
+  background:var(--panel);color:var(--ink);font-size:13.5px;outline:none;font-family:inherit}
+.search input:focus{border-color:var(--accent);background:var(--bg)}
+.search input::placeholder{color:var(--muted)}
+.search svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);width:14px;height:14px;
+  stroke:var(--muted);fill:none;stroke-width:2}
+.sres{position:absolute;top:calc(100% + 6px);left:0;right:0;background:var(--bg);border:1px solid var(--line);
+  border-radius:10px;box-shadow:var(--shadow);max-height:54vh;overflow:auto;display:none;z-index:55}
+.sres.on{display:block}
+.sres a{display:block;padding:9px 13px;text-decoration:none;color:var(--ink2);font-size:13.5px;border-bottom:1px solid var(--line2);line-height:1.5}
+.sres a:last-child{border-bottom:0}
+.sres a:hover,.sres a.sel{background:var(--accent-soft);color:var(--accent)}
+.sres .lvl3{padding-left:26px;font-size:12.8px;color:var(--muted)}
+.sres .none{padding:12px 13px;color:var(--muted);font-size:13px}
+.acts{display:flex;gap:6px;flex:0 0 auto}
+button{font-family:inherit;cursor:pointer}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink2);border-radius:8px;
+  padding:7px 11px;font-size:12.8px;display:inline-flex;align-items:center;gap:5px;line-height:1.4}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.pri:hover{filter:brightness(1.09);color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+main{max-width:1200px;margin:0 auto;padding:0 20px;display:grid;grid-template-columns:242px minmax(0,1fr);gap:44px}
+nav.side{position:sticky;top:64px;align-self:start;height:calc(100vh - 64px);overflow:auto;padding:26px 0 60px}
+nav.side::-webkit-scrollbar{width:5px}
+nav.side::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+nav.side .gh{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 10px 13px}
+nav.side a{display:block;text-decoration:none;color:var(--ink2);font-size:13.2px;padding:5px 12px;
+  border-left:2px solid transparent;line-height:1.5;border-radius:0 5px 5px 0}
+nav.side a.lvl3{padding-left:24px;font-size:12.5px;color:var(--muted)}
+nav.side a:hover{color:var(--ink);background:var(--line2)}
+nav.side a.on{color:var(--accent);border-left-color:var(--accent);background:var(--accent-soft);font-weight:500}
+article{padding:34px 0 130px;min-width:0}
+.hero{border-bottom:1px solid var(--line);padding-bottom:26px;margin-bottom:28px}
+.hero h1{font-family:"Noto Serif SC",serif;font-size:32px;line-height:1.32;margin:0 0 10px;font-weight:900;letter-spacing:-.01em}
+.hero p{margin:0;color:var(--muted);font-size:14px}
+.hero .meta{display:flex;flex-wrap:wrap;gap:7px;margin-top:15px}
+.tag{font-size:11.5px;padding:3px 9px;border-radius:20px;background:var(--panel);border:1px solid var(--line);color:var(--ink2)}
+.tag.a{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+h2{font-family:"Noto Serif SC",serif;font-size:23px;margin:54px 0 16px;padding-top:6px;font-weight:700;line-height:1.4}
+h2::before{content:"";display:block;width:26px;height:2px;background:var(--accent);margin-bottom:13px}
+h3{font-size:16.5px;margin:30px 0 10px;font-weight:700;color:var(--ink)}
+h4{font-size:14.5px;margin:22px 0 8px;font-weight:700;color:var(--ink2)}
+p{margin:12px 0;color:var(--ink2)}
+strong{color:var(--ink);font-weight:700}
+em{font-style:normal;color:var(--ink);border-bottom:1px dashed var(--accent)}
+code{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.875em;background:var(--panel);
+  border:1px solid var(--line2);border-radius:4px;padding:1px 5px;color:var(--accent);white-space:nowrap;
+  font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+pre{font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+pre code{background:none;border:0;padding:0;color:inherit;white-space:pre;font-size:12.9px;line-height:1.72}
+.codewrap{margin:16px 0;border-radius:10px;overflow:hidden;background:var(--code-bg);border:1px solid var(--line)}
+.codebar{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;
+  background:rgba(255,255,255,.045);border-bottom:1px solid rgba(255,255,255,.07)}
+.codebar .lang{font-family:"JetBrains Mono",monospace;font-size:10.5px;letter-spacing:.13em;
+  text-transform:uppercase;color:#8f8b84}
+.copy{border:1px solid rgba(255,255,255,.13);background:transparent;color:#a9a49c;border-radius:5px;
+  font-size:11px;padding:2px 8px;transition:all .15s}
+.copy:hover{color:#fff;border-color:rgba(255,255,255,.45)}
+.copy.ok{color:#7ec699;border-color:#7ec699}
+pre{margin:0;padding:14px 16px;overflow:auto;color:var(--code-ink)}
+pre::-webkit-scrollbar{height:7px}
+pre::-webkit-scrollbar-thumb{background:#3a3f48;border-radius:4px}
+.tk-k{color:#c792ea}.tk-s{color:#a5d6a7}.tk-c{color:#6b7280;font-style:italic}
+.tk-n{color:#f0b866}.tk-f{color:#82aaff}
+blockquote{margin:18px 0;padding:13px 18px;border-left:3px solid var(--accent);
+  background:var(--accent-soft);border-radius:0 8px 8px 0;color:var(--ink);font-size:15px}
+blockquote code{background:rgba(0,0,0,.05)}
+html[data-theme="dark"] blockquote code{background:rgba(255,255,255,.07)}
+.tw{overflow-x:auto;margin:16px 0;border:1px solid var(--line);border-radius:9px}
+table{border-collapse:collapse;width:100%;font-size:13.6px;min-width:440px}
+th{text-align:left;font-weight:600;background:var(--panel);color:var(--ink);
+  padding:9px 13px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0}
+td{padding:8px 13px;border-bottom:1px solid var(--line2);color:var(--ink2);vertical-align:top}
+td.nw{white-space:nowrap}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:var(--panel)}
+ol,ul{margin:12px 0;padding-left:24px;color:var(--ink2)}
+li{margin:5px 0}
+li>ol,li>ul{margin:4px 0}
+hr{border:0;border-top:1px solid var(--line);margin:34px 0}
+mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 2px}
+.flash{animation:fl 1.7s ease}
+@keyframes fl{0%,35%{background:var(--accent-soft)}100%{background:transparent}}
+#top{position:fixed;right:22px;bottom:26px;width:40px;height:40px;border-radius:50%;border:1px solid var(--line);
+  background:var(--bg);color:var(--ink2);box-shadow:var(--shadow);display:none;align-items:center;justify-content:center;z-index:45;font-size:15px}
+#top.on{display:flex}
+#top:hover{color:var(--accent);border-color:var(--accent)}
+.mask{position:fixed;inset:0;background:rgba(18,16,14,.5);z-index:80;display:none}
+.mask.on{display:block}
+.sheet{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(680px,calc(100vw - 26px));
+  max-height:min(86vh,780px);background:var(--bg);border:1px solid var(--line);border-radius:16px;
+  box-shadow:0 26px 80px rgba(0,0,0,.3);z-index:81;display:none;flex-direction:column;overflow:hidden}
+.sheet.on{display:flex}
+.shead{padding:15px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.shead b{font-family:"Noto Serif SC",serif;font-size:17px}
+.shead .sub{font-size:12px;color:var(--muted);font-weight:400;margin-left:8px}
+.sbody{padding:20px;overflow:auto}
+.qmeta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:10px;letter-spacing:.02em}
+.qtext{font-size:16.5px;line-height:1.7;color:var(--ink);font-weight:500;margin-bottom:16px}
+.opts{display:grid;gap:9px}
+.opt{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:9px;padding:11px 14px;
+  font-size:14px;color:var(--ink2);display:flex;gap:10px;align-items:flex-start;transition:all .13s;line-height:1.6}
+.opt .t{flex:1 1 auto;min-width:0}
+.opt .t code{white-space:pre-wrap}
+.opt:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+.opt .k{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted);flex:0 0 auto;padding-top:2px}
+.opt.right{border-color:#3f8f5f;background:rgba(63,143,95,.11);color:#2f6d47}
+.opt.wrong{border-color:#b4442f;background:rgba(180,68,47,.1);color:#8d3726}
+html[data-theme="dark"] .opt.right{color:#8fd6a9}
+html[data-theme="dark"] .opt.wrong{color:#ef9a86}
+.expl{margin-top:14px;padding:12px 14px;border-radius:8px;background:var(--panel);font-size:13.5px;color:var(--ink2);display:none;line-height:1.7}
+.expl.on{display:block}
+.expl b{color:var(--accent);font-size:11.5px;letter-spacing:.1em;margin-right:6px}
+.sfoot{padding:13px 20px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+.score{font-size:12.5px;color:var(--muted);flex:0 0 auto}
+.bar{height:4px;background:var(--line2);border-radius:3px;overflow:hidden;flex:1 1 auto;margin:0 4px}
+.bar i{display:block;height:100%;background:var(--accent);width:0;transition:width .28s}
+.result{text-align:center;padding:6px 0 4px}
+.result .big{font-family:"Noto Serif SC",serif;font-size:46px;font-weight:900;color:var(--accent);line-height:1.1}
+.result .small{font-size:13px;color:var(--muted);margin-top:8px}
+.wrongs{margin-top:20px;text-align:left;font-size:13.5px;color:var(--ink2)}
+.wrongs .h{color:var(--muted);font-size:11.5px;letter-spacing:.1em;margin-bottom:4px}
+.wrongs .it{padding:9px 0;border-bottom:1px solid var(--line2)}
+.wrongs .it a{color:var(--accent);text-decoration:none}
+.wrongs .it a:hover{text-decoration:underline}
+.wrongs .it span{color:var(--muted);font-size:12.5px}
+@media(max-width:900px){
+  main{grid-template-columns:1fr;gap:0}
+  nav.side{position:fixed;left:0;top:0;bottom:0;width:270px;background:var(--bg);border-right:1px solid var(--line);
+    z-index:70;transform:translateX(-105%);transition:transform .26s;padding:70px 0 40px;height:100vh}
+  nav.side.open{transform:none;box-shadow:var(--shadow)}
+  article{padding-top:22px}
+  .hero h1{font-size:25px}
+  h2{font-size:20px}
+  .hbar{padding:9px 14px;gap:9px}
+  .brand span{display:none}
+  .search{max-width:none}
+}
+@media(max-width:620px){
+  .brand b{font-size:15px}
+  .acts .hide-s{display:none}
+  table{font-size:12.8px}
+  th,td{padding:7px 10px}
+  .qtext{font-size:15.5px}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<header>
+  <div class="hbar">
+    <button class="btn" id="menuBtn" style="display:none" aria-label="目录">☰</button>
+    <div class="brand"><b>Lumen 语法规格</b><span>v1.0 draft</span></div>
+    <div class="search">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+      <input id="q" type="search" placeholder="搜索章节、关键字、错误码…" autocomplete="off">
+      <div class="sres" id="sres"></div>
+    </div>
+    <div class="acts">
+      <button class="btn hide-s" id="quizBtn">自测</button>
+      <button class="btn" id="themeBtn" aria-label="切换主题">◐</button>
+    </div>
+  </div>
+</header>
+<main>
+  <nav class="side" id="side">
+    <p class="gh">目录 · 44 节</p>
+    <a class="lvl2" href="#c1" data-target="c1">0. 本轮已确认的三项决策</a>
+<a class="lvl2" href="#c2" data-target="c2">1. 词法层</a>
+<a class="lvl3" href="#c2-1" data-target="c2-1">1.1 源文件与编码</a>
+<a class="lvl3" href="#c2-2" data-target="c2-2">1.2 Token 类别</a>
+<a class="lvl3" href="#c2-3" data-target="c2-3">1.3 关键字（34 个）</a>
+<a class="lvl3" href="#c2-4" data-target="c2-4">1.4 标识符</a>
+<a class="lvl3" href="#c2-5" data-target="c2-5">1.5 符号 token</a>
+<a class="lvl3" href="#c2-6" data-target="c2-6">1.6 数字字面量</a>
+<a class="lvl3" href="#c2-7" data-target="c2-7">1.7 字符串字面量</a>
+<a class="lvl3" href="#c2-8" data-target="c2-8">1.8 注释</a>
+<a class="lvl3" href="#c2-9" data-target="c2-9">1.9 空白与换行（核心决策 D-02）</a>
+<a class="lvl3" href="#c2-10" data-target="c2-10">1.10 词法错误码</a>
+<a class="lvl2" href="#c3" data-target="c3">2. 语法总原则</a>
+<a class="lvl2" href="#c4" data-target="c4">3. 完整 EBNF</a>
+<a class="lvl3" href="#c4-1" data-target="c4-1">3.1 程序与顶层项</a>
+<a class="lvl3" href="#c4-2" data-target="c4-2">3.2 类型</a>
+<a class="lvl3" href="#c4-3" data-target="c4-3">3.3 语句与块</a>
+<a class="lvl3" href="#c4-4" data-target="c4-4">3.4 表达式</a>
+<a class="lvl3" href="#c4-5" data-target="c4-5">3.5 字面量</a>
+<a class="lvl3" href="#c4-6" data-target="c4-6">3.6 产生式总览（速查）</a>
+<a class="lvl2" href="#c5" data-target="c5">4. 优先级与结合性</a>
+<a class="lvl3" href="#c5-1" data-target="c5-1">4.1 表达式优先级表（自低到高）</a>
+<a class="lvl3" href="#c5-2" data-target="c5-2">4.2 结合性与举例</a>
+<a class="lvl3" href="#c5-3" data-target="c5-3">4.3 类型语法的优先级</a>
+<a class="lvl2" href="#c6" data-target="c6">5. 消歧规则</a>
+<a class="lvl3" href="#c6-1" data-target="c6-1">5.1 语句起始：赋值 vs 调用式</a>
+<a class="lvl3" href="#c6-2" data-target="c6-2">5.2 { 的三种身份</a>
+<a class="lvl3" href="#c6-3" data-target="c6-3">5.3 for 的两种形式</a>
+<a class="lvl3" href="#c6-4" data-target="c6-4">5.4 type 的两种形式</a>
+<a class="lvl3" href="#c6-5" data-target="c6-5">5.5 spawn 的边界</a>
+<a class="lvl3" href="#c6-6" data-target="c6-6">5.6 .NAME 的双重含义</a>
+<a class="lvl3" href="#c6-7" data-target="c6-7">5.7 .. 与数字的切分</a>
+<a class="lvl3" href="#c6-8" data-target="c6-8">5.8 一元 - 与  的语境区分</a>
+<a class="lvl2" href="#c7" data-target="c7">6. 语法层与检查器层的分界</a>
+<a class="lvl3" href="#c7-1" data-target="c7-1">6.1 语法错误（parser，E2xxx）</a>
+<a class="lvl3" href="#c7-2" data-target="c7-2">6.2 检查器错误（checker，E3xxx）</a>
+<a class="lvl2" href="#c8" data-target="c8">7. AST 规格</a>
+<a class="lvl3" href="#c8-1" data-target="c8-1">7.1 顶层与类型</a>
+<a class="lvl3" href="#c8-2" data-target="c8-2">7.2 语句</a>
+<a class="lvl3" href="#c8-3" data-target="c8-3">7.3 表达式</a>
+<a class="lvl2" href="#c9" data-target="c9">8. 诊断格式</a>
+<a class="lvl2" href="#c10" data-target="c10">9. 对 DESIGN.md 的连带修订清单</a>
+<a class="lvl3" href="#c10-1" data-target="c10-1">改写样例（§2.1 在新规则下）</a>
+<a class="lvl2" href="#c11" data-target="c11">10. 本轮我代为确定的细节（请复核）</a>
+  </nav>
+  <article id="doc">
+    <div class="hero">
+      <h1>Lumen 语法规格</h1>
+      <p>词法与语法的唯一真源 · 换行即空白，一切并列靠显式分隔符</p>
+      <div class="meta">
+        <span class="tag a">v1.0 草案待评审</span>
+        <span class="tag">10 章</span>
+        <span class="tag">49 个产生式</span>
+        <span class="tag">34 个关键字</span>
+        <span class="tag">E1xxx / E2xxx / E3xxx</span>
+      </div>
+    </div>
+    <blockquote>版本 v1.0 · 状态：草案待评审 · 依据：《Lumen 语言详细设计方案》v1.0 + 本轮三项决策<br>本文档是 Lumen 的<strong>词法与语法唯一真源</strong>；语义、类型规则、运行时行为仍以 DESIGN.md 为准。<br>与 DESIGN.md 冲突时以本文档为准，冲突清单见 §9。</blockquote>
+<hr>
+<h2 id="c1">0. 本轮已确认的三项决策</h2>
+<div class="tw"><table><thead><tr><th>编号</th><th>议题</th><th>决策</th><th>影响</th></tr></thead><tbody><tr><td class="nw">D-01</td><td><code>extern</code> 声明关键字</td><td>统一写作 <strong><code>extern [STR] fn NAME(...)</code></strong></td><td>§4 EBNF 由 <code>function</code> 改为 <code>fn</code>；§2.2/§12 示例不变</td></tr><tr><td class="nw">D-02</td><td class="nw">换行语义</td><td class="nw"><strong>换行一律等同空白</strong>，不参与语法</td><td>语句必须用 <code>;</code> 分隔；§3.1 三条规则<strong>整节废止</strong>；§2 全部示例需补 <code>;</code></td></tr><tr><td class="nw">D-03</td><td class="nw">交付范围</td><td>仅语法规格文档（不含测试用例集、不含实现代码）</td><td class="nw">本文档不含测试数据</td></tr></tbody></table></div>
+<p>D-02 是本轮最大改动，它带来一条贯穿全局的总原则，见 §2。</p>
+<hr>
+<h2 id="c2">1. 词法层</h2>
+<h3 id="c2-1">1.1 源文件与编码</h3>
+<div class="tw"><table><thead><tr><th>项</th><th>规定</th></tr></thead><tbody><tr><td class="nw">文件后缀</td><td class="nw"><code>.lm</code></td></tr><tr><td class="nw">编码</td><td>UTF-8；<strong>不做 BOM 剔除以外的任何规范化</strong>（预组合/分解形态不归一）</td></tr><tr><td class="nw">标识符字符集</td><td>ASCII 子集 <code>[A-Za-z_][A-Za-z0-9_]*</code></td></tr><tr><td>源文件 BOM</td><td>允许出现在文件首字节，lexer 静默跳过</td></tr><tr><td class="nw">行尾</td><td><code>\n</code>、<code>\r\n</code>、<code>\r</code> 均识别为换行，统一计为 <code>\n</code></td></tr><tr><td class="nw">非法字节</td><td>UTF-8 解码失败 → E1005（除非字节位于字符串字面量内，此时按字节原样保留）</td></tr></tbody></table></div>
+<h3 id="c2-2">1.2 Token 类别</h3>
+<div class="tw"><table><thead><tr><th>类别</th><th>说明</th></tr></thead><tbody><tr><td class="nw"><code>INT</code></td><td>整数字面量，值域 <code>int64</code></td></tr><tr><td class="nw"><code>FLOAT</code></td><td>浮点字面量，IEEE-754 双精度</td></tr><tr><td class="nw"><code>STR</code></td><td class="nw">字符串字面量，按字节存储</td></tr><tr><td class="nw"><code>NAME</code></td><td class="nw">标识符</td></tr><tr><td class="nw"><code>KW</code></td><td class="nw">关键字（§1.3）</td></tr><tr><td class="nw"><code>SYM</code></td><td class="nw">符号（§1.5）</td></tr><tr><td class="nw"><code>EOF</code></td><td class="nw">输入结束</td></tr></tbody></table></div>
+<p>每个 token 携带 <code>line</code>、<code>col</code>（均从 1 起，以<strong>字符</strong>而非字节计列）。</p>
+<h3 id="c2-3">1.3 关键字（34 个）</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>local    function end      if       then     elseif   else
+while    do       for      in       parfor   spawn
+return   break    continue extern   type     struct
+true     false    and      or       not
+void     int      float    bool     string
+map      chan     future   shared   fn</code></pre></div>
+<p>规则：</p>
+<ul><li>关键字<strong>不可</strong>用作 <code>NAME</code>。</li><li><code>chan</code> / <code>future</code> / <code>shared</code> / <code>map</code> 既是类型名又占关键字位；其中 <code>chan</code>、<code>shared</code> 还作为构造表达式的前缀（§3.4）。</li><li><code>fn</code> 出现在两个位置：<code>extern … fn</code> 声明头、类型位置 <code>fn(T,…)-&gt;R</code>。</li></ul>
+<blockquote><strong>相对 DESIGN.md 的修订</strong>：原 §3 关键字表漏了 <code>map</code>，已补入。</blockquote>
+<h3 id="c2-4">1.4 标识符</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>NAME = [A-Za-z_][A-Za-z0-9_]* ;</code></pre></div>
+<ul><li>大小写敏感。</li><li>不保留前缀（无 <code>$</code>、无 <code>@</code>）。</li><li>内建函数（<code>print</code>、<code>push</code>、<code>len</code>、<code>cpu_count</code> 等）<strong>不是关键字</strong>，而是顶层作用域预置符号；用户重定义 → 检查器 E3002。</li></ul>
+<h3 id="c2-5">1.5 符号 token</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>(  )  {  }  [  ]  ,  ;  :  .  ..  -&gt;  #
+=  ==  !=  ~=  &lt;  &lt;=  &gt;  &gt;=  +  -  *  /  %</code></pre></div>
+<p><strong>最长匹配</strong>（Maximal Munch），按此顺序尝试：</p>
+<div class="tw"><table><thead><tr><th>优先级</th><th>形态</th><th>说明</th></tr></thead><tbody><tr><td class="nw">1</td><td class="nw"><code>-&gt;</code></td><td>必须整体识别，否则 <code>-</code> <code>&gt;</code> 会被拆成两个 token</td></tr><tr><td class="nw">2</td><td class="nw"><code>..</code></td><td>连接运算符；必须先于 <code>.</code> 与 <code>.5</code> 判定</td></tr><tr><td class="nw">3</td><td><code>==</code> <code>!=</code> <code>~=</code> <code>&lt;=</code> <code>&gt;=</code></td><td class="nw">双字符比较运算符</td></tr><tr><td class="nw">4</td><td class="nw">单字符</td><td class="nw">其余</td></tr></tbody></table></div>
+<ul><li><code>!</code> 单独出现 → E1005（语言没有 <code>!</code> 一元取反，用 <code>not</code>）。</li><li><code>~</code> 单独出现 → E1005。</li><li>注释 <code>--</code>、<code>--[[</code> 在符号匹配<strong>之前</strong>判定（见 §1.8）。</li></ul>
+<h3 id="c2-6">1.6 数字字面量</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>INT   = "0x" HEXDIGIT+ | DIGIT+ ;
+FLOAT = DIGIT+ "." DIGIT+ [ EXP ] | DIGIT+ EXP ;
+EXP   = ("e" | "E") [ "+" | "-" ] DIGIT+ ;</code></pre></div>
+<p>判定规则：</p>
+<ol><li>含 <code>.</code> 或指数部分 → <code>FLOAT</code>；否则 → <code>INT</code>。</li><li><strong>小数点后必须至少有 1 位数字</strong>：<code>1.</code> 非法（E1004），须写 <code>1.0</code>。</li><li><strong><code>1..5</code> 的切分</strong>：扫描数字时，若遇到 <code>.</code> 且其<strong>后一个字符也是 <code>.</code></strong>，数字在此终止，<code>.</code> 交给 <code>..</code> 运算符。因此 <code>1..5</code> = <code>INT(1)</code> <code>..</code> <code>INT(5)</code>，<code>1.5.."x"</code> = <code>FLOAT(1.5)</code> <code>..</code> <code>STR</code>。</li><li>十六进制仅用于 <code>INT</code>，形式 <code>0x1A</code>、<code>0xFF</code>；<code>0x</code> 后无数字 → E1004；十六进制不支持 <code>.</code> 与指数。</li><li>溢出 <code>int64</code> 范围 → E1004（不静默回绕）。</li><li>负号<strong>不属于</strong>字面量，<code>-1</code> 是 <code>unary -</code> 作用于 <code>1</code>（保证 <code>a-1</code> 与 <code>a - 1</code> 一致）。</li><li>数字与标识符之间必须可切分：<code>1abc</code> → E1004（不做隐式连接）。</li></ol>
+<h3 id="c2-7">1.7 字符串字面量</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>STR = '"' { CHAR | ESCAPE } '"' | "'" { CHAR | ESCAPE } "'" ;
+ESCAPE = "\\" ( "n" | "t" | "r" | "\\" | '"' | "'" | "0" ) ;</code></pre></div>
+<div class="tw"><table><thead><tr><th>项</th><th>规定</th></tr></thead><tbody><tr><td class="nw">引号</td><td>单/双引号等价，内容不解析插值</td></tr><tr><td class="nw">转义</td><td>仅 7 种：<code>\n</code> <code>\t</code> <code>\r</code> <code>\\</code> <code>\"</code> <code>\'</code> <code>\0</code></td></tr><tr><td class="nw">其他转义</td><td><code>\x</code> <code>\u</code> <code>\'</code>（在不匹配的引号内）等 → E1002</td></tr><tr><td class="nw">跨行</td><td><strong>不允许</strong>：字符串内出现裸换行 → E1001（未终止）</td></tr><tr><td class="nw">存储</td><td>字节序列 + 尾部隐式 NUL；<code>"你好"</code> 的 <code>len</code> 为 6</td></tr><tr><td class="nw">空串</td><td><code>""</code> 合法</td></tr></tbody></table></div>
+<h3 id="c2-8">1.8 注释</h3>
+<div class="tw"><table><thead><tr><th>形态</th><th>规则</th></tr></thead><tbody><tr><td>行注释 <code>-- …</code></td><td class="nw">到行尾结束（不含换行符本身）</td></tr><tr><td>块注释 <code>--[[ … ]]</code></td><td><strong>不嵌套</strong>；可跨行；<code>]]</code> 前未闭合 → E1003</td></tr><tr><td class="nw">优先级</td><td>先匹配 <code>--[[</code>，再匹配 <code>--</code></td></tr></tbody></table></div>
+<p>块注释内部的 <code>--</code>、<code>[[</code>、<code>"</code> 均无特殊含义，原样跳过。</p>
+<h3 id="c2-9">1.9 空白与换行（核心决策 D-02）</h3>
+<blockquote><strong>换行符与空格、制表符完全等价，一律丢弃，不产生 token，不参与任何语法判定。</strong></blockquote>
+<p>由此产生的全部后果：</p>
+<ol><li>语句之间<strong>必须</strong>用 <code>;</code> 分隔；没有自动分号插入（ASI）。</li><li>表达式、参数表、字段表、数组元素可任意跨行，无需续行符。</li><li>DESIGN.md §3.1 的三条"必须同行"规则<strong>全部废止</strong>：<ol><li><code>f</code> 换行 <code>(g)</code> <strong>是</strong>调用；</li><li><code>return</code> 换行 <code>expr</code> <strong>是</strong>返回该表达式；</li><li><code>Point</code> 换行 <code>{ x = 1 }</code> <strong>是</strong>结构体字面量。</li></ol></li><li>代价：<code>local a = 1</code> 换行 <code>local b = 2</code> 缺 <code>;</code> 会报 E2001（期望 <code>;</code>）。这是有意选择的确定性行为，不做事后补救。</li></ol>
+<h3 id="c2-10">1.10 词法错误码</h3>
+<div class="tw"><table><thead><tr><th>码</th><th>触发</th></tr></thead><tbody><tr><td class="nw">E1001</td><td>字符串未终止（遇换行或 EOF）</td></tr><tr><td class="nw">E1002</td><td class="nw">非法转义序列</td></tr><tr><td class="nw">E1003</td><td class="nw">块注释未终止</td></tr><tr><td class="nw">E1004</td><td>非法数字（<code>1.</code>、<code>0x</code> 后无数字、溢出、<code>1abc</code>）</td></tr><tr><td class="nw">E1005</td><td>非法字符（<code>!</code>、<code>~</code>、非法 UTF-8 等）</td></tr></tbody></table></div>
+<hr>
+<h2 id="c3">2. 语法总原则</h2>
+<p>由于换行不可见，Lumen 的语法遵循一条统一原则：</p>
+<blockquote><strong>任何"并列"关系都必须由显式分隔符或关键字表达，绝不依赖排版。</strong></blockquote>
+<p>落到具体位置：</p>
+<div class="tw"><table><thead><tr><th>并列对象</th><th>分隔方式</th><th>是否允许尾随分隔符</th></tr></thead><tbody><tr><td class="nw">语句</td><td class="nw"><code>;</code>（块尾可省）</td><td>允许 1 个尾随 <code>;</code></td></tr><tr><td class="nw">函数参数</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td class="nw">结构体字段</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td class="nw">调用实参</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td class="nw">数组元素</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td class="nw">映射条目</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td class="nw">结构体字面量字段</td><td class="nw"><code>,</code></td><td class="nw">允许</td></tr><tr><td>多声明 / 多重赋值左值</td><td class="nw"><code>,</code></td><td class="nw"><strong>不允许</strong></td></tr><tr><td class="nw">表达式列表（<code>explist</code>）</td><td class="nw"><code>,</code></td><td class="nw"><strong>不允许</strong></td></tr><tr><td class="nw">块结束</td><td class="nw"><code>end</code></td><td class="nw">—</td></tr><tr><td class="nw">分支</td><td><code>elseif</code> / <code>else</code> / <code>end</code></td><td class="nw">—</td></tr></tbody></table></div>
+<p>空语句不合法：<code>;;</code>、块首 <code>;</code>、块中 <code>; ;</code> 均报 E2003。</p>
+<hr>
+<h2 id="c4">3. 完整 EBNF</h2>
+<p>记法：<code>=</code> 定义，<code>;</code> 结束，<code>|</code> 选择，<code>{ }</code> 零或多次，<code>[ ]</code> 零或一次，<code>" "</code> 终结符，<code>( )</code> 分组。</p>
+<h3 id="c4-1">3.1 程序与顶层项</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">ebnf</span><button class="copy" type="button">复制</button></div><pre class="code lang-ebnf"><code>program     = { item } ;
+
+item        = funcdef | externdef | typedef | aliasdef ;
+
+funcdef     = "function" NAME "(" [ params ] ")" [ ":" type ] block "end" ;
+params      = param { "," param } [ "," ] ;
+param       = NAME ":" type ;
+
+externdef   = "extern" [ STR ] "fn" NAME "(" [ params ] ")" [ ":" type ] ;
+
+typedef     = "type" NAME "=" "struct" [ field { "," field } [ "," ] ] "end" ;
+field       = NAME ":" type ;
+
+aliasdef    = "type" NAME "=" type ;</code></pre></div>
+<p>说明：</p>
+<ul><li>顶层项之间无需分隔符：每个 <code>item</code> 都以关键字开头（<code>function</code> / <code>extern</code> / <code>type</code>），天然自定界。</li><li><code>funcdef</code> 与 <code>externdef</code> 的返回类型可省，省略即 <code>void</code>。</li><li><code>typedef</code> 与 <code>aliasdef</code> 靠 <code>=</code> 后是否为 <code>struct</code> 一个 token 区分（§5.4）。</li><li><code>struct</code> 后允许空字段表：<code>type Empty = struct end</code> 合法。</li></ul>
+<h3 id="c4-2">3.2 类型</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">ebnf</span><button class="copy" type="button">复制</button></div><pre class="code lang-ebnf"><code>type        = base { "[" "]" } ;
+
+base        = "int" | "float" | "bool" | "string" | "void"
+            | "*" ptrbase
+            | "map" "[" type "," type "]"
+            | "chan" "[" type "]"
+            | "future" "[" type "]"
+            | "shared" "[" type "]"
+            | "fn" "(" [ typelist ] ")" [ "-&gt;" type ]
+            | NAME ;
+
+ptrbase     = "void" | NAME ;
+typelist    = type { "," type } [ "," ] ;</code></pre></div>
+<p>约束（检查器执行，非文法）：</p>
+<div class="tw"><table><thead><tr><th>约束</th><th>说明</th></tr></thead><tbody><tr><td class="nw">指针收敛</td><td><code><em></code> 后仅允许 <code>void</code> 或结构体/别名名；<code></em>int</code>、<code>**void</code>、<code>*T[]</code> 均报 E3007</td></tr><tr><td class="nw">别名成环</td><td><code>type A = B; type B = A</code> → E3007</td></tr><tr><td><code>void</code> 位置</td><td><code>void</code> 仅可作返回类型或 <code>*void</code>；不可作参数、字段、数组元素</td></tr><tr><td><code>fn</code> 类型</td><td>不可作为 <code>T[]</code> 元素或 <code>map</code> 值类型（避免"C 函数指针数组"的布局歧义），违反 → E3007</td></tr><tr><td class="nw"><code>fn(...)-&gt;T[]</code></td><td><code>[]</code> 绑定到<strong>返回类型</strong>，即"返回数组的函数"；不是"函数数组"</td></tr><tr><td><code>map</code> 键</td><td><code>K ∈ {int, float, bool, string}</code>，其余 → E3007</td></tr></tbody></table></div>
+<h3 id="c4-3">3.3 语句与块</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">ebnf</span><button class="copy" type="button">复制</button></div><pre class="code lang-ebnf"><code>block       = [ statlist ] ;
+statlist    = stat { ";" stat } [ ";" ] ;
+
+stat        = localstat | assignstat | callstat | ifstat | whilestat
+            | fornumstat | forinstat | parforstat | returnstat
+            | breakstat | continuestat ;
+
+localstat   = "local" bind { "," bind } [ "=" explist ] ;
+bind        = NAME [ ":" type ] ;
+
+assignstat  = lvalue { "," lvalue } "=" explist ;
+
+callstat    = postfix "(" [ args ] ")" ;
+
+ifstat      = "if" exp "then" block
+                { "elseif" exp "then" block }
+                [ "else" block ] "end" ;
+
+whilestat   = "while" exp "do" block "end" ;
+
+fornumstat  = "for" NAME [ ":" "int" ] "=" exp "," exp [ "," exp ] "do" block "end" ;
+forinstat   = "for" NAME { "," NAME } "in" exp "do" block "end" ;
+parforstat  = "parfor" NAME [ ":" "int" ] "=" exp "," exp [ "," exp ] "do" block "end" ;
+
+returnstat  = "return" [ exp ] ;
+breakstat   = "break" ;
+continuestat= "continue" ;
+
+lvalue      = NAME { "[" exp "]" | "." NAME } ;</code></pre></div>
+<p>要点：</p>
+<ul><li><code>callstat = postfix "(" args ")"</code>：显式要求<strong>最后一步是调用</strong>，因此 <code>ch.close()</code>、<code>total.fetch_add(x)</code>、<code>f(x).g()</code> 都是合法语句；裸 <code>a + 1</code> 作语句报 E2005。</li><li><code>lvalue</code> 只允许 <code>NAME</code> 起头、后续只有 <code>[exp]</code> 与 <code>.NAME</code> 的链；不以调用或字面量结尾，保证赋值目标是确定的存储位置。</li><li><code>fornumstat</code> / <code>parforstat</code> 的 <code>: int</code> 是可选的<strong>固定字面量标注</strong>（只能写 <code>int</code>），不是通用类型注解。</li></ul>
+<h3 id="c4-4">3.4 表达式</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">ebnf</span><button class="copy" type="button">复制</button></div><pre class="code lang-ebnf"><code>exp         = orexp ;
+
+orexp       = andexp { "or" andexp } ;
+andexp      = cmpexp { "and" cmpexp } ;
+cmpexp      = catexp { ("==" | "!=" | "~=" | "&lt;" | "&lt;=" | "&gt;" | "&gt;=") catexp } ;
+catexp      = addexp [ ".." catexp ] ;
+addexp      = mulexp { ("+" | "-") mulexp } ;
+mulexp      = unary { ("*" | "/" | "%") unary } ;
+unary       = ("not" | "-" | "#") unary | postfix ;
+
+postfix     = primary { "(" [ args ] ")" | "[" exp "]" | "." NAME } ;
+
+primary     = INT | FLOAT | STR | "true" | "false"
+            | NAME
+            | "(" exp ")"
+            | arraylit | maplit | structlit
+            | spawncall
+            | chanctor | sharedctor ;
+
+spawncall   = "spawn" NAME "(" [ args ] ")" ;
+chanctor    = "chan" "(" exp ")" ;
+sharedctor  = "shared" "(" exp ")" ;
+
+args        = exp { "," exp } [ "," ] ;
+explist     = exp { "," exp } ;</code></pre></div>
+<p>要点：</p>
+<ul><li><code>spawn</code> 把 <code>NAME ( args )</code> 整体吃掉，之后可继续走后缀链：<code>spawn f(x).get()</code> = <code>(spawn f(x)).get()</code>。</li><li>后缀 <code>{ … }</code> <strong>已从 <code>postfix</code> 删除</strong>（原 §4 的 <code>postfix = … | "{" fields "}"</code> 与 <code>ctor</code> 重复）。结构体字面量只由 <code>structlit</code> 产生，且必须紧跟类型名。</li><li><code>.NAME</code> 是统一的"字段/方法"入口：接收者为结构体 → 字段；接收者为 <code>chan/future/shared</code> → 内建方法。文法不做区分。</li><li><code>chan(64)</code> / <code>shared(0)</code> 的类型 <code>T</code> 由<strong>期望类型</strong>给出，文法不管；<code>chan</code> 后不接 <code>(</code> 时按类型名处理。</li></ul>
+<h3 id="c4-5">3.5 字面量</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">ebnf</span><button class="copy" type="button">复制</button></div><pre class="code lang-ebnf"><code>arraylit    = "{" [ exp { "," exp } [ "," ] ] "}" ;
+
+maplit      = "{" entry { "," entry } [ "," ] "}" ;
+entry       = NAME "=" exp | "[" exp "]" "=" exp ;
+
+structlit   = NAME "{" [ sfield { "," sfield } [ "," ] ] "}" ;
+sfield      = NAME "=" exp ;</code></pre></div>
+<p><code>{</code> 的归属由 §5.2 的判定表决定；空 <code>{}</code> 生成 <code>EmptyLit</code> 节点，类型由期望类型决定（无期望类型 → E3008）。</p>
+<h3 id="c4-6">3.6 产生式总览（速查）</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>program item funcdef params param externdef typedef field aliasdef
+type base ptrbase typelist
+block statlist stat localstat bind assignstat callstat
+ifstat whilestat fornumstat forinstat parforstat
+returnstat breakstat continuestat lvalue
+exp orexp andexp cmpexp catexp addexp mulexp unary postfix primary
+spawncall chanctor sharedctor args explist
+arraylit maplit entry structlit sfield</code></pre></div>
+<p>共 49 个产生式，无省略。</p>
+<hr>
+<h2 id="c5">4. 优先级与结合性</h2>
+<h3 id="c5-1">4.1 表达式优先级表（自低到高）</h3>
+<div class="tw"><table><thead><tr><th>级</th><th>运算符</th><th>结合</th><th>对应函数</th><th>语义要求</th></tr></thead><tbody><tr><td class="nw">1</td><td class="nw"><code>or</code></td><td class="nw">左</td><td class="nw"><code>parse_or</code></td><td><code>bool × bool → bool</code>，短路</td></tr><tr><td class="nw">2</td><td class="nw"><code>and</code></td><td class="nw">左</td><td class="nw"><code>parse_and</code></td><td><code>bool × bool → bool</code>，短路</td></tr><tr><td class="nw">3</td><td><code>==</code> <code>!=</code> <code>~=</code> <code>&lt;</code> <code>&lt;=</code> <code>&gt;</code> <code>&gt;=</code></td><td class="nw">左</td><td class="nw"><code>parse_cmp</code></td><td>数值 / 字符串 / （<code>==</code> 另允许 <code>bool</code>、<code>*T</code>）→ <code>bool</code></td></tr><tr><td class="nw">4</td><td class="nw"><code>..</code></td><td class="nw"><strong>右</strong></td><td class="nw"><code>parse_cat</code></td><td>任意原语自动转 <code>string</code> → <code>string</code></td></tr><tr><td class="nw">5</td><td><code>+</code> <code>-</code></td><td class="nw">左</td><td class="nw"><code>parse_add</code></td><td>数值；同 <code>int</code> 则 <code>int</code>，否则 <code>float</code></td></tr><tr><td class="nw">6</td><td><code>*</code> <code>/</code> <code>%</code></td><td class="nw">左</td><td class="nw"><code>parse_mul</code></td><td>同上；<code>int</code> 除零/模零为运行时错误</td></tr><tr><td class="nw">7</td><td><code>not</code> <code>-</code> <code>#</code></td><td class="nw"><strong>右</strong>（一元）</td><td class="nw"><code>parse_unary</code></td><td><code>not: bool</code>；<code>-: 数值</code>；<code>#: string/array/map</code></td></tr><tr><td class="nw">8</td><td><code>(</code> <code>)</code> <code>[</code> <code>]</code> <code>.</code></td><td class="nw">左（后缀链）</td><td class="nw"><code>parse_postfix</code></td><td>见 §3.4</td></tr><tr><td class="nw">9</td><td class="nw">原子</td><td class="nw">—</td><td class="nw"><code>parse_primary</code></td><td>字面量 / 名字 / 括号 / 构造</td></tr></tbody></table></div>
+<h3 id="c5-2">4.2 结合性与举例</h3>
+<div class="tw"><table><thead><tr><th>写法</th><th>解析结果</th></tr></thead><tbody><tr><td><code>a .. b .. c</code></td><td><code>a .. (b .. c)</code>（右结合）</td></tr><tr><td><code>1 - 2 - 3</code></td><td><code>(1 - 2) - 3</code></td></tr><tr><td><code>a == b == c</code></td><td><code>(a == b) == c</code> → 检查器报 E3003（<code>bool</code> 与 <code>int</code> 比较）</td></tr><tr><td><code>-a * b</code></td><td><code>(-a) * b</code></td></tr><tr><td><code>not a == b</code></td><td><code>(not a) == b</code> → 检查器报 E3003（<code>not</code> 只吃 <code>bool</code>）</td></tr><tr><td><code>#arr + 1</code></td><td><code>(#arr) + 1</code></td></tr><tr><td><code>a .. b + c</code></td><td><code>a .. (b + c)</code>（<code>..</code> 低于 <code>+</code>？<strong>否</strong> —— 见下）</td></tr></tbody></table></div>
+<blockquote><strong>注意</strong>：按上表 <code>..</code>（4 级）<strong>低于</strong> <code>+</code>（5 级），即 <code>a .. b + c</code> 解析为 <code>a .. (b + c)</code>。这是 Lua 的行为，示例 <code>"hi" .. "!"</code> 与 <code>x .. 1 + 1</code> 均符合直觉。若希望 <code>..</code> 高于算术（Python 风格）需改表，属可调项。</blockquote>
+<h3 id="c5-3">4.3 类型语法的优先级</h3>
+<p>类型文法只有前缀 <code>*</code> 与后缀 <code>[]</code>：</p>
+<div class="tw"><table><thead><tr><th>写法</th><th>解析</th></tr></thead><tbody><tr><td class="nw"><code>int[]</code></td><td>数组 of int</td></tr><tr><td><code>map[string, int][]</code></td><td>数组 of map</td></tr><tr><td><code>fn(int) -&gt; int[]</code></td><td>返回 <code>int[]</code> 的函数</td></tr><tr><td><code>fn(int[]) -&gt; void</code></td><td>参数为 <code>int[]</code> 的函数</td></tr><tr><td class="nw"><code>*void</code></td><td class="nw">不透明指针</td></tr><tr><td class="nw"><code>chan[int][]</code></td><td>数组 of <code>chan[int]</code></td></tr></tbody></table></div>
+<p><code><em></code> 与 <code>[]</code> 不混用（<code></em></code> 只吃 <code>void</code>/<code>NAME</code>，<code>[]</code> 只跟在完整 <code>base</code> 后）。</p>
+<hr>
+<h2 id="c6">5. 消歧规则</h2>
+<p>递归下降实现在下列位置需要 lookahead，逐条给定判定条件。</p>
+<h3 id="c6-1">5.1 语句起始：赋值 vs 调用式</h3>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>if 首 token ∈ {local, if, while, for, parfor, return, break, continue, extern, type, function}
+    → 对应语句产生式
+else
+    e ← parse_postfix_chain()
+    if 下一 token ∈ {",", "="}  → assignstat（把 e 当 lvalue 校验）
+    else                        → callstat（要求 e 以调用收尾，否则 E2005）</code></pre></div>
+<ul><li><code>a, b = b, a</code>：<code>parse_postfix_chain</code> 得 <code>a</code>，遇 <code>,</code> → 走赋值分支，再逐个解析左值。</li><li><code>f(x)</code>：得 <code>f(x)</code>（后缀含调用），无 <code>,</code>/<code>=</code> → 调用语句。</li><li><code>a + 1</code>：得 <code>a</code>，下一 token 是 <code>+</code>，既非 <code>,</code>/<code>=</code>，也不是以调用收尾 → E2005。</li></ul>
+<h3 id="c6-2">5.2 <code>{</code> 的三种身份</h3>
+<div class="tw"><table><thead><tr><th>上下文</th><th>判定</th><th>结果</th></tr></thead><tbody><tr><td><code>{</code> 紧跟在一个 <code>NAME</code> 之后（该 <code>NAME</code> 处于 primary 位置）</td><td>2-token lookahead 为 <code>NAME</code> <code>{</code></td><td class="nw"><code>structlit</code></td></tr><tr><td><code>{</code> 出现在 primary 位置，第 2 token 是 <code>}</code></td><td class="nw">—</td><td class="nw"><code>EmptyLit</code>（类型待定）</td></tr><tr><td><code>{</code> 出现在 primary 位置，第 2 token 是 <code>[</code></td><td class="nw">—</td><td class="nw"><code>maplit</code>（表达式键）</td></tr><tr><td><code>{</code> 出现在 primary 位置，第 2 token 是 <code>NAME</code> 且第 3 token 是 <code>=</code></td><td class="nw">—</td><td class="nw"><code>maplit</code>（名字键）</td></tr><tr><td>其他 <code>{</code></td><td class="nw">—</td><td class="nw"><code>arraylit</code></td></tr></tbody></table></div>
+<p>边界确认：</p>
+<div class="tw"><table><thead><tr><th>写法</th><th>结果</th><th>理由</th></tr></thead><tbody><tr><td class="nw"><code>{a}</code></td><td class="nw"><code>arraylit</code></td><td><code>NAME</code> 后是 <code>}</code></td></tr><tr><td><code>{a = 1}</code></td><td class="nw"><code>maplit</code></td><td><code>NAME</code> <code>=</code></td></tr><tr><td><code>{a == 1}</code></td><td class="nw"><code>arraylit</code></td><td><code>==</code> 与 <code>=</code> 是不同 token</td></tr><tr><td><code>{[1] = 2}</code></td><td class="nw"><code>maplit</code></td><td><code>[</code> 不能开始表达式</td></tr><tr><td><code>{[1, 2]}</code></td><td><strong>错误</strong> E2001</td><td><code>[</code> 引导 maplit，随后缺 <code>=</code></td></tr><tr><td class="nw"><code>{}</code></td><td class="nw"><code>EmptyLit</code></td><td class="nw">—</td></tr><tr><td><code>Point { x = 1 }</code></td><td class="nw"><code>structlit</code></td><td><code>NAME</code> <code>{</code></td></tr></tbody></table></div>
+<h3 id="c6-3">5.3 <code>for</code> 的两种形式</h3>
+<p><code>for</code> 后读 <code>NAME</code>，再看下一 token：</p>
+<div class="tw"><table><thead><tr><th>下一 token</th><th>形式</th></tr></thead><tbody><tr><td><code>,</code> 或 <code>in</code></td><td><code>forinstat</code>（<code>for k, v in m do</code>）</td></tr><tr><td><code>=</code> 或 <code>:</code></td><td class="nw"><code>fornumstat</code></td></tr></tbody></table></div>
+<p><code>:</code> 只允许后接 <code>int</code>（<code>for i: int = 0, n do</code>）；写 <code>for i: float = …</code> → E2001。</p>
+<h3 id="c6-4">5.4 <code>type</code> 的两种形式</h3>
+<p><code>type NAME =</code> 之后：</p>
+<div class="tw"><table><thead><tr><th>下一 token</th><th>形式</th></tr></thead><tbody><tr><td class="nw"><code>struct</code></td><td class="nw"><code>typedef</code></td></tr><tr><td class="nw">其他</td><td class="nw"><code>aliasdef</code></td></tr></tbody></table></div>
+<p>因为 <code>struct</code> 是关键字，不可能作类型名，故一个 token 即可判定。</p>
+<h3 id="c6-5">5.5 <code>spawn</code> 的边界</h3>
+<ul><li>语法层强制 <code>spawn</code> 后必须是 <code>NAME "(" … ")"</code>：<code>spawn f</code>、<code>spawn obj.m(x)</code>、<code>spawn (f)(x)</code> 均 E2001。</li><li><code>spawn</code> 的优先级等于原子：<code>spawn f(x).get()</code> = <code>(spawn f(x)).get()</code>；<code>spawn f(x) + 1</code> = <code>(spawn f(x)) + 1</code> → 检查器报 E3003（<code>future</code> 不可加）。</li><li>想对实参做运算必须加括号：<code>spawn f(a + b)</code>，天然正确。</li></ul>
+<h3 id="c6-6">5.6 <code>.NAME</code> 的双重含义</h3>
+<p>文法不区分，检查器按接收者类型裁决：</p>
+<div class="tw"><table><thead><tr><th>接收者类型</th><th><code>.NAME</code> 解释</th></tr></thead><tbody><tr><td class="nw">结构体</td><td class="nw">字段访问</td></tr><tr><td class="nw"><code>chan[T]</code></td><td>内建方法 <code>send/recv/close/is_closed/len</code></td></tr><tr><td class="nw"><code>future[T]</code></td><td>内建方法 <code>get</code></td></tr><tr><td class="nw"><code>shared[T]</code></td><td>内建方法 <code>load/store/fetch_add/compare_exchange</code></td></tr><tr><td class="nw">其他</td><td class="nw">E3003（类型无此成员）</td></tr></tbody></table></div>
+<p>因为语言没有用户自定义方法，这套映射是封闭的、可穷举的。</p>
+<h3 id="c6-7">5.7 <code>..</code> 与数字的切分</h3>
+<p>见 §1.6 第 3 条。补充：<code>x = 1 .. 2</code> 合法（<code>INT</code> <code>..</code> <code>INT</code>）；<code>x = 1..2</code> 同样合法且等价——<strong>空格不影响切分</strong>，因为 lexer 在数字内看到 <code>..</code> 就停。</p>
+<h3 id="c6-8">5.8 一元 <code>-</code> 与 <code>*</code> 的语境区分</h3>
+<div class="tw"><table><thead><tr><th>位置</th><th><code>-</code></th><th><code>*</code></th></tr></thead><tbody><tr><td class="nw">表达式操作数前</td><td class="nw">一元取负</td><td>非法（E2001；无 <code>*</code> 一元运算）</td></tr><tr><td class="nw">表达式操作数之间</td><td class="nw">减法</td><td class="nw">乘法</td></tr><tr><td class="nw">类型位置</td><td class="nw">非法</td><td class="nw">指针前缀</td></tr></tbody></table></div>
+<p><code>*</code> 在 <code>mulexp</code> 中只作二元，在 <code>base</code> 中只作前缀，两处不冲突。</p>
+<hr>
+<h2 id="c7">6. 语法层与检查器层的分界</h2>
+<p>明确分工，避免把语义规则塞进 parser。</p>
+<h3 id="c7-1">6.1 语法错误（parser，E2xxx）</h3>
+<ul><li>关键字位置、括号/<code>end</code> 配对、缺少 <code>;</code>、空语句</li><li>产生式结构（<code>extern</code> 缺 <code>fn</code>、<code>type</code> 缺 <code>=</code>、<code>if</code> 缺 <code>then</code>/<code>end</code>）</li><li><code>spawn</code> 非 <code>NAME(...)</code> 形式</li><li>赋值目标形状不是 <code>lvalue</code>（<code>f(x) = 1</code>、<code>1 = x</code>）</li><li>表达式语句不是以调用收尾</li><li><code>for</code> 的 <code>: int</code> 写了别的类型</li></ul>
+<h3 id="c7-2">6.2 检查器错误（checker，E3xxx）</h3>
+<ul><li>名字未定义 / 重复定义 / 与内建冲突</li><li>类型不匹配、<code>int→float</code> 以外的隐式转换</li><li><code>break</code> / <code>continue</code> 不在循环内；<code>parfor</code> 内 <code>break</code> / <code>return</code></li><li><code>parfor</code> 内对外部变量的任何写</li><li><code>main</code> 签名、<code>extern</code> 参数/返回类型限制、指针收敛、别名成环</li><li><code>{}</code> 无法定类型、<code>chan(n)</code> 无期望类型</li><li>赋值目标可写性（字符串元素不可写、<code>for</code> 迭代变量不可写）</li><li><code>.NAME</code> 成员归属（§5.6）</li></ul>
+<p><strong>归因原则</strong>：只看语法树就能判定的归 parser；需要符号表、类型环境或控制流上下文才能判定的归 checker。</p>
+<hr>
+<h2 id="c8">7. AST 规格</h2>
+<p>每个节点携带 <code>pos: { line, col }</code>。括号表达式不建节点（直接返回内层）。</p>
+<h3 id="c8-1">7.1 顶层与类型</h3>
+<div class="tw"><table><thead><tr><th>节点</th><th>字段</th></tr></thead><tbody><tr><td class="nw"><code>Program</code></td><td><code>items: Vec&lt;Item&gt;</code></td></tr><tr><td class="nw"><code>FuncDef</code></td><td><code>name, params: Vec&lt;(String, Type)&gt;, ret: Type, body: Block</code></td></tr><tr><td class="nw"><code>ExternDef</code></td><td><code>lib: Option&lt;String&gt;, name, params, ret</code></td></tr><tr><td class="nw"><code>StructDef</code></td><td><code>name, fields: Vec&lt;(String, Type)&gt;</code></td></tr><tr><td class="nw"><code>AliasDef</code></td><td><code>name, ty: Type</code></td></tr><tr><td class="nw"><code>Type</code></td><td><code>Int / Float / Bool / Str / Void / Ptr(Box&lt;Type&gt;) / Array(Box&lt;Type&gt;) / Map(Box&lt;Type&gt;, Box&lt;Type&gt;) / Chan(Box) / Future(Box) / Shared(Box) / Fn(Vec&lt;Type&gt;, Box&lt;Type&gt;) / Named(String)</code></td></tr></tbody></table></div>
+<h3 id="c8-2">7.2 语句</h3>
+<div class="tw"><table><thead><tr><th>节点</th><th>字段</th></tr></thead><tbody><tr><td class="nw"><code>Block</code></td><td><code>stats: Vec&lt;Stat&gt;</code></td></tr><tr><td class="nw"><code>Local</code></td><td><code>binds: Vec&lt;(String, Option&lt;Type&gt;)&gt;, init: Vec&lt;Exp&gt;</code></td></tr><tr><td class="nw"><code>Assign</code></td><td><code>targets: Vec&lt;LValue&gt;, values: Vec&lt;Exp&gt;</code></td></tr><tr><td class="nw"><code>CallStat</code></td><td><code>call: Exp</code>（必为 <code>Call</code>）</td></tr><tr><td class="nw"><code>If</code></td><td><code>arms: Vec&lt;(Exp, Block)&gt;, els: Option&lt;Block&gt;</code></td></tr><tr><td class="nw"><code>While</code></td><td><code>cond: Exp, body: Block</code></td></tr><tr><td class="nw"><code>ForNum</code></td><td><code>var: String, lo, hi: Exp, step: Option&lt;Exp&gt;, body: Block, parallel: bool</code></td></tr><tr><td class="nw"><code>ForIn</code></td><td><code>vars: Vec&lt;String&gt;, iter: Exp, body: Block</code></td></tr><tr><td class="nw"><code>Return</code></td><td><code>value: Option&lt;Exp&gt;</code></td></tr><tr><td><code>Break</code> / <code>Continue</code></td><td class="nw">—</td></tr><tr><td class="nw"><code>LValue</code></td><td><code>base: String, path: Vec&lt;PathSeg&gt;</code>；`PathSeg = Index(Exp) \</td><td class="nw">Field(String)`</td></tr></tbody></table></div>
+<p><code>ForNum</code> 用 <code>parallel: bool</code> 同时表示 <code>for</code> 与 <code>parfor</code>，两者语法形状完全一致。</p>
+<h3 id="c8-3">7.3 表达式</h3>
+<div class="tw"><table><thead><tr><th>节点</th><th>字段</th></tr></thead><tbody><tr><td><code>IntLit</code> / <code>FloatLit</code> / <code>StrLit</code> / <code>BoolLit</code></td><td class="nw">值</td></tr><tr><td class="nw"><code>Name</code></td><td class="nw"><code>String</code></td></tr><tr><td class="nw"><code>Unary</code></td><td><code>op: Not/Neg/Len, operand</code></td></tr><tr><td class="nw"><code>Binary</code></td><td><code>op, lhs, rhs</code></td></tr><tr><td class="nw"><code>Call</code></td><td><code>callee: Exp, args: Vec&lt;Exp&gt;</code></td></tr><tr><td class="nw"><code>Index</code></td><td><code>base, index</code></td></tr><tr><td class="nw"><code>Field</code></td><td><code>base, name</code></td></tr><tr><td class="nw"><code>ArrayLit</code></td><td><code>elems: Vec&lt;Exp&gt;</code></td></tr><tr><td class="nw"><code>MapLit</code></td><td><code>entries: Vec&lt;(Option&lt;String&gt;, Exp, Exp)&gt;</code>（名字键 / 表达式键）</td></tr><tr><td class="nw"><code>StructLit</code></td><td><code>tyname: String, fields: Vec&lt;(String, Exp)&gt;</code></td></tr><tr><td class="nw"><code>EmptyLit</code></td><td class="nw">—（待定类型）</td></tr><tr><td class="nw"><code>Spawn</code></td><td><code>func: String, args: Vec&lt;Exp&gt;</code></td></tr><tr><td><code>ChanCtor</code> / <code>SharedCtor</code></td><td><code>arg: Exp</code></td></tr></tbody></table></div>
+<hr>
+<h2 id="c9">8. 诊断格式</h2>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>文件:行:列: error[E2xxx]: 消息</code></pre></div>
+<p>单行，不带颜色控制符（由前端着色）。示例：</p>
+<div class="codewrap"><div class="codebar"><span></span><button class="copy" type="button">复制</button></div><pre class="code"><code>app.lm:12:14: error[E2001]: 期望 ';'，实际得到 'local'
+app.lm:7:9:  error[E2005]: 表达式语句必须是函数或方法调用
+app.lm:3:1:  error[E1001]: 字符串字面量未终止</code></pre></div>
+<ul><li>v1 <strong>首错即停</strong>，不做错误恢复、不批量报告。</li><li>若错误位置的 token 是 <code>EOF</code>，消息写作 <code>文件意外结束</code>。</li></ul>
+<hr>
+<h2 id="c10">9. 对 DESIGN.md 的连带修订清单</h2>
+<p>按决策 D-01、D-02 及本轮消歧，DESIGN.md 需做以下修改（供后续一并改稿）：</p>
+<div class="tw"><table><thead><tr><th>#</th><th>位置</th><th>现状</th><th>应改为</th></tr></thead><tbody><tr><td class="nw">1</td><td>§3 关键字表</td><td>缺 <code>map</code></td><td>补入 <code>map</code>；并补 <code>-&gt;</code> 到符号表</td></tr><tr><td class="nw">2</td><td>§3.1 换行规则</td><td class="nw">三条"必须同行"规则</td><td><strong>整节删除</strong>，替换为本文档 §1.9（换行即空白 + 必须 <code>;</code>）</td></tr><tr><td class="nw">3</td><td>§4 EBNF</td><td><code>externdef = "extern" [STR] "function" …</code></td><td>改为 <code>"extern" [STR] "fn" …</code></td></tr><tr><td class="nw">4</td><td>§4 <code>postfix</code></td><td>含 <code>"{" fields "}"</code></td><td>删除该项；结构体字面量只走 <code>structlit</code></td></tr><tr><td class="nw">5</td><td>§4 <code>call</code></td><td><code>NAME "(" args ")"</code></td><td>改为 <code>postfix "(" args ")"</code>，否则 <code>ch.close()</code> 无法生成</td></tr><tr><td class="nw">6</td><td>§4 <code>typedef</code></td><td><code>{ NAME ":" type }</code> 无分隔符</td><td>字段间加 <code>","</code>（尾逗号可选）</td></tr><tr><td class="nw">7</td><td>§4 <code>maplit</code> 与 §7.2</td><td>§7.2 出现 <code>{ "x": 1 }</code> 冒号写法</td><td>删除冒号写法，统一为 <code>{k = v}</code> / <code>{[e] = v}</code></td></tr><tr><td class="nw">8</td><td>§4 <code>base</code></td><td><code>"*" type</code> 允许 <code>**void</code>、<code>*int[]</code></td><td>收紧为 `"*" ("void" \</td><td class="nw">NAME)`</td></tr><tr><td class="nw">9</td><td>§2.1 / §2.2 / §2.3 / §2.4 / §10.8</td><td>全部示例无 <code>;</code></td><td>逐条补 <code>;</code>（见下方改写样例）</td></tr><tr><td class="nw">10</td><td>§2.1 与 §11.1</td><td>示例 <code>print(#arr, m["a"], s)</code> 传 3 个实参，但 <code>print</code> 签名只收 1 个</td><td>二者取一：<code>print</code> 改为变参，或示例拆成 3 次 <code>print</code></td></tr></tbody></table></div>
+<h3 id="c10-1">改写样例（§2.1 在新规则下）</h3>
+<div class="codewrap"><div class="codebar"><span class="lang">lumen</span><button class="copy" type="button">复制</button></div><pre class="code lang-lumen"><code>-- Hello
+local x: int = 42;
+local s = "hi" .. "!";
+local arr: int[] = {1, 2, 3};
+local m: map[string, int] = { a = 1, b = 2 };
+
+function add(a: int, b: int): int
+  return a + b
+end
+
+function main(): int
+  print(add(x, 1));
+  print(#arr);
+  print(m["a"]);
+  print(s);
+  for i: int = 1, #arr do
+    print(arr[i])
+  end
+  return 0
+end</code></pre></div>
+<p>变化只有三处：语句间补 <code>;</code>、块尾 <code>;</code> 可省、<code>print</code> 拆为单参。其余示例同理。</p>
+<hr>
+<h2 id="c11">10. 本轮我代为确定的细节（请复核）</h2>
+<p>以下不在你已确认的三项之内，我按最小改动 + 与 DESIGN.md 一致的原则定下，如有异议逐条改即可。</p>
+<div class="tw"><table><thead><tr><th>编号</th><th>议题</th><th>结论</th></tr></thead><tbody><tr><td class="nw">S-01</td><td class="nw">空语句</td><td>不合法（<code>;;</code>、<code>;</code> 开头、块中空 <code>;</code> → E2003）</td></tr><tr><td class="nw">S-02</td><td class="nw">尾逗号</td><td>参数/字段/实参/数组/映射/结构体字面量允许；<code>explist</code> 与多重赋值左值不允许</td></tr><tr><td class="nw">S-03</td><td class="nw">指针</td><td>仅 <code><em>void</code> 与 <code></em>结构体名</code>；不做指针算术与解引用</td></tr><tr><td class="nw">S-04</td><td class="nw">结构体字段分隔</td><td class="nw">逗号，尾逗号可选；不靠换行</td></tr><tr><td class="nw">S-05</td><td class="nw">函数类型作元素</td><td><code>fn</code> 类型不能做数组元素或映射值类型</td></tr><tr><td class="nw">S-06</td><td class="nw">字符串跨行</td><td>不允许，须用 <code>..</code> 拼接</td></tr><tr><td class="nw">S-07</td><td><code>1.</code> 写法</td><td>非法，须写 <code>1.0</code></td></tr><tr><td class="nw">S-08</td><td class="nw">数字溢出</td><td>直接报 E1004，不静默截断</td></tr><tr><td class="nw">S-09</td><td>空 <code>{}</code></td><td class="nw">保留，类型由期望类型决定</td></tr><tr><td class="nw">S-10</td><td class="nw">括号表达式</td><td>不建 AST 节点</td></tr></tbody></table></div>
+<hr>
+<p><em>本规格覆盖词法与语法；类型检查细则、并发语义、运行时行为见 DESIGN.md §5–§12。</em></p>
+  </article>
+</main>
+<button id="top" aria-label="回到顶部">↑</button>
+
+<div class="mask" id="mask"></div>
+<div class="sheet" id="sheet" role="dialog" aria-label="语法自测">
+  <div class="shead">
+    <div><b>语法自测</b><span class="sub" id="qsub"></span></div>
+    <button class="btn" id="closeQuiz">关闭</button>
+  </div>
+  <div class="sbody" id="qbody"></div>
+  <div class="sfoot">
+    <div class="score" id="qscore"></div>
+    <div class="bar"><i id="qbar"></i></div>
+    <button class="btn pri" id="nextBtn">下一题</button>
+  </div>
+</div>
+
+<script>
+const SECS = [{"id": "c1", "level": 2, "title": "0. 本轮已确认的三项决策", "body": " 编号 议题 决策 影响 D-01 extern 声明关键字 统一写作 extern [STR] fn NAME(...) §4 EBNF 由 function 改为 fn ；§2.2/§12 示例不变 D-02 换行语义 换行一律等同空白 ，不参与语法 语句必须用 ; 分隔；§3.1 三条规则 整节废止 ；§2 全部示例需补 ; D-03 交付范围 仅语法规格文档（不含测试用例集、不含实现代码） 本文档不含测试数据 D-02 是本轮最大改动，它带来一条贯穿全局的总原则，见 §2。"}, {"id": "c2", "level": 2, "title": "1. 词法层", "body": ""}, {"id": "c2-1", "level": 3, "title": "1.1 源文件与编码", "body": " 项 规定 文件后缀 .lm 编码 UTF-8； 不做 BOM 剔除以外的任何规范化 （预组合/分解形态不归一） 标识符字符集 ASCII 子集 [A-Za-z_][A-Za-z0-9_] 源文件 BOM 允许出现在文件首字节，lexer 静默跳过 行尾 \\n 、 \\r\\n 、 \\r 均识别为换行，统一计为 \\n 非法字节 UTF-8 解码失败 → E1005（除非字节位于字符串字面量内，此时按字节原样保留） "}, {"id": "c2-2", "level": 3, "title": "1.2 Token 类别", "body": " 类别 说明 INT 整数字面量，值域 int64 FLOAT 浮点字面量，IEEE-754 双精度 STR 字符串字面量，按字节存储 NAME 标识符 KW 关键字（§1.3） SYM 符号（§1.5） EOF 输入结束 每个 token 携带 line、col（均从 1 起，以字符而非字节计列）。"}, {"id": "c2-3", "level": 3, "title": "1.3 关键字（34 个）", "body": "local function end if then elseif else while do for in parfor spawn return break continue extern type struct true false and or not void int float bool string map chan future shared fn 规则： 关键字不可用作 NAME。 chan / future / shared / map 既是类型名又占关键字位；其中 chan、shared 还作为构造表达式的前缀（§3.4）。 fn 出现在两个位置：extern … fn 声明头、类型位置 fn(T,…)->R。 相对 DESIGN.md 的修订：原 §3 关键字表漏了 map，已补入。"}, {"id": "c2-4", "level": 3, "title": "1.4 标识符", "body": "NAME = [A-Za-z_][A-Za-z0-9_]* ; 大小写敏感。 不保留前缀（无 $、无 @）。 内建函数（print、push、len、cpu_count 等）不是关键字，而是顶层作用域预置符号；用户重定义 → 检查器 E3002。"}, {"id": "c2-5", "level": 3, "title": "1.5 符号 token", "body": "( ) { } [ ] , ; : . .. -> # = == != ~= < <= > >= + - * / % 最长匹配（Maximal Munch），按此顺序尝试： 优先级 形态 说明 1 -> 必须整体识别，否则 - > 会被拆成两个 token 2 .. 连接运算符；必须先于 . 与 .5 判定 3 == != ~= <= >= 双字符比较运算符 4 单字符 其余 ! 单独出现 → E1005（语言没有 ! 一元取反，用 not）。 ~ 单独出现 → E1005。 注释 --、--[[ 在符号匹配之前判定（见 §1.8）。"}, {"id": "c2-6", "level": 3, "title": "1.6 数字字面量", "body": "INT = \"0x\" HEXDIGIT+ | DIGIT+ ; FLOAT = DIGIT+ \".\" DIGIT+ [ EXP ] | DIGIT+ EXP ; EXP = (\"e\" | \"E\") [ \"+\" | \"-\" ] DIGIT+ ; 判定规则： 含 . 或指数部分 → FLOAT；否则 → INT。 小数点后必须至少有 1 位数字：1. 非法（E1004），须写 1.0。 1..5 的切分：扫描数字时，若遇到 . 且其后一个字符也是 .，数字在此终止，. 交给 .. 运算符。因此 1..5 = INT(1) .. INT(5)，1.5..\"x\" = FLOAT(1.5) .. STR。 十六进制仅用于 INT，形式 0x1A、0xFF；0x 后无数字 → E1004；十六进制不支持 . 与指数。 溢出 int64 范围 → E1004（不静默回绕）。 负号不属于字面量，-1 是 unary - 作用于 1（保证 a-1 与 a - 1 一致）。 数字与标识符之间必须可切分：1abc → E1004（不做隐式连接）。"}, {"id": "c2-7", "level": 3, "title": "1.7 字符串字面量", "body": "STR = '\"' { CHAR | ESCAPE } '\"' | \"'\" { CHAR | ESCAPE } \"'\" ; ESCAPE = \"\\\\\" ( \"n\" | \"t\" | \"r\" | \"\\\\\" | '\"' | \"'\" | \"0\" ) ; 项 规定 引号 单/双引号等价，内容不解析插值 转义 仅 7 种： \\n \\t \\r \\\\ \\\" \\' \\0 其他转义 \\x \\u \\' （在不匹配的引号内）等 → E1002 跨行 不允许 ：字符串内出现裸换行 → E1001（未终止） 存储 字节序列 + 尾部隐式 NUL； \"你好\" 的 len 为 6 空串 \"\" 合法 "}, {"id": "c2-8", "level": 3, "title": "1.8 注释", "body": " 形态 规则 行注释 -- … 到行尾结束（不含换行符本身） 块注释 --[[ … ]] 不嵌套 ；可跨行； ]] 前未闭合 → E1003 优先级 先匹配 --[[ ，再匹配 -- 块注释内部的 --、[[、\" 均无特殊含义，原样跳过。"}, {"id": "c2-9", "level": 3, "title": "1.9 空白与换行（核心决策 D-02）", "body": "换行符与空格、制表符完全等价，一律丢弃，不产生 token，不参与任何语法判定。 由此产生的全部后果： 语句之间必须用 ; 分隔；没有自动分号插入（ASI）。 表达式、参数表、字段表、数组元素可任意跨行，无需续行符。 DESIGN.md §3.1 的三条\"必须同行\"规则全部废止： f 换行 (g) 是调用； return 换行 expr 是返回该表达式； Point 换行 { x = 1 } 是结构体字面量。 代价：local a = 1 换行 local b = 2 缺 ; 会报 E2001（期望 ;）。这是有意选择的确定性行为，不做事后补救。"}, {"id": "c2-10", "level": 3, "title": "1.10 词法错误码", "body": " 码 触发 E1001 字符串未终止（遇换行或 EOF） E1002 非法转义序列 E1003 块注释未终止 E1004 非法数字（ 1. 、 0x 后无数字、溢出、 1abc ） E1005 非法字符（ ! 、 ~ 、非法 UTF-8 等） "}, {"id": "c3", "level": 2, "title": "2. 语法总原则", "body": "由于换行不可见，Lumen 的语法遵循一条统一原则： 任何\"并列\"关系都必须由显式分隔符或关键字表达，绝不依赖排版。 落到具体位置： 并列对象 分隔方式 是否允许尾随分隔符 语句 ; （块尾可省） 允许 1 个尾随 ; 函数参数 , 允许 结构体字段 , 允许 调用实参 , 允许 数组元素 , 允许 映射条目 , 允许 结构体字面量字段 , 允许 多声明 / 多重赋值左值 , 不允许 表达式列表（ explist ） , 不允许 块结束 end — 分支 elseif / else / end — 空语句不合法：;;、块首 ;、块中 ; ; 均报 E2003。"}, {"id": "c4", "level": 2, "title": "3. 完整 EBNF", "body": "记法：= 定义，; 结束，| 选择，{ } 零或多次，[ ] 零或一次，\" \" 终结符，( ) 分组。"}, {"id": "c4-1", "level": 3, "title": "3.1 程序与顶层项", "body": "program = { item } ; item = funcdef | externdef | typedef | aliasdef ; funcdef = \"function\" NAME \"(\" [ params ] \")\" [ \":\" type ] block \"end\" ; params = param { \",\" param } [ \",\" ] ; param = NAME \":\" type ; externdef = \"extern\" [ STR ] \"fn\" NAME \"(\" [ params ] \")\" [ \":\" type ] ; typedef = \"type\" NAME \"=\" \"struct\" [ field { \",\" field } [ \",\" ] ] \"end\" ; field = NAME \":\" type ; aliasdef = \"type\" NAME \"=\" type ; 说明： 顶层项之间无需分隔符：每个 item 都以关键字开头（function / extern / type），天然自定界。 funcdef 与 externdef 的返回类型可省，省略即 void。 typedef 与 aliasdef 靠 = 后是否为 struct 一个 token 区分（§5.4）。 struct 后允许空字段表：type Empty = struct end 合法。"}, {"id": "c4-2", "level": 3, "title": "3.2 类型", "body": "type = base { \"[\" \"]\" } ; base = \"int\" | \"float\" | \"bool\" | \"string\" | \"void\" | \"*\" ptrbase | \"map\" \"[\" type \",\" type \"]\" | \"chan\" \"[\" type \"]\" | \"future\" \"[\" type \"]\" | \"shared\" \"[\" type \"]\" | \"fn\" \"(\" [ typelist ] \")\" [ \"->\" type ] | NAME ; ptrbase = \"void\" | NAME ; typelist = type { \",\" type } [ \",\" ] ; 约束（检查器执行，非文法）： 约束 说明 指针收敛 后仅允许 void 或结构体/别名名； int 、 void 、 T[] 均报 E3007 别名成环 type A = B; type B = A → E3007 void 位置 void 仅可作返回类型或 void ；不可作参数、字段、数组元素 fn 类型 不可作为 T[] 元素或 map 值类型（避免\"C 函数指针数组\"的布局歧义），违反 → E3007 fn(...)->T[] [] 绑定到 返回类型 ，即\"返回数组的函数\"；不是\"函数数组\" map 键 K ∈ {int, float, bool, string} ，其余 → E3007 "}, {"id": "c4-3", "level": 3, "title": "3.3 语句与块", "body": "block = [ statlist ] ; statlist = stat { \";\" stat } [ \";\" ] ; stat = localstat | assignstat | callstat | ifstat | whilestat | fornumstat | forinstat | parforstat | returnstat | breakstat | continuestat ; localstat = \"local\" bind { \",\" bind } [ \"=\" explist ] ; bind = NAME [ \":\" type ] ; assignstat = lvalue { \",\" lvalue } \"=\" explist ; callstat = postfix \"(\" [ args ] \")\" ; ifstat = \"if\" exp \"then\" block { \"elseif\" exp \"then\" block } [ \"else\" block ] \"end\" ; whilestat = \"while\" exp \"do\" block \"end\" ; fornumstat = \"for\" NAME [ \":\" \"int\" ] \"=\" exp \",\" exp [ \",\" exp ] \"do\" block \"end\" ; forinstat = \"for\" NAME { \",\" NAME } \"in\" exp \"do\" block \"end\" ; parforstat = \"parfor\" NAME [ \":\" \"int\" ] \"=\" exp \",\" exp [ \",\" exp ] \"do\" block \"end\" ; returnstat = \"return\" [ exp ] ; breakstat = \"break\" ; continuestat= \"continue\" ; lvalue = NAME { \"[\" exp \"]\" | \".\" NAME } ; 要点： callstat = postfix \"(\" args \")\"：显式要求最后一步是调用，因此 ch.close()、total.fetch_add(x)、f(x).g() 都是合法语句；裸 a + 1 作语句报 E2005。 lvalue 只允许 NAME 起头、后续只有 [exp] 与 .NAME 的链；不以调用或字面量结尾，保证赋值目标是确定的存储位置。 fornumstat / parforstat 的 : int 是可选的固定字面量标注（只能写 int），不是通用类型注解。"}, {"id": "c4-4", "level": 3, "title": "3.4 表达式", "body": "exp = orexp ; orexp = andexp { \"or\" andexp } ; andexp = cmpexp { \"and\" cmpexp } ; cmpexp = catexp { (\"==\" | \"!=\" | \"~=\" | \"<\" | \"<=\" | \">\" | \">=\") catexp } ; catexp = addexp [ \"..\" catexp ] ; addexp = mulexp { (\"+\" | \"-\") mulexp } ; mulexp = unary { (\"*\" | \"/\" | \"%\") unary } ; unary = (\"not\" | \"-\" | \"#\") unary | postfix ; postfix = primary { \"(\" [ args ] \")\" | \"[\" exp \"]\" | \".\" NAME } ; primary = INT | FLOAT | STR | \"true\" | \"false\" | NAME | \"(\" exp \")\" | arraylit | maplit | structlit | spawncall | chanctor | sharedctor ; spawncall = \"spawn\" NAME \"(\" [ args ] \")\" ; chanctor = \"chan\" \"(\" exp \")\" ; sharedctor = \"shared\" \"(\" exp \")\" ; args = exp { \",\" exp } [ \",\" ] ; explist = exp { \",\" exp } ; 要点： spawn 把 NAME ( args ) 整体吃掉，之后可继续走后缀链：spawn f(x).get() = (spawn f(x)).get()。 后缀 { … } 已从 postfix 删除（原 §4 的 postfix = … | \"{\" fields \"}\" 与 ctor 重复）。结构体字面量只由 structlit 产生，且必须紧跟类型名。 .NAME 是统一的\"字段/方法\"入口：接收者为结构体 → 字段；接收者为 chan/future/shared → 内建方法。文法不做区分。 chan(64) / shared(0) 的类型 T 由期望类型给出，文法不管；chan 后不接 ( 时按类型名处理。"}, {"id": "c4-5", "level": 3, "title": "3.5 字面量", "body": "arraylit = \"{\" [ exp { \",\" exp } [ \",\" ] ] \"}\" ; maplit = \"{\" entry { \",\" entry } [ \",\" ] \"}\" ; entry = NAME \"=\" exp | \"[\" exp \"]\" \"=\" exp ; structlit = NAME \"{\" [ sfield { \",\" sfield } [ \",\" ] ] \"}\" ; sfield = NAME \"=\" exp ; { 的归属由 §5.2 的判定表决定；空 {} 生成 EmptyLit 节点，类型由期望类型决定（无期望类型 → E3008）。"}, {"id": "c4-6", "level": 3, "title": "3.6 产生式总览（速查）", "body": "program item funcdef params param externdef typedef field aliasdef type base ptrbase typelist block statlist stat localstat bind assignstat callstat ifstat whilestat fornumstat forinstat parforstat returnstat breakstat continuestat lvalue exp orexp andexp cmpexp catexp addexp mulexp unary postfix primary spawncall chanctor sharedctor args explist arraylit maplit entry structlit sfield 共 49 个产生式，无省略。"}, {"id": "c5", "level": 2, "title": "4. 优先级与结合性", "body": ""}, {"id": "c5-1", "level": 3, "title": "4.1 表达式优先级表（自低到高）", "body": " 级 运算符 结合 对应函数 语义要求 1 or 左 parse_or bool × bool → bool ，短路 2 and 左 parse_and bool × bool → bool ，短路 3 == != ~= < <= > >= 左 parse_cmp 数值 / 字符串 / （ == 另允许 bool 、 T ）→ bool 4 .. 右 parse_cat 任意原语自动转 string → string 5 + - 左 parse_add 数值；同 int 则 int ，否则 float 6 / % 左 parse_mul 同上； int 除零/模零为运行时错误 7 not - # 右 （一元） parse_unary not: bool ； -: 数值 ； #: string/array/map 8 ( ) [ ] . 左（后缀链） parse_postfix 见 §3.4 9 原子 — parse_primary 字面量 / 名字 / 括号 / 构造 "}, {"id": "c5-2", "level": 3, "title": "4.2 结合性与举例", "body": " 写法 解析结果 a .. b .. c a .. (b .. c) （右结合） 1 - 2 - 3 (1 - 2) - 3 a == b == c (a == b) == c → 检查器报 E3003（ bool 与 int 比较） -a b (-a) b not a == b (not a) == b → 检查器报 E3003（ not 只吃 bool ） #arr + 1 (#arr) + 1 a .. b + c a .. (b + c) （ .. 低于 + ？ 否 —— 见下） 注意：按上表 ..（4 级）低于 +（5 级），即 a .. b + c 解析为 a .. (b + c)。这是 Lua 的行为，示例 \"hi\" .. \"!\" 与 x .. 1 + 1 均符合直觉。若希望 .. 高于算术（Python 风格）需改表，属可调项。"}, {"id": "c5-3", "level": 3, "title": "4.3 类型语法的优先级", "body": "类型文法只有前缀 与后缀 []： 写法 解析 int[] 数组 of int map[string, int][] 数组 of map fn(int) -> int[] 返回 int[] 的函数 fn(int[]) -> void 参数为 int[] 的函数 void 不透明指针 chan[int][] 数组 of chan[int] 与 [] 不混用（ 只吃 void/NAME，[] 只跟在完整 base 后）。"}, {"id": "c6", "level": 2, "title": "5. 消歧规则", "body": "递归下降实现在下列位置需要 lookahead，逐条给定判定条件。"}, {"id": "c6-1", "level": 3, "title": "5.1 语句起始：赋值 vs 调用式", "body": "if 首 token ∈ {local, if, while, for, parfor, return, break, continue, extern, type, function} → 对应语句产生式 else e ← parse_postfix_chain() if 下一 token ∈ {\",\", \"=\"} → assignstat（把 e 当 lvalue 校验） else → callstat（要求 e 以调用收尾，否则 E2005） a, b = b, a：parse_postfix_chain 得 a，遇 , → 走赋值分支，再逐个解析左值。 f(x)：得 f(x)（后缀含调用），无 ,/= → 调用语句。 a + 1：得 a，下一 token 是 +，既非 ,/=，也不是以调用收尾 → E2005。"}, {"id": "c6-2", "level": 3, "title": "5.2 { 的三种身份", "body": " 上下文 判定 结果 { 紧跟在一个 NAME 之后（该 NAME 处于 primary 位置） 2-token lookahead 为 NAME { structlit { 出现在 primary 位置，第 2 token 是 } — EmptyLit （类型待定） { 出现在 primary 位置，第 2 token 是 [ — maplit （表达式键） { 出现在 primary 位置，第 2 token 是 NAME 且第 3 token 是 = — maplit （名字键） 其他 { — arraylit 边界确认： 写法 结果 理由 {a} arraylit NAME 后是 } {a = 1} maplit NAME = {a == 1} arraylit == 与 = 是不同 token {[1] = 2} maplit [ 不能开始表达式 {[1, 2]} 错误 E2001 [ 引导 maplit，随后缺 = {} EmptyLit — Point { x = 1 } structlit NAME { "}, {"id": "c6-3", "level": 3, "title": "5.3 for 的两种形式", "body": "for 后读 NAME，再看下一 token： 下一 token 形式 , 或 in forinstat （ for k, v in m do ） = 或 : fornumstat : 只允许后接 int（for i: int = 0, n do）；写 for i: float = … → E2001。"}, {"id": "c6-4", "level": 3, "title": "5.4 type 的两种形式", "body": "type NAME = 之后： 下一 token 形式 struct typedef 其他 aliasdef 因为 struct 是关键字，不可能作类型名，故一个 token 即可判定。"}, {"id": "c6-5", "level": 3, "title": "5.5 spawn 的边界", "body": "语法层强制 spawn 后必须是 NAME \"(\" … \")\"：spawn f、spawn obj.m(x)、spawn (f)(x) 均 E2001。 spawn 的优先级等于原子：spawn f(x).get() = (spawn f(x)).get()；spawn f(x) + 1 = (spawn f(x)) + 1 → 检查器报 E3003（future 不可加）。 想对实参做运算必须加括号：spawn f(a + b)，天然正确。"}, {"id": "c6-6", "level": 3, "title": "5.6 .NAME 的双重含义", "body": "文法不区分，检查器按接收者类型裁决： 接收者类型 .NAME 解释 结构体 字段访问 chan[T] 内建方法 send/recv/close/is_closed/len future[T] 内建方法 get shared[T] 内建方法 load/store/fetch_add/compare_exchange 其他 E3003（类型无此成员） 因为语言没有用户自定义方法，这套映射是封闭的、可穷举的。"}, {"id": "c6-7", "level": 3, "title": "5.7 .. 与数字的切分", "body": "见 §1.6 第 3 条。补充：x = 1 .. 2 合法（INT .. INT）；x = 1..2 同样合法且等价——空格不影响切分，因为 lexer 在数字内看到 .. 就停。"}, {"id": "c6-8", "level": 3, "title": "5.8 一元 - 与  的语境区分", "body": " 位置 - 表达式操作数前 一元取负 非法（E2001；无 一元运算） 表达式操作数之间 减法 乘法 类型位置 非法 指针前缀 在 mulexp 中只作二元，在 base 中只作前缀，两处不冲突。"}, {"id": "c7", "level": 2, "title": "6. 语法层与检查器层的分界", "body": "明确分工，避免把语义规则塞进 parser。"}, {"id": "c7-1", "level": 3, "title": "6.1 语法错误（parser，E2xxx）", "body": "关键字位置、括号/end 配对、缺少 ;、空语句 产生式结构（extern 缺 fn、type 缺 =、if 缺 then/end） spawn 非 NAME(...) 形式 赋值目标形状不是 lvalue（f(x) = 1、1 = x） 表达式语句不是以调用收尾 for 的 : int 写了别的类型"}, {"id": "c7-2", "level": 3, "title": "6.2 检查器错误（checker，E3xxx）", "body": "名字未定义 / 重复定义 / 与内建冲突 类型不匹配、int→float 以外的隐式转换 break / continue 不在循环内；parfor 内 break / return parfor 内对外部变量的任何写 main 签名、extern 参数/返回类型限制、指针收敛、别名成环 {} 无法定类型、chan(n) 无期望类型 赋值目标可写性（字符串元素不可写、for 迭代变量不可写） .NAME 成员归属（§5.6） 归因原则：只看语法树就能判定的归 parser；需要符号表、类型环境或控制流上下文才能判定的归 checker。"}, {"id": "c8", "level": 2, "title": "7. AST 规格", "body": "每个节点携带 pos: { line, col }。括号表达式不建节点（直接返回内层）。"}, {"id": "c8-1", "level": 3, "title": "7.1 顶层与类型", "body": " 节点 字段 Program items: Vec<Item> FuncDef name, params: Vec<(String, Type)>, ret: Type, body: Block ExternDef lib: Option<String>, name, params, ret StructDef name, fields: Vec<(String, Type)> AliasDef name, ty: Type Type Int / Float / Bool / Str / Void / Ptr(Box<Type>) / Array(Box<Type>) / Map(Box<Type>, Box<Type>) / Chan(Box) / Future(Box) / Shared(Box) / Fn(Vec<Type>, Box<Type>) / Named(String) "}, {"id": "c8-2", "level": 3, "title": "7.2 语句", "body": " 节点 字段 Block stats: Vec<Stat> Local binds: Vec<(String, Option<Type>)>, init: Vec<Exp> Assign targets: Vec<LValue>, values: Vec<Exp> CallStat call: Exp （必为 Call ） If arms: Vec<(Exp, Block)>, els: Option<Block> While cond: Exp, body: Block ForNum var: String, lo, hi: Exp, step: Option<Exp>, body: Block, parallel: bool ForIn vars: Vec<String>, iter: Exp, body: Block Return value: Option<Exp> Break / Continue — LValue base: String, path: Vec<PathSeg> ； PathSeg = Index(Exp) \\ Field(String) ForNum 用 parallel: bool 同时表示 for 与 parfor，两者语法形状完全一致。"}, {"id": "c8-3", "level": 3, "title": "7.3 表达式", "body": " 节点 字段 IntLit / FloatLit / StrLit / BoolLit 值 Name String Unary op: Not/Neg/Len, operand Binary op, lhs, rhs Call callee: Exp, args: Vec<Exp> Index base, index Field base, name ArrayLit elems: Vec<Exp> MapLit entries: Vec<(Option<String>, Exp, Exp)> （名字键 / 表达式键） StructLit tyname: String, fields: Vec<(String, Exp)> EmptyLit —（待定类型） Spawn func: String, args: Vec<Exp> ChanCtor / SharedCtor arg: Exp "}, {"id": "c9", "level": 2, "title": "8. 诊断格式", "body": "文件:行:列: error[E2xxx]: 消息 单行，不带颜色控制符（由前端着色）。示例： app.lm:12:14: error[E2001]: 期望 ';'，实际得到 'local' app.lm:7:9: error[E2005]: 表达式语句必须是函数或方法调用 app.lm:3:1: error[E1001]: 字符串字面量未终止 v1 首错即停，不做错误恢复、不批量报告。 若错误位置的 token 是 EOF，消息写作 文件意外结束。"}, {"id": "c10", "level": 2, "title": "9. 对 DESIGN.md 的连带修订清单", "body": "按决策 D-01、D-02 及本轮消歧，DESIGN.md 需做以下修改（供后续一并改稿）： # 位置 现状 应改为 1 §3 关键字表 缺 map 补入 map ；并补 -> 到符号表 2 §3.1 换行规则 三条\"必须同行\"规则 整节删除 ，替换为本文档 §1.9（换行即空白 + 必须 ; ） 3 §4 EBNF externdef = \"extern\" [STR] \"function\" … 改为 \"extern\" [STR] \"fn\" … 4 §4 postfix 含 \"{\" fields \"}\" 删除该项；结构体字面量只走 structlit 5 §4 call NAME \"(\" args \")\" 改为 postfix \"(\" args \")\" ，否则 ch.close() 无法生成 6 §4 typedef { NAME \":\" type } 无分隔符 字段间加 \",\" （尾逗号可选） 7 §4 maplit 与 §7.2 §7.2 出现 { \"x\": 1 } 冒号写法 删除冒号写法，统一为 {k = v} / {[e] = v} 8 §4 base \" \" type 允许 void 、 int[] 收紧为 \" \" (\"void\" \\ NAME) 9 §2.1 / §2.2 / §2.3 / §2.4 / §10.8 全部示例无 ; 逐条补 ; （见下方改写样例） 10 §2.1 与 §11.1 示例 print(#arr, m[\"a\"], s) 传 3 个实参，但 print 签名只收 1 个 二者取一： print 改为变参，或示例拆成 3 次 print "}, {"id": "c10-1", "level": 3, "title": "改写样例（§2.1 在新规则下）", "body": "-- Hello local x: int = 42; local s = \"hi\" .. \"!\"; local arr: int[] = {1, 2, 3}; local m: map[string, int] = { a = 1, b = 2 }; function add(a: int, b: int): int return a + b end function main(): int print(add(x, 1)); print(#arr); print(m[\"a\"]); print(s); for i: int = 1, #arr do print(arr[i]) end return 0 end 变化只有三处：语句间补 ;、块尾 ; 可省、print 拆为单参。其余示例同理。"}, {"id": "c11", "level": 2, "title": "10. 本轮我代为确定的细节（请复核）", "body": "以下不在你已确认的三项之内，我按最小改动 + 与 DESIGN.md 一致的原则定下，如有异议逐条改即可。 编号 议题 结论 S-01 空语句 不合法（ ;; 、 ; 开头、块中空 ; → E2003） S-02 尾逗号 参数/字段/实参/数组/映射/结构体字面量允许； explist 与多重赋值左值不允许 S-03 指针 仅 void 与 结构体名 ；不做指针算术与解引用 S-04 结构体字段分隔 逗号，尾逗号可选；不靠换行 S-05 函数类型作元素 fn 类型不能做数组元素或映射值类型 S-06 字符串跨行 不允许，须用 .. 拼接 S-07 1. 写法 非法，须写 1.0 S-08 数字溢出 直接报 E1004，不静默截断 S-09 空 {} 保留，类型由期望类型决定 S-10 括号表达式 不建 AST 节点 本规格覆盖词法与语法；类型检查细则、并发语义、运行时行为见 DESIGN.md §5–§12。"}];
+const QUIZ = [{"ch": "§1.3 关键字", "tag": "计数", "q": "本文档规定的关键字一共多少个？", "o": ["32 个", "34 个", "36 个", "37 个"], "a": 1, "e": "§1.3 标题即「关键字（34 个）」，表内六行合计 34。", "sec": "c2-3"}, {"ch": "§1.7 字符串", "tag": "细节", "q": "字符串转义允许哪几种？", "o": ["`\\n` `\\t` `\\r` `\\\\` `\\\"` `\\'` `\\0`，共 7 种", "C 风格全套，含 `\\x` `\\u`", "只有 `\\n` 与 `\\t`", "任何反斜杠组合都原样保留"], "a": 0, "e": "§1.7：转义仅 7 种；`\\x`、`\\u` 等一律 E1002。", "sec": "c2-7"}, {"ch": "§1.6 数字", "tag": "判定", "q": "`1.` 这个写法在 Lumen 里是什么结果？", "o": ["等价于 `1.0`，合法", "小数部分可空，合法", "非法，报 E1004，须写 `1.0`", "切成 `INT(1)` 后跟一个 `.`"], "a": 2, "e": "§1.6 第 2 条：小数点后必须至少一位数字，`1.` 非法（E1004）。", "sec": "c2-6"}, {"ch": "§1.6 数字", "tag": "切分", "q": "`1..5` 会被切成什么？", "o": ["`FLOAT(1.)` `FLOAT(.5)`", "`INT(1)` `..` `INT(5)`", "`FLOAT(1)` `..` `INT(5)`", "直接报 E1004"], "a": 1, "e": "§1.6 第 3 条：扫描数字时遇到 `.` 且后一字符也是 `.`，数字终止，`.` 交给 `..`。", "sec": "c2-6"}, {"ch": "§5.7 切分", "tag": "边界", "q": "`x = 1..2`（不带空格）与 `x = 1 .. 2` 的关系？", "o": ["前者报错，后者才合法", "两者等价，空格不影响切分", "前者被当成 `1.` 加 `.2`", "前者切出 FLOAT"], "a": 1, "e": "§5.7：空格不影响切分，因为 lexer 在数字内看到 `..` 就停。", "sec": "c6-7"}, {"ch": "§1.8 注释", "tag": "判定", "q": "块注释 `--[[ … ]]` 可以嵌套吗？", "o": ["可以，与 Rust 一致", "不可以，遇到第一个 `]]` 就结束", "最多嵌套两层", "由编译选项决定"], "a": 1, "e": "§1.8：块注释不嵌套；`]]` 前未闭合报 E1003。", "sec": "c2-8"}, {"ch": "§1.5 符号", "tag": "错误码", "q": "`!` 单独出现会怎样？", "o": ["作为逻辑非", "报 E1005，语言没有 `!` 取反，要用 `not`", "被静默忽略", "报 E2001"], "a": 1, "e": "§1.5 末尾：`!` 单独出现 → E1005；`~` 同理。", "sec": "c2-5"}, {"ch": "§1.9 换行", "tag": "核心决策", "q": "Lumen 里换行符的作用是？", "o": ["语句结束时自动补分号", "与空格、制表符完全等价，直接丢弃", "只作语句分隔，仍产生 token", "影响缩进敏感语法"], "a": 1, "e": "决策 D-02：换行一律等同空白，不产生 token、不参与任何语法判定。", "sec": "c2-9"}, {"ch": "§1.9 换行", "tag": "后果", "q": "在 D-02 之下，`f` 换行再写 `(g)` 是什么？", "o": ["两次独立求值", "是对 `f` 的调用", "语法错误", "只有加了续行符才是调用"], "a": 1, "e": "§1.9 第 3 条：DESIGN.md 原来的三条「必须同行」规则全部废止，`f` 换行 `(g)` 是调用。", "sec": "c2-9"}, {"ch": "§2 总原则", "tag": "规则", "q": "两个语句之间漏写 `;` 会怎样？", "o": ["自动补分号，正常通过", "报 E2001（期望 `;`）", "合并成一条语句", "报 E1005"], "a": 1, "e": "§1.9 第 4 条：缺 `;` 报 E2001，这是有意选择的确定性行为，不做事后补救。", "sec": "c3"}, {"ch": "§2 总原则", "tag": "错误码", "q": "空语句（`;;`、块首 `;`、块中 `; ;`）怎么处理？", "o": ["合法，被忽略", "合法，但产生空节点", "报 E2003", "报 E2005"], "a": 2, "e": "§2 末段与 S-01：空语句不合法，均报 E2003。", "sec": "c3"}, {"ch": "§3.6 产生式", "tag": "计数", "q": "§3.6 速查表一共列出多少个产生式？", "o": ["46 个", "48 个", "49 个", "52 个"], "a": 2, "e": "§3.6 原文：共 49 个产生式，无省略。", "sec": "c4-6"}, {"ch": "§4.1 优先级", "tag": "结合性", "q": "`..`（连接）的结合性是？", "o": ["左结合", "右结合", "无结合性，禁止连写", "看有没有空格"], "a": 1, "e": "§4.1 表第 4 级：`..` 为右结合，`a .. b .. c` = `a .. (b .. c)`。", "sec": "c5-1"}, {"ch": "§4.1 优先级", "tag": "顺序", "q": "下列哪个运算符优先级最低？", "o": ["`or`", "`and`", "`..`", "`+`"], "a": 0, "e": "§4.1 自低到高：1 `or` &lt; 2 `and` &lt; 3 比较 &lt; 4 `..` &lt; 5 `+ -`。", "sec": "c5-1"}, {"ch": "§4.2 结合性", "tag": "解析", "q": "`a .. b + c` 解析成什么？", "o": ["`(a .. b) + c`", "`a .. (b + c)`", "先拼 `a .. b` 再报错", "`(a .. b) + (c)`"], "a": 1, "e": "§4.2 注释：`..`（4 级）低于 `+`（5 级），故为 `a .. (b + c)`，与 Lua 一致。", "sec": "c5-2"}, {"ch": "§5.2 `{` 的身份", "tag": "消歧", "q": "`{a == 1}` 会被解析成？", "o": ["映射字面量", "数组字面量", "结构体字面量", "报 E2001"], "a": 1, "e": "§5.2 边界表：`{a == 1}` → arraylit，因为 `==` 与 `=` 是不同 token。", "sec": "c6-2"}, {"ch": "§5.2 `{` 的身份", "tag": "消歧", "q": "`{[1] = 2}` 会被解析成？", "o": ["数组字面量", "映射字面量（表达式键）", "空字面量", "报 E2001"], "a": 1, "e": "§5.2 表：`{` 后第 2 token 是 `[` → maplit（表达式键）。", "sec": "c6-2"}, {"ch": "§5.2 `{` 的身份", "tag": "错误", "q": "`{[1, 2]}` 的结果是？", "o": ["二维数组", "含一个数组元素的数组", "错误 E2001：`[` 引导 maplit 但随后缺 `=`", "映射，键为 1"], "a": 2, "e": "§5.2 边界表：`{[1, 2]}` → E2001，`[` 不能开始表达式。", "sec": "c6-2"}, {"ch": "§5.2 `{` 的身份", "tag": "消歧", "q": "`Point { x = 1 }` 是什么？", "o": ["结构体字面量", "数组字面量", "映射字面量", "函数调用"], "a": 0, "e": "§5.2 表：`{` 紧跟处于 primary 位置的 `NAME`（2-token lookahead 为 `NAME` `{`）→ structlit。", "sec": "c6-2"}, {"ch": "§5.3 for", "tag": "判定", "q": "`for k, v in m do` 走哪个产生式？", "o": ["`fornumstat`", "`forinstat`", "`parforstat`", "报 E2001"], "a": 1, "e": "§5.3：`for` 后读 `NAME`，下一 token 是 `,` 或 `in` → forinstat。", "sec": "c6-3"}, {"ch": "§5.4 type", "tag": "判定", "q": "`type X =` 之后靠什么区分结构体与别名？", "o": ["看下一 token 是不是 `struct`", "看有没有字段表", "看名字是否大写", "看行尾有没有 `end`"], "a": 0, "e": "§5.4：`struct` 是关键字、不可能作类型名，一个 token 即可判定。", "sec": "c6-4"}, {"ch": "§5.5 spawn", "tag": "边界", "q": "`spawn obj.m(x)` 合法吗？", "o": ["合法，等价于 spawn 一个方法", "报 E2001，语法层强制 `spawn NAME(...)`", "合法但检查器报 E3003", "合法，运行时报错"], "a": 1, "e": "§5.5：`spawn` 后必须是 `NAME \"(\" … \")\"`；`spawn f`、`spawn obj.m(x)`、`spawn (f)(x)` 均 E2001。", "sec": "c6-5"}, {"ch": "§6 分层", "tag": "归因", "q": "一条规则该归 parser 还是 checker，判据是什么？", "o": ["按错误码 E2/E3 反过来决定", "只看语法树能判定的归 parser，需要符号表/类型/控制流才能判定的归 checker", "按代码量分配", "先放 parser，实现不了再挪"], "a": 1, "e": "§6 末段归因原则：只看语法树就能判定的归 parser，其余归 checker。", "sec": "c7"}, {"ch": "§8 诊断", "tag": "格式", "q": "诊断信息的输出格式是？", "o": ["`error: E2001 at line 12`", "`文件:行:列: error[E2xxx]: 消息`", "JSON 对象", "带 ANSI 颜色的多行块"], "a": 1, "e": "§8：单行、不带颜色控制符；v1 首错即停，不批量报告。", "sec": "c9"}, {"ch": "§3.2 类型", "tag": "约束", "q": "指针类型 `*int` 合法吗？", "o": ["合法，指向 int 的指针", "合法但不推荐", "报 E3007：`*` 后只允许 `void` 或结构体/别名名", "等价于 `*void`，合法"], "a": 2, "e": "§3.2 约束表：`*int`、`**void`、`*T[]` 均报 E3007（指针收敛）。", "sec": "c4-2"}, {"ch": "§3.2 类型", "tag": "约束", "q": "`map` 的键类型允许哪些？", "o": ["任意类型", "`int` / `float` / `bool` / `string`", "只能是 `string`", "只能是 `int`"], "a": 1, "e": "§3.2 约束表：`K ∈ {int, float, bool, string}`，其余报 E3007。", "sec": "c4-2"}, {"ch": "§1.7 字符串", "tag": "细节", "q": "`\"你好\"` 的 `len` 是多少？", "o": ["2（字符数）", "6（UTF-8 字节数）", "4", "随平台变化"], "a": 1, "e": "§1.7 表：按字节序列存储 + 尾巴隐式 NUL，`\"你好\"` 的 len 为 6。", "sec": "c2-7"}, {"ch": "§1.2 Token", "tag": "细节", "q": "token 的 `col` 怎么计？", "o": ["按字节，从 0 起", "按字符，从 1 起", "按显示宽度", "按 Tab 展开后"], "a": 1, "e": "§1.2：每个 token 携带 `line`、`col`，均从 1 起，以字符而非字节计列。", "sec": "c2-2"}, {"ch": "§0 决策", "tag": "决策", "q": "`extern` 声明的关键字最终定成什么？", "o": ["`extern function`", "`extern fn`", "`extern def`", "`extern extern`"], "a": 1, "e": "决策 D-01：统一写作 `extern [STR] fn NAME(...)`，DESIGN.md §4 由 `function` 改为 `fn`。", "sec": "c1"}];
+
+/* ---------- 主题 ---------- */
+const root = document.documentElement;
+function setTheme(t){ root.dataset.theme = t; try{ localStorage.setItem('lm-theme', t); }catch(e){} }
+(function(){
+  let t = null;
+  try{ t = localStorage.getItem('lm-theme'); }catch(e){}
+  if(!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  setTheme(t);
+})();
+document.getElementById('themeBtn').onclick = () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+
+/* ---------- 阅读进度 ---------- */
+const prog = document.getElementById('progress');
+const topBtn = document.getElementById('top');
+function onScroll(){
+  const h = document.documentElement;
+  const max = h.scrollHeight - h.clientHeight;
+  prog.style.width = (max > 0 ? (h.scrollTop / max) * 100 : 0) + '%';
+  topBtn.classList.toggle('on', h.scrollTop > 600);
+}
+addEventListener('scroll', onScroll, {passive:true});
+topBtn.onclick = () => scrollTo({top:0, behavior:'smooth'});
+
+/* ---------- 目录高亮 ---------- */
+const links = new Map();
+document.querySelectorAll('nav.side a').forEach(a => links.set(a.dataset.target, a));
+const heads = [...document.querySelectorAll('article h2[id], article h3[id]')];
+let curId = null;
+function markActive(id){
+  if(id === curId) return;
+  curId = id;
+  links.forEach(a => a.classList.remove('on'));
+  const a = links.get(id);
+  if(a){
+    a.classList.add('on');
+    const nb = document.getElementById('side');
+    const r = a.getBoundingClientRect(), nr = nb.getBoundingClientRect();
+    if(r.top < nr.top + 40 || r.bottom > nr.bottom - 40) a.scrollIntoView({block:'nearest'});
+  }
+}
+const io = new IntersectionObserver(es => {
+  const vis = es.filter(e => e.isIntersecting).sort((a,b) => a.boundingClientRect.top - b.boundingClientRect.top);
+  if(vis.length) markActive(vis[0].target.id);
+}, {rootMargin:'-72px 0px -70% 0px'});
+heads.forEach(h => io.observe(h));
+
+/* ---------- 移动端目录 ---------- */
+const side = document.getElementById('side');
+const menuBtn = document.getElementById('menuBtn');
+function syncMenu(){ menuBtn.style.display = innerWidth <= 900 ? 'inline-flex' : 'none'; }
+syncMenu(); addEventListener('resize', syncMenu);
+menuBtn.onclick = () => side.classList.toggle('open');
+side.addEventListener('click', e => { if(e.target.tagName === 'A') side.classList.remove('open'); });
+
+/* ---------- 搜索 ---------- */
+const q = document.getElementById('q');
+const sres = document.getElementById('sres');
+let sel = -1, hits = [];
+function esc(s){ return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function fmt(s){ return s.replace(/`([^`]+)`/g, '<code>$1</code>'); }
+function search(kw){
+  kw = kw.trim().toLowerCase();
+  if(!kw){ sres.classList.remove('on'); sres.innerHTML = ''; hits = []; sel = -1; return; }
+  hits = SECS.filter(s => s.title.toLowerCase().includes(kw) || (s.body || '').toLowerCase().includes(kw)).slice(0, 14);
+  if(!hits.length){ sres.innerHTML = '<div class="none">没有匹配的章节</div>'; sres.classList.add('on'); return; }
+  sres.innerHTML = hits.map((s, i) => {
+    let snip = '';
+    const b = s.body || '';
+    const p = b.toLowerCase().indexOf(kw);
+    if(p >= 0 && !s.title.toLowerCase().includes(kw)){
+      snip = ' — ' + esc(b.slice(Math.max(0, p - 16), p + kw.length + 40).replace(/\s+/g, ' '));
+    }
+    return '<a href="#' + s.id + '" data-i="' + i + '" class="' + (s.level === 3 ? 'lvl3' : '') + '">' + esc(s.title) + snip + '</a>';
+  }).join('');
+  sres.classList.add('on'); sel = -1;
+}
+q.addEventListener('input', () => search(q.value));
+q.addEventListener('keydown', e => {
+  const as = [...sres.querySelectorAll('a')];
+  if(e.key === 'ArrowDown'){ e.preventDefault(); sel = Math.min(sel + 1, as.length - 1); }
+  else if(e.key === 'ArrowUp'){ e.preventDefault(); sel = Math.max(sel - 1, -1); }
+  else if(e.key === 'Enter'){ if(as[sel] || as[0]) (as[sel] || as[0]).click(); return; }
+  else if(e.key === 'Escape'){ sres.classList.remove('on'); q.blur(); return; }
+  as.forEach((a, i) => a.classList.toggle('sel', i === sel));
+  if(as[sel]) as[sel].scrollIntoView({block:'nearest'});
+});
+sres.addEventListener('click', e => {
+  const a = e.target.closest('a'); if(!a) return;
+  e.preventDefault();
+  goTo(a.getAttribute('href').slice(1), q.value.trim());
+  sres.classList.remove('on');
+});
+document.addEventListener('click', e => { if(!e.target.closest('.search')) sres.classList.remove('on'); });
+addEventListener('keydown', e => {
+  if(e.key === '/' && document.activeElement !== q && !sheet.classList.contains('on')){ e.preventDefault(); q.focus(); }
+});
+function goTo(id, kw){
+  const el = document.getElementById(id); if(!el) return;
+  el.scrollIntoView({behavior:'smooth', block:'start'});
+  el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  if(kw && kw.length > 1) flashText(el, kw);
+}
+function flashText(top, kw){
+  const sec = top.nextElementSibling ? top : top;
+  let node = top, count = 0;
+  while(node && count < 400){
+    node = node.nextElementSibling;
+    if(!node || (node.tagName === 'H2' || node.tagName === 'H3')) break;
+    count++;
+    markIn(node, kw);
+  }
+}
+function markIn(el, kw){
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const nodes = []; let n;
+  while((n = walker.nextNode())) if(n.nodeValue.toLowerCase().includes(kw.toLowerCase())) nodes.push(n);
+  nodes.slice(0, 12).forEach(tn => {
+    const i = tn.nodeValue.toLowerCase().indexOf(kw.toLowerCase());
+    if(i < 0) return;
+    const r = document.createRange();
+    r.setStart(tn, i); r.setEnd(tn, i + kw.length);
+    const m = document.createElement('mark'); m.textContent = r.toString();
+    r.deleteContents(); r.insertNode(m);
+    setTimeout(() => { if(m.parentNode) m.replaceWith(document.createTextNode(m.textContent)); }, 3400);
+  });
+}
+
+/* ---------- 代码复制 ---------- */
+document.querySelectorAll('.codewrap').forEach(w => {
+  const btn = w.querySelector('.copy'), code = w.querySelector('code');
+  btn.onclick = async () => {
+    try{ await navigator.clipboard.writeText(code.textContent); }
+    catch(e){ const r = document.createRange(); r.selectNode(code); getSelection().removeAllRanges(); getSelection().addRange(r); }
+    btn.textContent = '已复制'; btn.classList.add('ok');
+    setTimeout(() => { btn.textContent = '复制'; btn.classList.remove('ok'); }, 1400);
+  };
+});
+
+/* ---------- Lumen 语法高亮（单遍扫描） ---------- */
+const KW = new Set(('local function end if then elseif else while do for in parfor spawn return break continue ' +
+  'extern type struct true false and or not void int float bool string map chan future shared fn').split(' '));
+const BI = new Set(('print push pop len cpu_count to_string chr substr parse_int parse_float read_file write_file ' +
+  'set_error last_error has_error clear_error exit now sleep').split(' '));
+function esc2(s){ return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+function highlight(code){
+  let out = '', i = 0, n = code.length;
+  const isId = c => /[A-Za-z0-9_]/.test(c || '');
+  while(i < n){
+    const c = code[i];
+    if(c === '-' && code[i+1] === '-'){
+      let j;
+      if(code.startsWith('--[[', i)){ const e = code.indexOf(']]', i + 4); j = e < 0 ? n : e + 2; }
+      else { const e = code.indexOf('\n', i); j = e < 0 ? n : e; }
+      out += '<span class="tk-c">' + esc2(code.slice(i, j)) + '</span>'; i = j; continue;
+    }
+    if(c === '"' || c === "'"){
+      let j = i + 1;
+      while(j < n && code[j] !== c){ if(code[j] === '\\') j++; j++; }
+      j = Math.min(j + 1, n);
+      out += '<span class="tk-s">' + esc2(code.slice(i, j)) + '</span>'; i = j; continue;
+    }
+    if(/[0-9]/.test(c)){
+      let j = i;
+      while(j < n && /[0-9a-fA-FxX._]/.test(code[j])){
+        if(code[j] === '.' && code[j + 1] === '.') break;
+        j++;
+      }
+      out += '<span class="tk-n">' + esc2(code.slice(i, j)) + '</span>'; i = j; continue;
+    }
+    if(/[A-Za-z_]/.test(c)){
+      let j = i;
+      while(j < n && isId(code[j])) j++;
+      const w = code.slice(i, j);
+      if(KW.has(w)) out += '<span class="tk-k">' + w + '</span>';
+      else if(BI.has(w)) out += '<span class="tk-f">' + w + '</span>';
+      else out += esc2(w);
+      i = j; continue;
+    }
+    out += esc2(c); i++;
+  }
+  return out;
+}
+document.querySelectorAll('pre.lang-lumen code').forEach(c => { c.innerHTML = highlight(c.textContent); });
+
+/* ---------- 自测 ---------- */
+const mask = document.getElementById('mask'), sheet = document.getElementById('sheet');
+const qbody = document.getElementById('qbody'), qscore = document.getElementById('qscore');
+const qbar = document.getElementById('qbar'), nextBtn = document.getElementById('nextBtn');
+const qsub = document.getElementById('qsub');
+let deck = [], di = 0, right = 0, answered = false, wrongList = [];
+
+function shuffle(a){ for(let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function openQuiz(count){
+  deck = shuffle(QUIZ.slice()).slice(0, count || 10);
+  di = 0; right = 0; wrongList = [];
+  mask.classList.add('on'); sheet.classList.add('on');
+  qsub.textContent = '题库 ' + QUIZ.length + ' 题 · 本轮 ' + deck.length + ' 题';
+  nextBtn.onclick = next;
+  render();
+}
+function closeQuiz(){ mask.classList.remove('on'); sheet.classList.remove('on'); }
+document.getElementById('quizBtn').onclick = () => openQuiz(10);
+document.getElementById('closeQuiz').onclick = closeQuiz;
+mask.onclick = closeQuiz;
+addEventListener('keydown', e => { if(e.key === 'Escape' && sheet.classList.contains('on')) closeQuiz(); });
+
+function render(){
+  answered = false;
+  const q = deck[di];
+  qscore.textContent = '第 ' + (di + 1) + ' / ' + deck.length + ' 题 · 答对 ' + right;
+  qbar.style.width = (di / deck.length * 100) + '%';
+  nextBtn.textContent = '下一题'; nextBtn.disabled = false;
+  qbody.scrollTop = 0;
+  qbody.innerHTML =
+    '<div class="qmeta"><span>' + fmt(q.ch) + '</span><span>' + q.tag + '</span></div>' +
+    '<div class="qtext">' + fmt(q.q) + '</div>' +
+    '<div class="opts">' + q.o.map((t, k) =>
+      '<button class="opt" data-k="' + k + '"><span class="k">' + 'ABCD'[k] + '</span><span class="t">' + fmt(t) + '</span></button>').join('') +
+    '</div><div class="expl" id="expl"><b>依据</b>' + fmt(q.e) + '</div>';
+  qbody.querySelectorAll('.opt').forEach(b => b.onclick = () => pick(+b.dataset.k, q));
+}
+function pick(k, q){
+  if(answered) return;
+  answered = true;
+  const btns = [...qbody.querySelectorAll('.opt')];
+  btns.forEach(b => b.disabled = true);
+  btns[q.a].classList.add('right');
+  if(k !== q.a){ btns[k].classList.add('wrong'); wrongList.push(q); }
+  else right++;
+  document.getElementById('expl').classList.add('on');
+  qscore.textContent = '第 ' + (di + 1) + ' / ' + deck.length + ' 题 · 答对 ' + right;
+  nextBtn.textContent = di === deck.length - 1 ? '看结果' : '下一题';
+}
+function next(){ if(!answered) return; di++; if(di >= deck.length) finish(); else render(); }
+
+function finish(){
+  qbar.style.width = '100%';
+  const rate = Math.round(right / deck.length * 100);
+  const word = rate === 100 ? '一个字都没错' : rate >= 80 ? '基本过关' : rate >= 60 ? '还有几处没记住' : '建议回原文把对应章节再读一遍';
+  qsub.textContent = '本轮结束';
+  qscore.textContent = '错 ' + wrongList.length + ' 题';
+  nextBtn.disabled = false;
+  nextBtn.textContent = wrongList.length ? '只练错题' : '再来一轮';
+  nextBtn.onclick = () => {
+    if(wrongList.length){
+      deck = shuffle(wrongList.slice()); di = 0; right = 0; wrongList = [];
+      qsub.textContent = '错题重练 · ' + deck.length + ' 题';
+      nextBtn.onclick = next; nextBtn.textContent = '下一题';
+      render();
+    } else {
+      openQuiz(10);
+    }
+  };
+  qbody.scrollTop = 0;
+  qbody.innerHTML =
+    '<div class="result"><div class="big">' + right + ' / ' + deck.length + '</div>' +
+    '<div class="small">正确率 ' + rate + '% · ' + word + '</div></div>' +
+    (wrongList.length
+      ? '<div class="wrongs"><div class="h">错题 · 点标题回原文</div>' +
+        wrongList.map(q => '<div class="it"><a href="#' + q.sec + '" onclick="closeQuiz()">' + fmt(q.q) + '</a><br><span>' + fmt(q.e) + '</span></div>').join('') +
+        '</div>'
+      : '');
+}
+</script>
+</body>
+</html>

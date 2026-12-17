@@ -1,0 +1,8 @@
+-- expect: reject(E2001)
+-- covers: import 后必须跟字符串路径
+
+import "ok.lm";
+import foo;
+function main(): int
+  return 0
+end

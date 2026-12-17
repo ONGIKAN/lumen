@@ -1,0 +1,20 @@
+-- expect: accept
+-- covers: item funcdef params param block statlist localstat bind callstat
+--         fornumstat returnstat arraylit maplit primary postfix args exp
+
+function add(a: int, b: int): int
+  return a + b
+end
+
+function main(): int
+  local x: int = 42;
+  local s = "hi" .. "!";
+  local arr: int[] = [1, 2, 3];
+  local m: map[string, int] = { a = 1, b = 2 };
+  print(add(x, 1));
+  print(#arr, m["a"], s);
+  for i = 0, #arr - 1 do
+    print(arr[i])
+  end;
+  return 0
+end

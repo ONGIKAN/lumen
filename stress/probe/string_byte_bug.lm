@@ -1,0 +1,20 @@
+function main(): int
+  print("#chr(230)=" .. to_string(#chr(230)));
+  local s = "压力测试";
+  print("#s=" .. to_string(#s));
+  print("slice=" .. substr(s, 0, 3));
+  print("slice#=" .. to_string(#substr(s, 0, 3)));
+  local u = "";
+  for i = 0, #s - 1 do
+    u = u .. chr(char_at(s, i));
+  end;
+  print("rebuild=" .. u);
+  print("rebuild#=" .. to_string(#u));
+  local v = "";
+  for i = 0, #s - 1 do
+    v = v .. substr(s, i, i + 1);
+  end;
+  print("substr_rebuild=" .. v);
+  print("eq_slice=" .. to_string(substr(s,0,3) == "压"));
+  return 0
+end

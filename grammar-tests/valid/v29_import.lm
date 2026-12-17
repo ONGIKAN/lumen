@@ -1,0 +1,8 @@
+-- expect: accept
+-- covers: program → import 顶层项（分号可省）
+
+import "lib/core.lm";
+import "../util.lm"
+function main(): int
+  return 0
+end

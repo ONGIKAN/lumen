@@ -1,0 +1,50 @@
+-- 数组 / 映射 / 引用语义 / 遍历
+function sum(a: int[]): int
+  local s: int = 0;
+  for i = 0, #a - 1 do
+    s = s + a[i]
+  end;
+  return s
+end
+
+function main(): int
+  local a: int[] = [3, 1, 4, 1, 5];
+  print(sum(a));
+  push(a, 9);
+  print(#a);
+
+  -- 引用语义：b 与 a 共享同一缓冲
+  local b = a;
+  push(b, 2);
+  print(#a);
+
+  -- map
+  local m: map[string, int] = {};
+  m["x"] = 10;
+  m["y"] = 20;
+  m["x"] = 11;
+  print(#m);
+  print(m["x"]);
+  print(m["nope"]);        -- 缺失键 → 零值 0
+
+  -- 遍历 map
+  local total: int = 0;
+  for k, v in m do
+    total = total + v
+  end;
+  print(total);
+
+  -- 遍历数组
+  local acc: int = 0;
+  for v in a do
+    acc = acc + v
+  end;
+  print(acc);
+
+  -- 嵌套：map 里放数组
+  local g: map[string, int[]] = { row = [1, 2, 3] };
+  print(#g["row"]);
+  g["row"][0] = 100;
+  print(g["row"][0]);
+  return 0
+end

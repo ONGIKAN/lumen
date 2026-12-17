@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: base 的 map / chan / future / shared，后缀数组叠加
+
+function f1(a: map[string, int], b: chan[int], c: future[void], d: shared[int])
+end
+
+function f2(a: int[][], b: map[string, int][], c: chan[int][])
+end
+
+function f3(): float[]
+  return []
+end

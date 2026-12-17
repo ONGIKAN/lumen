@@ -1,0 +1,27 @@
+-- 字符串：不可变、按字节、内建函数
+function main(): int
+  local s = "hello, world";
+  print(#s);
+  print(s[0]);
+  print(s[4]);
+  print(substr(s, 0, 5));
+  print(substr(s, 7, 12));
+  print(find(s, "world"));
+  print(find(s, "lumen"));
+  print(ord("A"));
+  print(chr(66));
+  print(to_string(3.5));
+  print(to_string(42));
+  print("n=" .. 7 .. ", f=" .. 1.25 .. ", b=" .. true);
+  print(parse_int("123"));
+  print(parse_int("abc"));
+  print(parse_float("3.25"));
+  print(parse_int("  77  "));
+  if s == "hello, world" then
+    print("eq ok")
+  end;
+  if "abc" < "abd" then
+    print("lt ok")
+  end;
+  return 0
+end

@@ -1,0 +1,77 @@
+-- 通配符匹配：* 匹配任意串（可空），? 匹配单个字节
+module glob
+
+  export function glob_match(pat: string, s: string): bool
+    return at(pat, 0, s, 0);
+  end
+
+  function at(p: string, pi: int, s: string, si: int): bool
+    if pi >= #p then
+      return si >= #s;
+    end;
+    local c = char_at(p, pi);
+    if c == 42 then
+      local k = si;
+      while k <= #s do
+        if at(p, pi + 1, s, k) then
+          return true;
+        end;
+        k = k + 1;
+      end;
+      return false;
+    end;
+    if c == 63 then
+      if si >= #s then
+        return false;
+      end;
+      return at(p, pi + 1, s, si + 1);
+    end;
+    if si >= #s then
+      return false;
+    end;
+    if char_at(s, si) != c then
+      return false;
+    end;
+    return at(p, pi + 1, s, si + 1);
+  end
+
+  export function glob_match_any(pats: string[], s: string): bool
+    for i = 0, #pats - 1 do
+      if glob_match(pats[i], s) then
+        return true;
+      end;
+    end;
+    return false;
+  end
+
+  export function glob_filter(pats: string[], xs: string[]): string[]
+    local out: string[] = [];
+    for i = 0, #xs - 1 do
+      if glob_match_any(pats, xs[i]) then
+        push(out, xs[i]);
+      end;
+    end;
+    return out;
+  end
+
+  export function glob_has_wildcard(s: string): bool
+    for i = 0, #s - 1 do
+      local c = char_at(s, i);
+      if c == 42 or c == 63 then
+        return true;
+      end;
+    end;
+    return false;
+  end
+
+  export function glob_count_stars(s: string): int
+    local n = 0;
+    for i = 0, #s - 1 do
+      if char_at(s, i) == 42 then
+        n = n + 1;
+      end;
+    end;
+    return n;
+  end
+
+end

@@ -1,0 +1,1240 @@
+//! 静态类型检查（错误码 E3xxx）。
+//!
+//! 采用双向检查：注解、赋值目标、实参、return、数组/映射字面量元素都作为
+//! 期望类型向下传播，所以 `local f: float = 2`、空 `[]`、`map[string,int]{}`
+//! 这类需要上下文的写法才判得出来。
+//!
+//! 已知限制：AST 没有携带 token 位置，错误只能定位到「函数 + 语句描述」。
+//! 加 span 需要改 AST 与整个解析器，留作后续。
+
+use crate::ast::*;
+use std::collections::HashMap;
+
+#[derive(Debug, Clone)]
+pub struct CkError {
+    pub code: &'static str,
+    pub msg: String,
+    /// 语句级位置（表达式级的 token 位置 AST 里没有，这里给最近一条语句的行列）
+    pub pos: Option<crate::token::Pos>,
+}
+
+impl std::fmt::Display for CkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.pos {
+            Some(p) => write!(f, "{}:{}: error[{}]: {}", p.line, p.col, self.code, self.msg),
+            None => write!(f, "error[{}]: {}", self.code, self.msg),
+        }
+    }
+}
+
+type R<T> = Result<T, CkError>;
+
+/// 跨 FFI 边界受支持的 ABI 类型
+fn ffi_ok(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Int | Type::Int32 | Type::Int64 | Type::Float | Type::Bool | Type::Str | Type::Void
+    )
+}
+
+/// int32/int64 只是边界宽度标注，在语言内部一律当 int 用
+fn boundary_as_int(t: &Type) -> Type {
+    match t {
+        Type::Int32 | Type::Int64 => Type::Int,
+        _ => t.clone(),
+    }
+}
+
+fn err<T>(code: &'static str, msg: impl Into<String>) -> R<T> {
+    Err(CkError {
+        code,
+        msg: msg.into(),
+        pos: None,
+    })
+}
+
+pub fn ty_str(t: &Type) -> String {
+    match t {
+        Type::Int => "int".into(),
+        Type::Int32 => "int32".into(),
+        Type::Int64 => "int64".into(),
+        Type::Float => "float".into(),
+        Type::Bool => "bool".into(),
+        Type::Str => "string".into(),
+        Type::Void => "void".into(),
+        Type::Ptr(x) => format!("*{}", ty_str(x)),
+        Type::Array(x) => format!("{}[]", ty_str(x)),
+        Type::Map(k, v) => format!("map[{},{}]", ty_str(k), ty_str(v)),
+        Type::Chan(x) => format!("chan[{}]", ty_str(x)),
+        Type::Future(x) => format!("future[{}]", ty_str(x)),
+        Type::Shared(x) => format!("shared[{}]", ty_str(x)),
+        Type::Fn(a, r) => format!(
+            "fn({})->{}",
+            a.iter().map(ty_str).collect::<Vec<_>>().join(","),
+            ty_str(r)
+        ),
+        Type::Named(n) => n.clone(),
+    }
+}
+
+pub fn check(prog: &Program) -> Vec<CkError> {
+    let mut ck = Ck::new(prog);
+    ck.run();
+    ck.errors
+}
+
+struct Ck<'a> {
+    prog: &'a Program,
+    structs: HashMap<String, Vec<(String, Type)>>,
+    funcs: HashMap<String, (Vec<Type>, Type)>,
+    externs: HashMap<String, (Vec<Type>, Type)>,
+    scopes: Vec<HashMap<String, Type>>,
+    ret: Type,
+    loop_depth: usize,
+    pf_entry: Vec<usize>,
+    cur_pos: Option<crate::token::Pos>,
+    in_extern: bool,
+    fname: String,
+    errors: Vec<CkError>,
+}
+
+impl<'a> Ck<'a> {
+    fn new(prog: &'a Program) -> Self {
+        Ck {
+            prog,
+            structs: HashMap::new(),
+            funcs: HashMap::new(),
+            externs: HashMap::new(),
+            scopes: vec![HashMap::new()],
+            ret: Type::Void,
+            loop_depth: 0,
+            pf_entry: Vec::new(),
+            cur_pos: None,
+            in_extern: false,
+            fname: String::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn push_err(&mut self, e: CkError) {
+        let mut e = e;
+        if e.pos.is_none() {
+            e.pos = self.cur_pos;
+        }
+        if !self.fname.is_empty() {
+            e.msg = format!("函数 {}: {}", self.fname, e.msg);
+        }
+        self.errors.push(e);
+    }
+
+    // ---------- 作用域 ----------
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+    fn declare(&mut self, name: &str, ty: Type) {
+        self.scopes.last_mut().unwrap().insert(name.to_string(), ty);
+    }
+    /// 返回 (类型, 声明所在作用域层号)；层号越小越靠外
+    fn lookup_with_depth(&self, name: &str) -> Option<(Type, usize)> {
+        for (i, s) in self.scopes.iter().enumerate().rev() {
+            if let Some(t) = s.get(name) {
+                return Some((t.clone(), i));
+            }
+        }
+        None
+    }
+
+    fn lookup(&self, name: &str) -> Option<Type> {
+        for s in self.scopes.iter().rev() {
+            if let Some(t) = s.get(name) {
+                return Some(t.clone());
+            }
+        }
+        None
+    }
+
+    // ---------- 入口 ----------
+    fn run(&mut self) {
+        // 第一遍：收集顶层声明
+        for item in &self.prog.items {
+            match item {
+                Item::Struct(s) => {
+                    if self.structs.contains_key(&s.name) {
+                        self.errors.push(CkError {
+                            code: "E3001",
+                            msg: format!("结构体 {} 重复定义", s.name),
+                            pos: None,
+                        });
+                        continue;
+                    }
+                    let fields = s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
+                    self.structs.insert(s.name.clone(), fields);
+                }
+                Item::Func(f) => {
+                    if self.funcs.contains_key(&f.name) || self.externs.contains_key(&f.name) {
+                        self.errors.push(CkError {
+                            code: "E3001",
+                            msg: format!("函数 {} 重复定义", f.name),
+                            pos: None,
+                        });
+                        continue;
+                    }
+                    self.funcs.insert(
+                        f.name.clone(),
+                        (f.params.iter().map(|p| p.ty.clone()).collect(), f.ret.clone()),
+                    );
+                }
+                Item::Extern(e) => {
+                    if self.funcs.contains_key(&e.name) || self.externs.contains_key(&e.name) {
+                        self.errors.push(CkError {
+                            code: "E3001",
+                            msg: format!("外部函数 {} 与已有声明重名", e.name),
+                            pos: None,
+                        });
+                        continue;
+                    }
+                    self.externs.insert(
+                        e.name.clone(),
+                        (
+                            e.params.iter().map(|p| boundary_as_int(&p.ty)).collect(),
+                            boundary_as_int(&e.ret),
+                        ),
+                    );
+                }
+            }
+        }
+
+        // 第二遍：校验所有类型标注里的名字
+        let names: Vec<String> = self.structs.keys().cloned().collect();
+        for item in &self.prog.items {
+            match item {
+                Item::Struct(s) => {
+                    for f in &s.fields {
+                        self.check_type(&f.ty, &names, &format!("结构体 {} 字段 {}", s.name, f.name));
+                    }
+                }
+                Item::Func(f) => {
+                    for p in &f.params {
+                        self.check_type(&p.ty, &names, &format!("函数 {} 参数 {}", f.name, p.name));
+                    }
+                    self.check_type(&f.ret, &names, &format!("函数 {} 返回类型", f.name));
+                }
+                Item::Extern(e) => {
+                    self.in_extern = true;
+                    for p in &e.params {
+                        self.check_type(&p.ty, &names, &format!("extern {} 参数 {}", e.name, p.name));
+                        if !ffi_ok(&p.ty) {
+                            self.push_err(CkError {
+                                code: "E3018",
+                                msg: format!(
+                                    "extern {} 参数 {}: 跨 FFI 只支持 int/float/bool/string/void，实际 {}",
+                                    e.name,
+                                    p.name,
+                                    ty_str(&p.ty)
+                                ),
+                                pos: None,
+                            });
+                        }
+                    }
+                    self.check_type(&e.ret, &names, &format!("extern {} 返回类型", e.name));
+                    if !ffi_ok(&e.ret) {
+                        self.push_err(CkError {
+                            code: "E3018",
+                            msg: format!(
+                                "extern {} 返回类型: 跨 FFI 只支持 int/float/bool/string/void，实际 {}",
+                                e.name,
+                                ty_str(&e.ret)
+                            ),
+                            pos: None,
+                        });
+                    }
+                    self.in_extern = false;
+                }
+            }
+        }
+
+        // 第三遍：函数体
+        for item in &self.prog.items {
+            if let Item::Func(f) = item {
+                self.check_func(f);
+            }
+        }
+    }
+
+    fn check_type(&mut self, t: &Type, names: &[String], ctx: &str) {
+        // 边界宽度类型只在 extern 签名里合法
+        if !self.in_extern && matches!(t, Type::Int32 | Type::Int64) {
+            self.errors.push(CkError {
+                code: "E3019",
+                msg: format!(
+                    "{}: {} 只能出现在 extern 签名里（用于标注 C 侧整数宽度）",
+                    ctx,
+                    ty_str(t)
+                ),
+                pos: None,
+            });
+            return;
+        }
+        match t {
+            Type::Named(n) if !names.contains(n) => {
+                self.errors.push(CkError {
+                    code: "E3008",
+                    msg: format!("{}: 未知类型 {}", ctx, n),
+                    pos: None,
+                });
+            }
+            Type::Array(x) | Type::Ptr(x) | Type::Chan(x) | Type::Future(x) | Type::Shared(x) => {
+                self.check_type(x, names, ctx)
+            }
+            Type::Map(k, v) => {
+                self.check_type(k, names, ctx);
+                self.check_type(v, names, ctx);
+            }
+            Type::Fn(a, r) => {
+                for x in a {
+                    self.check_type(x, names, ctx);
+                }
+                self.check_type(r, names, ctx);
+            }
+            _ => {}
+        }
+    }
+
+    fn check_func(&mut self, f: &FuncDef) {
+        self.fname = f.name.clone();
+        self.ret = f.ret.clone();
+        self.loop_depth = 0;
+        self.scopes = vec![HashMap::new()];
+        for p in &f.params {
+            if p.ty == Type::Void {
+                self.push_err(CkError {
+                    code: "E3003",
+                    msg: format!("参数 {} 不能是 void", p.name),
+                    pos: None,
+                });
+            }
+            self.declare(&p.name, p.ty.clone());
+        }
+        if let Err(e) = self.check_block(&f.body) {
+            self.push_err(e);
+        }
+        self.fname.clear();
+    }
+
+    fn check_block(&mut self, b: &Block) -> R<()> {
+        self.push_scope();
+        for (i, s) in b.stats.iter().enumerate() {
+            self.cur_pos = b.poss.get(i).copied();
+            if let Err(e) = self.check_stat(s) {
+                self.push_err(e);
+            }
+        }
+        self.cur_pos = None;
+        self.pop_scope();
+        Ok(())
+    }
+
+    // ---------- 语句 ----------
+    fn check_stat(&mut self, s: &Stat) -> R<()> {
+        match s {
+            Stat::Local { binds, init } => {
+                if !init.is_empty() && init.len() != binds.len() {
+                    return err(
+                        "E3004",
+                        format!("声明 {} 个变量但有 {} 个初始值", binds.len(), init.len()),
+                    );
+                }
+                for (i, b) in binds.iter().enumerate() {
+                    // int32/int64 是 extern 专用标注，本地变量先用它就必须报清楚
+                    if let Some(w) = &b.ty {
+                        if matches!(w, Type::Int32 | Type::Int64) {
+                            self.push_err(CkError {
+                                code: "E3019",
+                                msg: format!(
+                                    "局部变量 {}: {} 只能出现在 extern 签名里",
+                                    b.name,
+                                    ty_str(w)
+                                ),
+                                pos: None,
+                            });
+                            continue;
+                        }
+                    }
+                    let ty = if !init.is_empty() {
+                        let t = self.check_exp(&init[i], b.ty.as_ref())?;
+                        match &b.ty {
+                            Some(w) if !self.assignable(w, &t) => {
+                                return err(
+                                    "E3003",
+                                    format!(
+                                        "{} 声明为 {}，初始值是 {}",
+                                        b.name,
+                                        ty_str(w),
+                                        ty_str(&t)
+                                    ),
+                                )
+                            }
+                            Some(w) => w.clone(),
+                            None => t,
+                        }
+                    } else {
+                        match &b.ty {
+                            Some(t) => t.clone(),
+                            None => {
+                                return err(
+                                    "E3012",
+                                    format!("{} 既没有类型标注也没有初始值，无法推断类型", b.name),
+                                )
+                            }
+                        }
+                    };
+                    if ty == Type::Void {
+                        return err("E3003", format!("{} 不能声明为 void", b.name));
+                    }
+                    if self.scopes.last().unwrap().contains_key(&b.name) {
+                        return err("E3016", format!("同一作用域内 {} 重复声明", b.name));
+                    }
+                    self.declare(&b.name, ty);
+                }
+                Ok(())
+            }
+            Stat::Assign { target, value } => {
+                // parfor 体内写外层变量：两个后端语义会分叉（原生是隔离拷贝），直接禁掉
+                if let Some(&entry) = self.pf_entry.last() {
+                    if let Some((_, d)) = self.lookup_with_depth(&target.base) {
+                        if d < entry {
+                            return err(
+                                "E3017",
+                                format!(
+                                    "parfor 体内不能改外层变量 {}（跨线程只能走 shared/chan）",
+                                    target.base
+                                ),
+                            );
+                        }
+                    }
+                }
+                let want = self.lvalue_type(target)?;
+                let got = self.check_exp(value, Some(&want))?;
+                if !self.assignable(&want, &got) {
+                    return err(
+                        "E3003",
+                        format!("赋值目标类型 {}，右侧是 {}", ty_str(&want), ty_str(&got)),
+                    );
+                }
+                Ok(())
+            }
+            Stat::Call(e) => {
+                self.check_exp(e, None)?;
+                Ok(())
+            }
+            Stat::If { arms, els } => {
+                for (c, b) in arms {
+                    let t = self.check_exp(c, Some(&Type::Bool))?;
+                    if t != Type::Bool {
+                        return err("E3009", format!("if 条件必须是 bool，实际 {}", ty_str(&t)));
+                    }
+                    self.check_block(b)?;
+                }
+                if let Some(b) = els {
+                    self.check_block(b)?;
+                }
+                Ok(())
+            }
+            Stat::While { cond, body } => {
+                let t = self.check_exp(cond, Some(&Type::Bool))?;
+                if t != Type::Bool {
+                    return err("E3009", format!("while 条件必须是 bool，实际 {}", ty_str(&t)));
+                }
+                self.loop_depth += 1;
+                self.check_block(body)?;
+                self.loop_depth -= 1;
+                Ok(())
+            }
+            Stat::ForNum {
+                var,
+                lo,
+                hi,
+                step,
+                body,
+                parallel,
+            } => {
+                for (e, what) in [(lo, "起点"), (hi, "终点")] {
+                    let t = self.check_exp(e, Some(&Type::Int))?;
+                    if !self.assignable(&Type::Int, &t) {
+                        return err(
+                            "E3003",
+                            format!("for 的{}必须是 int，实际 {}", what, ty_str(&t)),
+                        );
+                    }
+                }
+                if let Some(e) = step {
+                    let t = self.check_exp(e, Some(&Type::Int))?;
+                    if !self.assignable(&Type::Int, &t) {
+                        return err("E3003", format!("for 的步长必须是 int，实际 {}", ty_str(&t)));
+                    }
+                }
+                self.push_scope();
+                self.declare(var, Type::Int);
+                // parfor 体内禁止写外层变量：原生后端是隔离拷贝，改不到外层；
+                // 若允许，顺序执行的自举版就会产生不同结果。
+                if *parallel {
+                    self.pf_entry.push(self.scopes.len());
+                }
+                self.loop_depth += 1;
+                self.check_block(body)?;
+                self.loop_depth -= 1;
+                if *parallel {
+                    self.pf_entry.pop();
+                }
+                self.pop_scope();
+                Ok(())
+            }
+            Stat::ForIn { vars, iter, body } => {
+                let it = self.check_exp(iter, None)?;
+                let (k, v) = match &it {
+                    Type::Array(x) => (Type::Int, (**x).clone()),
+                    Type::Map(a, b) => ((**a).clone(), (**b).clone()),
+                    Type::Str => (Type::Int, Type::Str),
+                    other => {
+                        return err(
+                            "E3007",
+                            format!("for..in 不能遍历 {}（需要数组或映射）", ty_str(other)),
+                        )
+                    }
+                };
+                self.push_scope();
+                match vars.len() {
+                    1 => self.declare(&vars[0], v),
+                    2 => {
+                        self.declare(&vars[0], k);
+                        self.declare(&vars[1], v);
+                    }
+                    n => return err("E3004", format!("for..in 最多两个变量，给了 {}", n)),
+                }
+                self.loop_depth += 1;
+                self.check_block(body)?;
+                self.loop_depth -= 1;
+                self.pop_scope();
+                Ok(())
+            }
+            Stat::Return(e) => {
+                let want = self.ret.clone();
+                match e {
+                    None => {
+                        if want != Type::Void {
+                            return err(
+                                "E3011",
+                                format!("函数返回 {}，但这里 return 没有值", ty_str(&want)),
+                            );
+                        }
+                    }
+                    Some(e) => {
+                        if want == Type::Void {
+                            return err("E3011", "void 函数不能返回值".to_string());
+                        }
+                        let t = self.check_exp(e, Some(&want))?;
+                        if !self.assignable(&want, &t) {
+                            return err(
+                                "E3011",
+                                format!("返回类型 {}，实际 {}", ty_str(&want), ty_str(&t)),
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Stat::Break | Stat::Continue => {
+                if self.loop_depth == 0 {
+                    return err("E3010", "break/continue 只能出现在循环里".to_string());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn lvalue_type(&mut self, lv: &LValue) -> R<Type> {
+        let mut cur = match self.lookup(&lv.base) {
+            Some(t) => t,
+            None => return err("E3002", format!("未定义的名字 {}", lv.base)),
+        };
+        for seg in &lv.path {
+            match seg {
+                PathSeg::Index(e) => {
+                    cur = match cur {
+                        Type::Array(x) => {
+                            self.check_index_ty(&Type::Int, e, "数组")?;
+                            (*x).clone()
+                        }
+                        Type::Map(k, v) => {
+                            self.check_index_ty(&k, e, "映射")?;
+                            (*v).clone()
+                        }
+                        Type::Str => return err("E3007", "string 不可修改".to_string()),
+                        other => {
+                            return err(
+                                "E3007",
+                                format!("{} 不能用下标访问", ty_str(&other)),
+                            )
+                        }
+                    };
+                }
+                PathSeg::Field(n) => {
+                    cur = match cur {
+                        Type::Named(s) => {
+                            let fields = self.structs.get(&s).cloned().unwrap_or_default();
+                            match fields.iter().find(|(f, _)| f == n) {
+                                Some((_, t)) => t.clone(),
+                                None => {
+                                    return err("E3006", format!("{} 没有字段 {}", s, n));
+                                }
+                            }
+                        }
+                        other => {
+                            return err(
+                                "E3006",
+                                format!("{} 不是结构体，没有字段 {}", ty_str(&other), n),
+                            )
+                        }
+                    };
+                }
+            }
+        }
+        Ok(cur)
+    }
+
+    fn assignable(&self, want: &Type, got: &Type) -> bool {
+        if want == got {
+            return true;
+        }
+        matches!((want, got), (Type::Float, Type::Int))
+    }
+
+    // ---------- 表达式 ----------
+    fn check_exp(&mut self, e: &Exp, want: Option<&Type>) -> R<Type> {
+        match e {
+            Exp::Closure { params, ret, body } => {
+                self.push_scope();
+                let mut ptys = Vec::new();
+                for p in params {
+                    self.declare(&p.name, p.ty.clone());
+                    ptys.push(p.ty.clone());
+                }
+                let saved_ret = self.ret.clone();
+                let saved_loop = self.loop_depth;
+                self.ret = ret.clone();
+                self.loop_depth = 0;
+                let r = self.check_block(body);
+                self.ret = saved_ret;
+                self.loop_depth = saved_loop;
+                self.pop_scope();
+                r?;
+                Ok(Type::Fn(ptys, Box::new(ret.clone())))
+            }
+            Exp::Int(_) => Ok(match want {
+                Some(Type::Float) => Type::Float,
+                _ => Type::Int,
+            }),
+            Exp::Float(_) => Ok(Type::Float),
+            Exp::Str(_) => Ok(Type::Str),
+            Exp::Bool(_) => Ok(Type::Bool),
+            Exp::Name(n) => match self.lookup(n) {
+                Some(t) => Ok(t),
+                None => {
+                    if self.funcs.contains_key(n) || self.externs.contains_key(n) {
+                        err("E3005", format!("函数 {} 不能当作值使用（本语言没有函数值）", n))
+                    } else {
+                        err("E3002", format!("未定义的名字 {}", n))
+                    }
+                }
+            },
+            Exp::Unary(op, x) => match op {
+                UnOp::Not => {
+                    let t = self.check_exp(x, Some(&Type::Bool))?;
+                    if t != Type::Bool {
+                        return err("E3003", format!("not 需要 bool，实际 {}", ty_str(&t)));
+                    }
+                    Ok(Type::Bool)
+                }
+                UnOp::Neg => {
+                    let t = self.check_exp(x, None)?;
+                    match t {
+                        Type::Int => Ok(Type::Int),
+                        Type::Float => Ok(Type::Float),
+                        other => err("E3003", format!("取负需要数值，实际 {}", ty_str(&other))),
+                    }
+                }
+                UnOp::Len => {
+                    let t = self.check_exp(x, None)?;
+                    match t {
+                        Type::Array(_) | Type::Map(_, _) | Type::Str => Ok(Type::Int),
+                        other => err("E3003", format!("# 不能用于 {}", ty_str(&other))),
+                    }
+                }
+            },
+            Exp::Binary(op, a, b) => self.check_binary(*op, a, b, want),
+            Exp::Call(callee, args) => self.check_call(callee, args),
+            Exp::Index(a, i) => {
+                let t = self.check_exp(a, None)?;
+                match t {
+                    Type::Array(x) => {
+                        self.check_index_ty(&Type::Int, i, "数组")?;
+                        Ok(*x)
+                    }
+                    Type::Map(k, v) => {
+                        self.check_index_ty(&k, i, "映射")?;
+                        Ok(*v)
+                    }
+                    Type::Str => {
+                        self.check_index_ty(&Type::Int, i, "string")?;
+                        Ok(Type::Int)
+                    }
+                    other => err("E3007", format!("{} 不能用下标访问", ty_str(&other))),
+                }
+            }
+            Exp::Field(a, n) => {
+                let t = self.check_exp(a, None)?;
+                match t {
+                    Type::Named(s) => {
+                        let fields = self.structs.get(&s).cloned().unwrap_or_default();
+                        match fields.iter().find(|(f, _)| f == n) {
+                            Some((_, t)) => Ok(t.clone()),
+                            None => err("E3006", format!("{} 没有字段 {}", s, n)),
+                        }
+                    }
+                    other => err(
+                        "E3006",
+                        format!("{} 没有字段 {}（只有结构体有字段）", ty_str(&other), n),
+                    ),
+                }
+            }
+            Exp::ArrayLit(items) => {
+                let elem_want = match want {
+                    Some(Type::Array(x)) => Some((**x).clone()),
+                    _ => None,
+                };
+                let mut elem: Option<Type> = elem_want.clone();
+                for it in items {
+                    let t = self.check_exp(it, elem.as_ref())?;
+                    elem = Some(match elem {
+                        None => t,
+                        Some(e) => self.unify(&e, &t)?,
+                    });
+                }
+                match elem {
+                    Some(t) => Ok(Type::Array(Box::new(t))),
+                    None => match elem_want {
+                        Some(t) => Ok(Type::Array(Box::new(t))),
+                        None => err("E3015", "空数组 [] 需要期望类型才能确定元素类型".to_string()),
+                    },
+                }
+            }
+            Exp::MapLit(entries) => {
+                let (kw, vw) = match want {
+                    Some(Type::Map(k, v)) => (Some((**k).clone()), Some((**v).clone())),
+                    _ => (None, None),
+                };
+                let mut kt = kw.clone();
+                let mut vt = vw.clone();
+                for en in entries {
+                    let t = match &en.key {
+                        MapKey::Name(_) => Type::Str,
+                        MapKey::Expr(e) => self.check_exp(e, kt.as_ref())?,
+                    };
+                    kt = Some(match kt {
+                        None => t,
+                        Some(k0) => self.unify(&k0, &t)?,
+                    });
+                    let v = self.check_exp(&en.val, vt.as_ref())?;
+                    vt = Some(match vt {
+                        None => v,
+                        Some(v0) => self.unify(&v0, &v)?,
+                    });
+                }
+                match (kt, vt) {
+                    (Some(k), Some(v)) => Ok(Type::Map(Box::new(k), Box::new(v))),
+                    _ => err("E3015", "空映射 {} 需要期望类型才能确定类型".to_string()),
+                }
+            }
+            Exp::StructLit(name, given) => {
+                let fields = match self.structs.get(name) {
+                    Some(f) => f.clone(),
+                    None => return err("E3008", format!("未知结构体 {}", name)),
+                };
+                for (fname, fexp) in given {
+                    let ft = match fields.iter().find(|(f, _)| f == fname) {
+                        Some((_, t)) => t.clone(),
+                        None => return err("E3006", format!("{} 没有字段 {}", name, fname)),
+                    };
+                    let t = self.check_exp(fexp, Some(&ft))?;
+                    if !self.assignable(&ft, &t) {
+                        return err(
+                            "E3003",
+                            format!("字段 {} 类型 {}，实际 {}", fname, ty_str(&ft), ty_str(&t)),
+                        );
+                    }
+                }
+                Ok(Type::Named(name.clone()))
+            }
+            Exp::Spawn(name, args) => {
+                let sig = match self.funcs.get(name) {
+                    Some(s) => s.clone(),
+                    None => {
+                        return err(
+                            "E3013",
+                            format!("spawn 只能作用于顶层函数，{} 不是", name),
+                        )
+                    }
+                };
+                self.check_args(name, &sig.0, args)?;
+                Ok(Type::Future(Box::new(sig.1)))
+            }
+            Exp::ChanCtor(elem, cap) => {
+                let t = self.check_exp(cap, Some(&Type::Int))?;
+                if !self.assignable(&Type::Int, &t) {
+                    return err("E3003", format!("chan 容量必须是 int，实际 {}", ty_str(&t)));
+                }
+                if *elem == Type::Void {
+                    return err("E3003", "chan 不能装 void".to_string());
+                }
+                Ok(Type::Chan(Box::new(elem.clone())))
+            }
+            Exp::SharedCtor(elem, init) => {
+                match *elem {
+                    Type::Int | Type::Bool => {}
+                    _ => {
+                        return err(
+                            "E3003",
+                            format!("shared 只支持 int / bool，实际 {}", ty_str(elem)),
+                        )
+                    }
+                }
+                let t = self.check_exp(init, Some(elem))?;
+                if !self.assignable(elem, &t) {
+                    return err(
+                        "E3003",
+                        format!("shared 初值类型 {}，实际 {}", ty_str(elem), ty_str(&t)),
+                    );
+                }
+                Ok(Type::Shared(Box::new(elem.clone())))
+            }
+        }
+    }
+
+    fn check_index_ty(&mut self, want: &Type, e: &Exp, what: &str) -> R<()> {
+        let t = self.check_exp(e, Some(want))?;
+        if !self.assignable(want, &t) {
+            return err(
+                "E3007",
+                format!("{} 的下标应为 {}，实际 {}", what, ty_str(want), ty_str(&t)),
+            );
+        }
+        Ok(())
+    }
+
+    fn unify(&self, a: &Type, b: &Type) -> R<Type> {
+        if a == b {
+            return Ok(a.clone());
+        }
+        match (a, b) {
+            (Type::Float, Type::Int) | (Type::Int, Type::Float) => Ok(Type::Float),
+            _ => err(
+                "E3003",
+                format!("类型不一致：{} 与 {}", ty_str(a), ty_str(b)),
+            ),
+        }
+    }
+
+    fn check_binary(&mut self, op: BinOp, a: &Exp, b: &Exp, want: Option<&Type>) -> R<Type> {
+        match op {
+            BinOp::And | BinOp::Or => {
+                for x in [a, b] {
+                    let t = self.check_exp(x, Some(&Type::Bool))?;
+                    if t != Type::Bool {
+                        return err(
+                            "E3003",
+                            format!("逻辑运算需要 bool，实际 {}", ty_str(&t)),
+                        );
+                    }
+                }
+                Ok(Type::Bool)
+            }
+            BinOp::Eq | BinOp::Ne => {
+                let ta = self.check_exp(a, None)?;
+                let tb = self.check_exp(b, Some(&ta))?;
+                if !self.assignable(&ta, &tb) && !self.assignable(&tb, &ta) {
+                    return err(
+                        "E3003",
+                        format!("{} 与 {} 不能比较", ty_str(&ta), ty_str(&tb)),
+                    );
+                }
+                Ok(Type::Bool)
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let ta = self.check_exp(a, None)?;
+                let tb = self.check_exp(b, Some(&ta))?;
+                for t in [&ta, &tb] {
+                    if !matches!(t, Type::Int | Type::Float | Type::Str) {
+                        return err("E3003", format!("{} 不能比较大小", ty_str(t)));
+                    }
+                }
+                Ok(Type::Bool)
+            }
+            BinOp::Cat => {
+                for x in [a, b] {
+                    let t = self.check_exp(x, None)?;
+                    if matches!(t, Type::Void | Type::Ptr(_) | Type::Fn(_, _)) {
+                        return err("E3003", format!("{} 不能拼接", ty_str(&t)));
+                    }
+                }
+                Ok(Type::Str)
+            }
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                let hint = match want {
+                    Some(t @ (Type::Int | Type::Float)) => Some(t.clone()),
+                    _ => None,
+                };
+                let ta = self.check_exp(a, hint.as_ref())?;
+                let tb = self.check_exp(b, Some(&ta))?;
+                let num = |t: &Type| matches!(t, Type::Int | Type::Float);
+                if !num(&ta) || !num(&tb) {
+                    return err(
+                        "E3003",
+                        format!("算术运算需要数值，实际 {} 与 {}", ty_str(&ta), ty_str(&tb)),
+                    );
+                }
+                if op == BinOp::Mod && (ta == Type::Float || tb == Type::Float) {
+                    return err("E3003", "% 只支持 int".to_string());
+                }
+                self.unify(&ta, &tb)
+            }
+        }
+    }
+
+    fn check_args(&mut self, name: &str, params: &[Type], args: &[Exp]) -> R<()> {
+        if params.len() != args.len() {
+            return err(
+                "E3004",
+                format!(
+                    "{} 需要 {} 个实参，给了 {} 个",
+                    name,
+                    params.len(),
+                    args.len()
+                ),
+            );
+        }
+        for (i, (p, a)) in params.iter().zip(args).enumerate() {
+            let t = self.check_exp(a, Some(p))?;
+            if !self.assignable(p, &t) {
+                return err(
+                    "E3003",
+                    format!(
+                        "{} 第 {} 个实参应为 {}，实际 {}",
+                        name,
+                        i + 1,
+                        ty_str(p),
+                        ty_str(&t)
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_call(&mut self, callee: &Exp, args: &[Exp]) -> R<Type> {
+        if let Exp::Name(n) = callee {
+            // 内建
+            if let Some(r) = self.check_builtin(n, args)? {
+                return Ok(r);
+            }
+            if let Some(sig) = self.funcs.get(n).cloned() {
+                self.check_args(n, &sig.0, args)?;
+                return Ok(sig.1);
+            }
+            if let Some(sig) = self.externs.get(n).cloned() {
+                self.check_args(n, &sig.0, args)?;
+                return Ok(sig.1);
+            }
+            if let Some(Type::Fn(ps, r)) = self.lookup(n) {
+                if ps.len() != args.len() {
+                    return err(
+                        "E3005",
+                        format!("{} 需要 {} 个参数，实际 {}", n, ps.len(), args.len()),
+                    );
+                }
+                for (i, (a, p)) in args.iter().zip(ps.iter()).enumerate() {
+                    let t = self.check_exp(a, Some(p))?;
+                    if !self.assignable(p, &t) {
+                        return err(
+                            "E3005",
+                            format!("{} 第 {} 个参数应为 {}，实际 {}", n, i + 1, ty_str(p), ty_str(&t)),
+                        );
+                    }
+                }
+                return Ok(*r);
+            }
+            if self.lookup(n).is_some() {
+                return err("E3005", format!("{} 不是函数", n));
+            }
+            return err("E3002", format!("未定义的函数 {}", n));
+        }
+
+        // 方法调用
+        if let Exp::Field(recv, m) = callee {
+            let rt = self.check_exp(recv, None)?;
+            return self.check_method(&rt, m, args);
+        }
+
+        let t = self.check_exp(callee, None)?;
+        // 数组元素/字段里的闭包：`fs[0](...)`
+        if let Type::Fn(ps, r) = &t {
+            if ps.len() != args.len() {
+                return err(
+                    "E3005",
+                    format!("{} 需要 {} 个参数，实际 {}", ty_str(&t), ps.len(), args.len()),
+                );
+            }
+            for (i, (a, p)) in args.iter().zip(ps.iter()).enumerate() {
+                let at = self.check_exp(a, Some(p))?;
+                if !self.assignable(p, &at) {
+                    return err(
+                        "E3005",
+                        format!(
+                            "第 {} 个参数应为 {}，实际 {}",
+                            i + 1,
+                            ty_str(p),
+                            ty_str(&at)
+                        ),
+                    );
+                }
+            }
+            return Ok((**r).clone());
+        }
+        err("E3005", format!("{} 不可调用", ty_str(&t)))
+    }
+
+    fn check_method(&mut self, rt: &Type, m: &str, args: &[Exp]) -> R<Type> {
+        match (rt, m) {
+            (Type::Chan(elem), "send") => {
+                self.arity(m, 1, args.len())?;
+                let t = self.check_exp(&args[0], Some(elem))?;
+                if !self.assignable(elem, &t) {
+                    return err(
+                        "E3003",
+                        format!("send 需要 {}，实际 {}", ty_str(elem), ty_str(&t)),
+                    );
+                }
+                Ok(Type::Void)
+            }
+            (Type::Chan(elem), "recv") => {
+                self.arity(m, 0, args.len())?;
+                Ok((**elem).clone())
+            }
+            (Type::Chan(_), "close") => {
+                self.arity(m, 0, args.len())?;
+                Ok(Type::Void)
+            }
+            (Type::Chan(_), "is_closed") => {
+                self.arity(m, 0, args.len())?;
+                Ok(Type::Bool)
+            }
+            (Type::Chan(_), "len") => {
+                self.arity(m, 0, args.len())?;
+                Ok(Type::Int)
+            }
+            (Type::Future(t), "get") => {
+                self.arity(m, 0, args.len())?;
+                Ok((**t).clone())
+            }
+            (Type::Shared(t), "load") => {
+                self.arity(m, 0, args.len())?;
+                Ok((**t).clone())
+            }
+            (Type::Shared(t), "store") => {
+                self.arity(m, 1, args.len())?;
+                let a = self.check_exp(&args[0], Some(t))?;
+                if !self.assignable(t, &a) {
+                    return err(
+                        "E3003",
+                        format!("store 需要 {}，实际 {}", ty_str(t), ty_str(&a)),
+                    );
+                }
+                Ok(Type::Void)
+            }
+            (Type::Shared(t), "fetch_add") => {
+                if **t != Type::Int {
+                    return err("E3014", "fetch_add 只存在于 shared[int]".to_string());
+                }
+                self.arity(m, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Int))?;
+                Ok(Type::Int)
+            }
+            (Type::Shared(t), "compare_exchange") => {
+                if !matches!(**t, Type::Int | Type::Bool) {
+                    return err("E3014", "compare_exchange 只支持 int / bool".to_string());
+                }
+                self.arity(m, 2, args.len())?;
+                self.check_exp(&args[0], Some(t))?;
+                self.check_exp(&args[1], Some(t))?;
+                Ok(Type::Bool)
+            }
+            (other, m) => err(
+                "E3014",
+                format!("{} 没有方法 {}", ty_str(other), m),
+            ),
+        }
+    }
+
+    fn arity(&self, m: &str, want: usize, got: usize) -> R<()> {
+        if want == got {
+            Ok(())
+        } else {
+            err(
+                "E3004",
+                format!("{}() 需要 {} 个实参，给了 {}", m, want, got),
+            )
+        }
+    }
+
+    /// 返回 Some(ret) 表示这是内建函数；None 表示不是内建
+    fn check_builtin(&mut self, n: &str, args: &[Exp]) -> R<Option<Type>> {
+        let any = |ck: &mut Ck, a: &Exp| ck.check_exp(a, None);
+        match n {
+            "print" => {
+                for a in args {
+                    any(self, a)?;
+                }
+                Ok(Some(Type::Void))
+            }
+            "to_string" => {
+                self.arity(n, 1, args.len())?;
+                any(self, &args[0])?;
+                Ok(Some(Type::Str))
+            }
+            "len" => {
+                self.arity(n, 1, args.len())?;
+                let t = any(self, &args[0])?;
+                match t {
+                    Type::Array(_) | Type::Map(_, _) | Type::Str => Ok(Some(Type::Int)),
+                    Type::Chan(_) => Ok(Some(Type::Int)),
+                    other => err("E3003", format!("len 不能用于 {}", ty_str(&other))),
+                }
+            }
+            "push" => {
+                self.arity(n, 2, args.len())?;
+                let t = any(self, &args[0])?;
+                match t {
+                    Type::Array(x) => {
+                        let v = self.check_exp(&args[1], Some(&x))?;
+                        if !self.assignable(&x, &v) {
+                            return err(
+                                "E3003",
+                                format!("push 需要 {}，实际 {}", ty_str(&x), ty_str(&v)),
+                            );
+                        }
+                        Ok(Some(Type::Void))
+                    }
+                    other => err("E3003", format!("push 需要数组，实际 {}", ty_str(&other))),
+                }
+            }
+            "substr" => {
+                self.arity(n, 3, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                self.check_exp(&args[1], Some(&Type::Int))?;
+                self.check_exp(&args[2], Some(&Type::Int))?;
+                Ok(Some(Type::Str))
+            }
+            "find" => {
+                self.arity(n, 2, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                self.check_exp(&args[1], Some(&Type::Str))?;
+                Ok(Some(Type::Int))
+            }
+            "char_at" => {
+                self.arity(n, 2, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                self.check_exp(&args[1], Some(&Type::Int))?;
+                Ok(Some(Type::Int))
+            }
+            "ord" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Int))
+            }
+            "chr" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Int))?;
+                Ok(Some(Type::Str))
+            }
+            "parse_int" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Int))
+            }
+            "parse_float" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Float))
+            }
+            "error" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Void))
+            }
+            "read_file" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Str))
+            }
+            "write_file" => {
+                self.arity(n, 2, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                self.check_exp(&args[1], Some(&Type::Str))?;
+                Ok(Some(Type::Void))
+            }
+            "run" | "exec" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Str))
+            }
+            "get_args" => {
+                self.arity(n, 0, args.len())?;
+                Ok(Some(Type::Array(Box::new(Type::Str))))
+            }
+            "env" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Str))
+            }
+            "exit" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Int))?;
+                Ok(Some(Type::Void))
+            }
+            "cpu_count" => {
+                self.arity(n, 0, args.len())?;
+                Ok(Some(Type::Int))
+            }
+            "set_error" => {
+                self.arity(n, 1, args.len())?;
+                self.check_exp(&args[0], Some(&Type::Str))?;
+                Ok(Some(Type::Void))
+            }
+            "clear_error" => {
+                self.arity(n, 0, args.len())?;
+                Ok(Some(Type::Void))
+            }
+            "last_error" => {
+                self.arity(n, 0, args.len())?;
+                Ok(Some(Type::Str))
+            }
+            "has_error" => {
+                self.arity(n, 0, args.len())?;
+                Ok(Some(Type::Int))
+            }
+            _ => Ok(None),
+        }
+    }
+}

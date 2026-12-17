@@ -1,0 +1,35 @@
+extern fn clock(): int64
+
+function main(): int
+  local n = 192;
+  local nn = n * n;
+  local a: float[] = [];
+  local b: float[] = [];
+  local c: float[] = [];
+  local i = 0;
+  while i < nn do
+    push(a, (i * 37) % 1000);
+    push(b, (i * 91) % 1000);
+    push(c, 0.0);
+    i = i + 1
+  end;
+  local t0 = clock();
+  for r = 0, n - 1 do
+    for col = 0, n - 1 do
+      local acc = 0.0;
+      for k = 0, n - 1 do
+        acc = acc + a[r * n + k] * b[k * n + col]
+      end;
+      c[r * n + col] = acc
+    end
+  end;
+  local tot = 0.0;
+  i = 0;
+  while i < nn do
+    tot = tot + c[i];
+    i = i + 1
+  end;
+  local t1 = clock();
+  print(tot, (t1 - t0) / 1000.0);
+  return 0
+end

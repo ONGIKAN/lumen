@@ -1,0 +1,28 @@
+extern fn clock(): int64
+
+function main(): int
+  local n = 1000000;
+  local ks = 2000;
+  local m: map[int, int] = {};
+  local i = 0;
+  while i < ks do
+    m[i] = 0;
+    i = i + 1
+  end;
+  local t0 = clock();
+  i = 0;
+  while i < n do
+    local k = i % ks;
+    m[k] = m[k] + 1;
+    i = i + 1
+  end;
+  local s = 0;
+  i = 0;
+  while i < ks do
+    s = s + m[i];
+    i = i + 1
+  end;
+  local t1 = clock();
+  print(s, (t1 - t0) / 1000.0);
+  return 0
+end

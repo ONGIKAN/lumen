@@ -1,0 +1,9 @@
+# 压测工程：一个"文本工具箱"多模块项目
+# 用途：量编译时间、增量命中率、接口变更的传播半径
+[package]
+name = "tbox"
+version = "0.1.0"
+
+[build]
+entry = "src/main.lm"
+out = "tbox"

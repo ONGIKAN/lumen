@@ -1,0 +1,7 @@
+-- 越界：先正常打印一项，再触发下标越界（两套后端文案必须一致）
+function main(): int
+  local a: int[] = [1, 2, 3];
+  print(a[1]);
+  print(a[5]);
+  return 0
+end

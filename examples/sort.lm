@@ -1,0 +1,22 @@
+-- 冒泡排序 + 数组原地修改
+function bubble(a: int[]): void
+  local n = #a;
+  for i = 0, n - 2 do
+    for j = 0, n - 2 - i do
+      if a[j] > a[j + 1] then
+        local t = a[j];
+        a[j] = a[j + 1];
+        a[j + 1] = t
+      end
+    end
+  end
+end
+
+function main(): int
+  local a: int[] = [5, 3, 9, 1, 7, 2, 8];
+  bubble(a);
+  for i = 0, #a - 1 do
+    print(a[i])
+  end;
+  return 0
+end

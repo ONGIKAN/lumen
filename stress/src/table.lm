@@ -1,0 +1,135 @@
+-- 表格渲染：按列求宽、对齐、边框
+module table
+
+  export function tb_render(headers: string[], rows: string[][], align_right: bool[]): string
+    local ncol = #headers;
+    local w: int[] = [];
+    for c = 0, ncol - 1 do
+      push(w, #headers[c]);
+    end;
+    for r = 0, #rows - 1 do
+      for c = 0, ncol - 1 do
+        if c < #rows[r] and #rows[r][c] > w[c] then
+          w[c] = #rows[r][c];
+        end;
+      end;
+    end;
+    local out = border(w) .. "\n";
+    out = out .. line_of(headers, w, align_right, true) .. "\n";
+    out = out .. border(w) .. "\n";
+    for r = 0, #rows - 1 do
+      out = out .. line_of(rows[r], w, align_right, false) .. "\n";
+    end;
+    out = out .. border(w);
+    return out;
+  end
+
+  function border(w: int[]): string
+    local out = "+";
+    for c = 0, #w - 1 do
+      for k = 0, w[c] + 1 do
+        out = out .. "-";
+      end;
+      out = out .. "+";
+    end;
+    return out;
+  end
+
+  function line_of(cells: string[], w: int[], align_right: bool[], head: bool): string
+    local out = "|";
+    for c = 0, #w - 1 do
+      local s = "";
+      if c < #cells then
+        s = cells[c];
+      end;
+      local pad = w[c] - #s;
+      local right = false;
+      if c < #align_right then
+        right = align_right[c];
+      end;
+      out = out .. " ";
+      if right and not head then
+        out = out .. spaces(pad) .. s;
+      else
+        out = out .. s .. spaces(pad);
+      end;
+      out = out .. " |";
+    end;
+    return out;
+  end
+
+  function spaces(n: int): string
+    local out = "";
+    for i = 0, n - 1 do
+      out = out .. " ";
+    end;
+    return out;
+  end
+
+  export function tb_tsv(headers: string[], rows: string[][]): string
+    local out = join_row(headers) .. "\n";
+    for r = 0, #rows - 1 do
+      out = out .. join_row(rows[r]) .. "\n";
+    end;
+    return out;
+  end
+
+  function join_row(cells: string[]): string
+    local out = "";
+    for c = 0, #cells - 1 do
+      if c > 0 then
+        out = out .. "\t";
+      end;
+      out = out .. cells[c];
+    end;
+    return out;
+  end
+
+  -- 从 CSV 行生成表格，第 0 行当表头，其余列按数字与否决定对齐
+  export function tb_from_csv(rows: string[][]): string
+    if #rows == 0 then
+      return "";
+    end;
+    local head = rows[0];
+    local body: string[][] = [];
+    for r = 1, #rows - 1 do
+      push(body, rows[r]);
+    end;
+    local right: bool[] = [];
+    for c = 0, #head - 1 do
+      push(right, looks_numeric(body, c));
+    end;
+    return tb_render(head, body, right);
+  end
+
+  function looks_numeric(rows: string[][], c: int): bool
+    local seen = 0;
+    for r = 0, #rows - 1 do
+      if c < #rows[r] and #rows[r][c] > 0 then
+        if not is_num(rows[r][c]) then
+          return false;
+        end;
+        seen = seen + 1;
+      end;
+    end;
+    return seen > 0;
+  end
+
+  function is_num(s: string): bool
+    if #s == 0 then
+      return false;
+    end;
+    local start = 0;
+    if char_at(s, 0) == 45 then
+      start = 1;
+    end;
+    for i = start, #s - 1 do
+      local c = char_at(s, i);
+      if c < 48 or c > 57 then
+        return false;
+      end;
+    end;
+    return true;
+  end
+
+end

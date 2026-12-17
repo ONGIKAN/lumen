@@ -1,0 +1,15 @@
+-- expect: accept
+-- covers: module 块 + export function
+
+module mathx
+  function helper(x: int): int
+    return x + 1
+  end
+  export function twice(x: int): int
+    return helper(x) * 2
+  end
+end
+
+function main(): int
+  return twice(1)
+end

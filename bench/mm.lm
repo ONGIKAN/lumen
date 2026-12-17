@@ -1,0 +1,42 @@
+function main(): int
+  local n = 192;
+  local a: float[] = [];
+  local b: float[] = [];
+  local i = 0;
+  while i < n * n do
+    local ta: float = (i * 37) % 1000;
+    local tb: float = (i * 91) % 1000;
+    push(a, ta);
+    push(b, tb);
+    i = i + 1
+  end;
+  local c: float[] = [];
+  local total = 0;
+  while total < n * n do
+    push(c, 0.0);
+    total = total + 1
+  end;
+  local r = 0;
+  while r < n do
+    local col = 0;
+    while col < n do
+      local acc: float = 0.0;
+      local k = 0;
+      while k < n do
+        acc = acc + a[r * n + k] * b[k * n + col];
+        k = k + 1
+      end;
+      c[r * n + col] = acc;
+      col = col + 1
+    end;
+    r = r + 1
+  end;
+  local s: float = 0.0;
+  local q = 0;
+  while q < n * n do
+    s = s + c[q];
+    q = q + 1
+  end;
+  print("n", n, "checksum", s);
+  return 0
+end

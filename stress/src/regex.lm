@@ -1,0 +1,325 @@
+-- 简化正则：字面量 . [..] [^..] \d \w \s * + ? ^ $
+-- 编译结果编码（纯 int[]，无嵌套）：
+--   [ ntok, ncls, tok0..(4*n-1), lo0,hi0, lo1,hi1, ... ]
+-- token: type, arg1, arg2, quant
+--   type: 1 LIT(arg1=字节) 2 ANY 3 CLASS(arg1=区间起,arg2=区间止) 4 NCLASS 5 BOL 6 EOL
+--   quant: 0 无 / 10 星 / 11 加 / 12 问
+module regex
+
+  export function re_compile(pat: string): int[]
+    local toks: int[] = [];
+    local clo: int[] = [];
+    local chi: int[] = [];
+    local i = 0;
+    local n = #pat;
+    while i < n do
+      local c = char_at(pat, i);
+      local ty = 1;
+      local a1 = c;
+      local a2v = 0;
+      if c == 94 then
+        ty = 5;
+        a1 = 0;
+        i = i + 1;
+      elseif c == 36 and i == n - 1 then
+        ty = 6;
+        a1 = 0;
+        i = i + 1;
+      elseif c == 46 then
+        ty = 2;
+        a1 = 0;
+        i = i + 1;
+      elseif c == 91 then
+        local r = cls(pat, i, clo, chi);
+        if r < 0 then
+          return [];
+        end;
+        ty = r / 1000000;
+        a1 = (r % 1000000) / 1000;
+        a2v = #clo;
+        i = r - ty * 1000000 - a1 * 1000;
+      elseif c == 92 then
+        if i + 1 >= n then
+          return [];
+        end;
+        local e = char_at(pat, i + 1);
+        if e == 100 then
+          local s0 = #clo;
+          push(clo, 48);
+          push(chi, 57);
+          ty = 3;
+          a1 = s0;
+          -- 区间数用 arg2
+          push(toks, ty);
+          push(toks, a1);
+          push(toks, #clo);
+          push(toks, 0);
+          i = i + 2;
+          ty = -1;
+        elseif e == 119 then
+          local s0 = #clo;
+          push(clo, 48);
+          push(chi, 57);
+          push(clo, 65);
+          push(chi, 90);
+          push(clo, 97);
+          push(chi, 122);
+          push(clo, 95);
+          push(chi, 95);
+          push(toks, 3);
+          push(toks, s0);
+          push(toks, #clo);
+          push(toks, 0);
+          i = i + 2;
+          ty = -1;
+        elseif e == 115 then
+          local s0 = #clo;
+          push(clo, 32);
+          push(chi, 32);
+          push(clo, 9);
+          push(chi, 9);
+          push(clo, 10);
+          push(chi, 10);
+          push(clo, 13);
+          push(chi, 13);
+          push(toks, 3);
+          push(toks, s0);
+          push(toks, #clo);
+          push(toks, 0);
+          i = i + 2;
+          ty = -1;
+        else
+          ty = 1;
+          a1 = e;
+          i = i + 2;
+        end;
+      else
+        ty = 1;
+        a1 = c;
+        i = i + 1;
+      end;
+      if ty >= 0 then
+        push(toks, ty);
+        push(toks, a1);
+        push(toks, a2v);
+        push(toks, 0);
+      end;
+      if #toks >= 4 and i < n then
+        local q = char_at(pat, i);
+        if q == 42 then
+          toks[#toks - 1] = 10;
+          i = i + 1;
+        elseif q == 43 then
+          toks[#toks - 1] = 11;
+          i = i + 1;
+        elseif q == 63 then
+          toks[#toks - 1] = 12;
+          i = i + 1;
+        end;
+      end;
+    end;
+    local out: int[] = [];
+    push(out, #toks / 4);
+    push(out, #clo);
+    for k = 0, #toks - 1 do
+      push(out, toks[k]);
+    end;
+    for k = 0, #clo - 1 do
+      push(out, clo[k]);
+      push(out, chi[k]);
+    end;
+    return out;
+  end
+
+  -- 返回 ty*1000000 + start*1000 + 结束位置；失败 -1
+  function cls(pat: string, i: int, clo: int[], chi: int[]): int
+    local j = i + 1;
+    local neg = 0;
+    if j < #pat and char_at(pat, j) == 94 then
+      neg = 1;
+      j = j + 1;
+    end;
+    local start = #clo;
+    local first = true;
+    while j < #pat do
+      local c = char_at(pat, j);
+      if c == 93 and not first then
+        local ty = 3;
+        if neg == 1 then
+          ty = 4;
+        end;
+        return ty * 1000000 + start * 1000 + (j + 1);
+      end;
+      first = false;
+      if j + 2 < #pat and char_at(pat, j + 1) == 45 and char_at(pat, j + 2) != 93 then
+        push(clo, c);
+        push(chi, char_at(pat, j + 2));
+        j = j + 3;
+      else
+        push(clo, c);
+        push(chi, c);
+        j = j + 1;
+      end;
+    end;
+    return -1;
+  end
+
+  export function re_match(pat: string, s: string): bool
+    local f = re_find(pat, s);
+    return #f == 2;
+  end
+
+  export function re_find(pat: string, s: string): int[]
+    local all = re_find_all(pat, s);
+    local out: int[] = [];
+    if #all >= 2 then
+      push(out, all[0]);
+      push(out, all[1]);
+    end;
+    return out;
+  end
+
+  export function re_find_all(pat: string, s: string): int[]
+    local c = re_compile(pat);
+    local out: int[] = [];
+    if #c == 0 then
+      return out;
+    end;
+    local nt = c[0];
+    local bol = false;
+    if nt > 0 and c[2] == 5 then
+      bol = true;
+    end;
+    local i = 0;
+    while i <= #s do
+      local r = run(c, nt, 0, s, i);
+      if r >= 0 then
+        push(out, i);
+        push(out, r);
+        if r > i then
+          i = r;
+        else
+          i = i + 1;
+        end;
+        if bol then
+          return out;
+        end;
+      else
+        i = i + 1;
+      end;
+    end;
+    return out;
+  end
+
+  export function re_count(pat: string, s: string): int
+    return #re_find_all(pat, s) / 2;
+  end
+
+  export function re_replace_all(pat: string, s: string, rep: string): string
+    local all = re_find_all(pat, s);
+    if #all == 0 then
+      return s;
+    end;
+    local out = "";
+    local last = 0;
+    local k = 0;
+    while k < #all do
+      local st = all[k];
+      local en = all[k + 1];
+      out = out .. substr(s, last, st) .. rep;
+      last = en;
+      k = k + 2;
+    end;
+    return out .. substr(s, last, #s);
+  end
+
+  function run(c: int[], nt: int, ti: int, s: string, si: int): int
+    if ti == nt then
+      return si;
+    end;
+    local base = 2 + ti * 4;
+    local ty = c[base];
+    local a1 = c[base + 1];
+    local a2 = c[base + 2];
+    local q = c[base + 3];
+    if ty == 5 then
+      if si == 0 then
+        return run(c, nt, ti + 1, s, si);
+      end;
+      return -1;
+    end;
+    if ty == 6 then
+      if si == #s then
+        return run(c, nt, ti + 1, s, si);
+      end;
+      return -1;
+    end;
+    if q == 0 then
+      if one(c, nt, ty, a1, a2, s, si) then
+        return run(c, nt, ti + 1, s, si + 1);
+      end;
+      return -1;
+    end;
+    if q == 12 then
+      if one(c, nt, ty, a1, a2, s, si) then
+        local r = run(c, nt, ti + 1, s, si + 1);
+        if r >= 0 then
+          return r;
+        end;
+      end;
+      return run(c, nt, ti + 1, s, si);
+    end;
+    if q == 11 then
+      if not one(c, nt, ty, a1, a2, s, si) then
+        return -1;
+      end;
+      return greedy(c, nt, ti, ty, a1, a2, s, si + 1);
+    end;
+    return greedy(c, nt, ti, ty, a1, a2, s, si);
+  end
+
+  function greedy(c: int[], nt: int, ti: int, ty: int, a1: int, a2: int, s: string, si: int): int
+    local k = si;
+    while k < #s and one(c, nt, ty, a1, a2, s, k) do
+      k = k + 1;
+    end;
+    local j = k;
+    while j >= si do
+      local r = run(c, nt, ti + 1, s, j);
+      if r >= 0 then
+        return r;
+      end;
+      j = j - 1;
+    end;
+    return -1;
+  end
+
+  function one(c: int[], nt: int, ty: int, a1: int, a2: int, s: string, si: int): bool
+    if ty == 2 then
+      return si < #s;
+    end;
+    if si >= #s then
+      return false;
+    end;
+    local ch = char_at(s, si);
+    if ty == 1 then
+      return ch == a1;
+    end;
+    local base = 2 + nt * 4;
+    local hit = false;
+    local k = a1;
+    while k < a2 do
+      local lo = c[base + k * 2];
+      local hi = c[base + k * 2 + 1];
+      if ch >= lo and ch <= hi then
+        hit = true;
+      end;
+      k = k + 1;
+    end;
+    if ty == 4 then
+      return not hit;
+    end;
+    return hit;
+  end
+
+end

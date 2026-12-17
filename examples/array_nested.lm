@@ -1,0 +1,11 @@
+-- int[][]：行列填充、按行取长度、对角线求和
+function main(): int
+  local g: int[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for r = 0, 2 do
+    for c = 0, 2 do g[r][c] = (r + 1) * (c + 1) end
+  end;
+  local s = 0;
+  for r = 0, 2 do s = s + g[r][r] end;
+  print(#g, #g[1], g[2][1], s);
+  return 0
+end

@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: 1..5 切分、十六进制、指数、小数
+
+function main(): int
+  local a = 1..5;
+  local b = 0x1A;
+  local c = 1e10;
+  local d = 2.5e-3;
+  local e = 1.5;
+  print(a, b, c, d, e);
+  return 0
+end

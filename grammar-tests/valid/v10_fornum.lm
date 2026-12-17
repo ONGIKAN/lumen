@@ -1,0 +1,9 @@
+-- expect: accept
+-- covers: fornumstat 的三种形态（无步长 / 正步长 / 负步长）
+
+function main(): int
+  for i = 1, 10 do print(i) end;
+  for j = 0, 10, 2 do print(j) end;
+  for k = 10, 1, -1 do print(k) end;
+  return 0
+end

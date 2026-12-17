@@ -1,0 +1,35 @@
+-- expect: accept
+-- covers: 闭包字面量、按值捕获、高阶函数、返回闭包、数组存闭包
+
+function apply(f: fn(int) -> int, v: int): int
+  return f(v);
+end
+
+function make_adder(n: int): fn(int) -> int
+  return function (x: int): int
+    return x + n;
+  end;
+end
+
+function main(): int
+  local dbl = function (x: int): int
+    return x * 2;
+  end;
+  print(apply(dbl, 21));
+  local add3 = make_adder(3);
+  print(add3(10));
+  local tag = "n=";
+  local fmt = function (v: int): string
+    return tag .. to_string(v);
+  end;
+  print(fmt(7));
+  local fs: (fn() -> int)[] = [];
+  for i = 0, 2 do
+    push(fs, function (): int
+      return i * 10;
+    end);
+  end;
+  print(fs[0]());
+  print(fs[2]());
+  return 0;
+end

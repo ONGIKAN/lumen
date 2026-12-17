@@ -1,0 +1,41 @@
+import "util.lm"
+
+function apply(f: fn(int) -> int, v: int): int
+  return f(v);
+end
+
+function make_adder(n: int): fn(int) -> int
+  return function (x: int): int
+    return x + n;
+  end;
+end
+
+function main(): int
+  print(twice(21));
+
+  local add10 = make_adder(10);
+  print(apply(add10, 5));
+
+  local tag = "n=";
+  local fmt = function (v: int): string
+    return tag .. to_string(v);
+  end;
+  print(fmt(7));
+
+  print(safe_div(9, 3));
+  local bad = safe_div(1, 0);
+  if has_error() == 1 then
+    print("出错: " .. last_error());
+    clear_error();
+  end;
+
+  local fs: (fn() -> int)[] = [];
+  for i = 0, 2 do
+    push(fs, function (): int
+      return i * 10;
+    end);
+  end;
+  print(fs[0]());
+  print(fs[2]());
+  return 0
+end

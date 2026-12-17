@@ -1,0 +1,132 @@
+-- 模板渲染：{{key}} 替换，支持 {{#if key}} ... {{/if}} 的单层条件
+module tmpl
+
+  export function tmpl_render(tpl: string, vars: map[string,string]): string
+    return block(tpl, 0, vars, "0", "0");
+  end
+
+  -- pi: 当前位置, vars: 变量表, tag: 结束标记（空串表示读到结尾）
+  function block(tpl: string, pi: int, vars: map[string,string], tag: string, unused: string): string
+    local out = "";
+    local i = pi;
+    while i < #tpl do
+      if i + 1 < #tpl and char_at(tpl, i) == 123 and char_at(tpl, i + 1) == 123 then
+        local close = find_from(tpl, "}}", i + 2);
+        if close < 0 then
+          out = out .. substr(tpl, i, #tpl);
+          return out;
+        end;
+        local body = trim_str(substr(tpl, i + 2, close));
+        if starts("!", body) then
+          i = close + 2;
+        elseif starts("#if ", body) then
+          local key = trim_str(substr(body, 4, #body));
+          local endmark = "{{/if}}";
+          local stop = find_from(tpl, endmark, close + 2);
+          if stop < 0 then
+            stop = #tpl;
+          end;
+          local inner = substr(tpl, close + 2, stop);
+          if truthy(vars, key) then
+            out = out .. block(inner, 0, vars, "", "");
+          end;
+          if stop + #endmark <= #tpl then
+            i = stop + #endmark;
+          else
+            i = #tpl;
+          end;
+        else
+          local v = get_or(vars, body, "");
+          out = out .. v;
+          i = close + 2;
+        end;
+      else
+        out = out .. chr(char_at(tpl, i));
+        i = i + 1;
+      end;
+    end;
+    return out;
+  end
+
+  function find_from(s: string, pat: string, from: int): int
+    if #pat == 0 then
+      return from;
+    end;
+    local i = from;
+    local last = #s - #pat;
+    while i <= last do
+      if substr(s, i, i + #pat) == pat then
+        return i;
+      end;
+      i = i + 1;
+    end;
+    return -1;
+  end
+
+  function trim_str(s: string): string
+    local a = 0;
+    while a < #s do
+      local c = char_at(s, a);
+      if c == 32 or c == 9 then
+        a = a + 1;
+      else
+        break;
+      end;
+    end;
+    local b = #s;
+    while b > a do
+      local c = char_at(s, b - 1);
+      if c == 32 or c == 9 then
+        b = b - 1;
+      else
+        break;
+      end;
+    end;
+    return substr(s, a, b);
+  end
+
+  function starts(p: string, s: string): bool
+    if #p > #s then
+      return false;
+    end;
+    return substr(s, 0, #p) == p;
+  end
+
+  function get_or(vars: map[string,string], k: string, d: string): string
+    if contains_key(vars, k) then
+      return vars[k];
+    end;
+    return d;
+  end
+
+  -- Lumen 的 map 缺失键返回零值（空串），所以"空串"无法区分"没有"和"空值"。
+  -- 这里用 `!` 前缀做存在标记：set_var 时同时写 k 和 "!"+k。
+  function contains_key(vars: map[string,string], k: string): bool
+    return vars["!" .. k] == "1";
+  end
+
+  export function tmpl_set_var(vars: map[string,string], k: string, v: string): void
+    vars[k] = v;
+    vars["!" .. k] = "1";
+  end
+
+  function truthy(vars: map[string,string], k: string): bool
+    if not contains_key(vars, k) then
+      return false;
+    end;
+    local v = vars[k];
+    if #v == 0 then
+      return false;
+    end;
+    if v == "0" or v == "false" then
+      return false;
+    end;
+    return true;
+  end
+
+  export function tmpl_new_vars(): map[string,string]
+    local m: map[string,string] = {};
+    return m;
+  end
+
+end

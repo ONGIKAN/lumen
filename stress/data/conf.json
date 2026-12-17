@@ -1,0 +1,7 @@
+{
+  "name": "tbox",
+  "version": 2,
+  "flags": [1, 2, 3],
+  "nested": { "deep": { "x": "y" } },
+  "list": [ {"id": 1}, {"id": 2} ]
+}

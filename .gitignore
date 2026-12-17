@@ -1,0 +1,37 @@
+# 构建产物
+/lumen/target/
+target/
+.lumen-build/
+**/.lumen-build/
+
+# 编译出的二进制与目标文件
+*.o
+*.obj
+*.bin
+*.exe
+*.dll
+*.lib
+*.pdb
+*.dylib
+*.so
+
+# 打包件
+*.zip
+*.tar.gz
+*.7z
+
+# 编辑器 / 系统杂物
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# 基准运行时的临时输出
+bench/**/run/*_run
+stress/data/*.out
+
+# 压测/示例编译产物（无扩展名的 ELF 可执行文件）
+/stress/tbox
+/demo/demo
+/stress/**/tbox

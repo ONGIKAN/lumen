@@ -1,0 +1,6 @@
+-- expect: reject(E2001)
+-- 构造式必须带类型参数
+function main(): int
+  local c = chan(64);
+  return 0
+end

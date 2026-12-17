@@ -1,0 +1,17 @@
+function show(xs: int[]): string
+  local s = "";
+  for i = 0, #xs - 1 do
+    s = s .. to_string(xs[i]) .. ",";
+  end;
+  return "[" .. s .. "] len=" .. to_string(#xs);
+end
+function main(): int
+  local a = [7, 8];
+  print("局部 [7,8]      " .. show(a));
+  print("局部 [1,2,3]    " .. show([1, 2, 3]));
+  print("局部 [0,1,2,3]  " .. show([0, 1, 2, 3]));
+  print("局部 [12,11,10] " .. show([12, 11, 10]));
+  print("局部 [4]        " .. show([4]));
+  print("局部 [0,3,2,5]  " .. show([0, 3, 2, 5]));
+  return 0
+end

@@ -1,0 +1,13 @@
+function take(xs: int[]): int
+  return xs[0];
+end
+function main(): int
+  print(take([7, 8]));
+  local t = [7, 8];
+  print(take(t));
+  local u: int[] = [];
+  push(u, 7);
+  push(u, 8);
+  print(take(u));
+  return 0
+end

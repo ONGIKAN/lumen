@@ -1,0 +1,6 @@
+-- expect: reject(E2002)
+function main(): int
+  local a = 1
+  local b = 2;
+  return 0
+end

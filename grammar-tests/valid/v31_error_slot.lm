@@ -1,0 +1,23 @@
+-- expect: accept
+-- covers: 可恢复错误槽 set_error / last_error / clear_error / has_error
+
+function div(a: int, b: int): int
+  if b == 0 then
+    set_error("除数为零");
+    return 0;
+  end;
+  return a / b;
+end
+
+function main(): int
+  local x = div(10, 2);
+  print(x);
+  local y = div(1, 0);
+  print(y);
+  if has_error() == 1 then
+    print("出错: " .. last_error());
+  end;
+  clear_error();
+  print(has_error());
+  return 0;
+end

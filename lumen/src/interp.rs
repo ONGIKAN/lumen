@@ -1,0 +1,1497 @@
+//! 树遍历解释器（DESIGN §13.2）。
+//!
+//! 这一版实现单线程的全部语义：int/float/bool/string/数组/映射/结构体/控制流/
+//! 顶层函数与递归/全部内建函数。并发原语（spawn/chan/future/shared）保留语法与
+//! 类型位置，运行时暂以明确错误提示，待 M5 接入。
+
+use crate::ast::*;
+use crate::value::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::fmt;
+use std::rc::Rc;
+
+#[derive(Debug)]
+pub struct RtError {
+    pub msg: String,
+}
+
+impl fmt::Display for RtError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "lumen runtime error: {}", self.msg)
+    }
+}
+
+pub type RResult<T> = Result<T, RtError>;
+
+fn val_kind(v: &Value) -> &'static str {
+    match v {
+        Value::Void => "void",
+        Value::Int(_) => "int",
+        Value::Float(_) => "float",
+        Value::Bool(_) => "bool",
+        Value::Str(_) => "string",
+        Value::Arr(_) => "数组",
+        Value::Map(_) => "map",
+        Value::Struct(_) => "结构体",
+        Value::Ptr(_) => "指针",
+        Value::Func(_) => "函数",
+        Value::Closure(_) => "闭包",
+        Value::Chan(_) => "chan",
+        Value::Future(_) => "future",
+        Value::Shared(_) => "shared",
+    }
+}
+
+macro_rules! rterr {
+    ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*) }) };
+}
+
+enum Flow {
+    Normal,
+    Break,
+    Continue,
+    Return(Value),
+}
+
+struct Scope {
+    vars: HashMap<String, Value>,
+}
+
+pub struct Interp<'a> {
+    prog: &'a Program,
+    funcs: HashMap<String, &'a FuncDef>,
+    externs: HashMap<String, &'a ExternDef>,
+    structs: StructTable,
+    scope: Vec<Scope>,
+    /// 内建函数拿命令行参数
+    args: Vec<String>,
+    /// 可恢复错误的槽（set_error / last_error / clear_error / has_error）
+    errbuf: String,
+    depth: usize,
+    out: Rc<RefCell<Vec<u8>>>,
+    /// true 时输出进 captured 而不是 stdout（供测试做黄金对比）
+    buf_mode: bool,
+    captured: Vec<u8>,
+    /// 解释执行的热函数会被编成机器码；None 表示本程序没有可编译函数
+    jit: Option<crate::jit::Jit>,
+    /// JIT 调用失败后退回解释执行的函数名
+    jit_skip: std::collections::HashSet<String>,
+}
+
+pub fn run_program(prog: &Program, args: Vec<String>) -> RResult<i32> {
+    // 流式模式：print 直接写 stdout
+    let mut it = Interp::new(prog, args);
+    let main = match it.funcs.get("main") {
+        Some(f) => *f,
+        None => rterr!("找不到入口函数 main"),
+    };
+    let v = it.call_func(main, Vec::new())?;
+    it.flush_out();
+    let code = match v {
+        Value::Int(i) => (i & 0xff) as i32,
+        _ => 0,
+    };
+    Ok(code)
+}
+
+/// 捕获全部 stdout 的执行入口（测试用）
+pub fn run_capture(prog: &Program, args: Vec<String>) -> RResult<(i32, String)> {
+    let mut it = Interp::new(prog, args);
+    it.buf_mode = true;
+    it.jit = None;
+    let main = match it.funcs.get("main") {
+        Some(f) => *f,
+        None => rterr!("找不到入口函数 main"),
+    };
+    let v = it.call_func(main, Vec::new())?;
+    it.flush_out();
+    let code = match v {
+        Value::Int(i) => (i & 0xff) as i32,
+        _ => 0,
+    };
+    let text = String::from_utf8_lossy(&it.captured).to_string();
+    Ok((code, text))
+}
+
+impl<'a> Interp<'a> {
+    pub fn new(prog: &'a Program, args: Vec<String>) -> Self {
+        let mut funcs = HashMap::new();
+        let mut externs = HashMap::new();
+        let mut structs = StructTable::default();
+        for item in &prog.items {
+            match item {
+                Item::Func(f) => {
+                    funcs.insert(f.name.clone(), f);
+                }
+                Item::Extern(e) => {
+                    externs.insert(e.name.clone(), e);
+                }
+                Item::Struct(s) => {
+                    let names: Vec<String> = s.fields.iter().map(|f| f.name.clone()).collect();
+                    let tys: Vec<(String, Type)> =
+                        s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
+                    structs.names.insert(s.name.clone(), names);
+                    structs.types.insert(s.name.clone(), tys);
+                }
+            }
+        }
+        Interp {
+            prog,
+            funcs,
+            externs,
+            structs,
+            scope: vec![Scope {
+                vars: HashMap::new(),
+            }],
+            args,
+            errbuf: String::new(),
+            depth: 0,
+            jit: crate::jit::build(prog),
+            jit_skip: std::collections::HashSet::new(),
+            out: Rc::new(RefCell::new(Vec::new())),
+            buf_mode: false,
+            captured: Vec::new(),
+        }
+    }
+
+    fn flush_out(&mut self) {
+        let buf = self.out.borrow_mut().drain(..).collect::<Vec<u8>>();
+        if !buf.is_empty() && self.buf_mode {
+            self.captured.extend_from_slice(&buf);
+            return;
+        }
+        if !buf.is_empty() {
+            use std::io::Write;
+            let _ = std::io::stdout().write_all(&buf);
+            let _ = std::io::stdout().flush();
+        }
+    }
+
+    fn declare(&mut self, name: &str, v: Value) {
+        self.scope.last_mut().unwrap().vars.insert(name.to_string(), v);
+    }
+
+    fn lookup(&self, name: &str) -> Option<Value> {
+        for s in self.scope.iter().rev() {
+            if let Some(v) = s.vars.get(name) {
+                return Some(v.clone());
+            }
+        }
+        self.funcs.get(name).map(|_| Value::Func(name.to_string()))
+    }
+
+    fn assign_var(&mut self, name: &str, v: Value) {
+        for s in self.scope.iter_mut().rev() {
+            if let Some(slot) = s.vars.get_mut(name) {
+                *slot = v;
+                return;
+            }
+        }
+        self.scope.last_mut().unwrap().vars.insert(name.to_string(), v);
+    }
+
+    // ---------- 函数调用 ----------
+
+    fn call_func(&mut self, f: &'a FuncDef, args: Vec<Value>) -> RResult<Value> {
+        if self.depth > 2000 {
+            rterr!("调用栈过深（递归超过 2000 层）");
+        }
+        if args.len() != f.params.len() {
+            rterr!(
+                "函数 {} 期望 {} 个参数，实际 {}",
+                f.name,
+                f.params.len(),
+                args.len()
+            );
+        }
+        // JIT：标量函数第一次被调用就走机器码，参数/返回值在这里装箱拆箱
+        if let Some(j) = &self.jit {
+            if !self.jit_skip.contains(&f.name) {
+                if let Some(e) = j.get(&f.name) {
+                    if e.nparams == args.len() {
+                        let mut ia = [0i64; 4];
+                        let mut ok = true;
+                        for (i, a) in args.iter().enumerate() {
+                            match a {
+                                Value::Int(n) => ia[i] = *n,
+                                Value::Bool(b) => ia[i] = *b as i64,
+                                Value::Float(f) => ia[i] = f.to_bits() as i64,
+                                _ => {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if ok {
+                            let p = e.ptr;
+                            let r = unsafe {
+                                let fp: extern "C" fn(i64, i64, i64, i64) -> i64 =
+                                    std::mem::transmute(p);
+                                fp(ia[0], ia[1], ia[2], ia[3])
+                            };
+                            return Ok(if e.ret_void {
+                                Value::Void
+                            } else if e.ret_float {
+                                Value::Float(f64::from_bits(r as u64))
+                            } else if e.ret_bool {
+                                Value::Bool(r != 0)
+                            } else {
+                                Value::Int(r)
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        self.depth += 1;
+        self.scope.push(Scope {
+            vars: HashMap::new(),
+        });
+        for (p, a) in f.params.iter().zip(args) {
+            // 结构体按值传参
+            let v = if matches!(a, Value::Struct(_)) {
+                a.deep_copy()
+            } else {
+                a
+            };
+            self.declare(&p.name, v);
+        }
+        let flow = self.exec_block(&f.body);
+        self.scope.pop();
+        self.depth -= 1;
+        match flow? {
+            Flow::Return(v) => {
+                let v = if matches!(v, Value::Struct(_)) {
+                    v.deep_copy()
+                } else {
+                    v
+                };
+                Ok(v)
+            }
+            _ => Ok(Value::Void),
+        }
+    }
+
+    /// 解释器侧的 extern：支持常用数学/字符串函数，其余明确拒绝。
+    /// 之所以不假装支持一切：解释器没有 libffi，编造结果会破坏双模式一致性。
+    fn call_extern(&mut self, e: &ExternDef, args: Vec<Value>) -> RResult<Value> {
+        let need = e.params.len();
+        if args.len() != need {
+            return rterr!(
+                "extern {} 需要 {} 个实参，实际 {} 个",
+                e.name,
+                need,
+                args.len()
+            );
+        }
+        let f = |i: usize| -> RResult<f64> {
+            match &args[i] {
+                Value::Int(n) => Ok(*n as f64),
+                Value::Float(x) => Ok(*x),
+                v => rterr!("extern {} 的第 {} 个实参期望数值，实际 {}", e.name, i + 1, val_kind(v)),
+            }
+        };
+        let n = e.name.as_str();
+        // 一元数学函数
+        let one: Option<fn(f64) -> f64> = match n {
+            "sqrt" => Some(f64::sqrt),
+            "sin" => Some(f64::sin),
+            "cos" => Some(f64::cos),
+            "tan" => Some(f64::tan),
+            "asin" => Some(f64::asin),
+            "acos" => Some(f64::acos),
+            "atan" => Some(f64::atan),
+            "exp" => Some(f64::exp),
+            "log" => Some(f64::ln),
+            "log10" => Some(f64::log10),
+            "log2" => Some(f64::log2),
+            "floor" => Some(f64::floor),
+            "ceil" => Some(f64::ceil),
+            "round" => Some(f64::round),
+            "trunc" => Some(f64::trunc),
+            "fabs" => Some(f64::abs),
+            "cbrt" => Some(f64::cbrt),
+            "sinh" => Some(f64::sinh),
+            "cosh" => Some(f64::cosh),
+            "tanh" => Some(f64::tanh),
+            _ => None,
+        };
+        if let Some(g) = one {
+            return Ok(Value::Float(g(f(0)?)));
+        }
+        // 二元数学函数
+        let two: Option<fn(f64, f64) -> f64> = match n {
+            "pow" => Some(f64::powf),
+            "atan2" => Some(f64::atan2),
+            "fmod" => Some(|a, b| a % b),
+            "hypot" => Some(f64::hypot),
+            _ => None,
+        };
+        if let Some(g) = two {
+            return Ok(Value::Float(g(f(0)?, f(1)?)));
+        }
+        // 字符串
+        match n {
+            "strlen" => match &args[0] {
+                Value::Str(s) => Ok(Value::Int(s.len() as i64)),
+                v => rterr!("extern strlen 期望 string，实际 {}", val_kind(v)),
+            },
+            // 与 glibc 一致：返回首个不同字节的差（无符号比较），完全相等返回 0
+            "strcmp" => {
+                let a = match &args[0] {
+                    Value::Str(s) => s.clone(),
+                    v => rterr!("extern strcmp 期望 string，实际 {}", val_kind(v)),
+                };
+                let b = match &args[1] {
+                    Value::Str(s) => s.clone(),
+                    v => rterr!("extern strcmp 期望 string，实际 {}", val_kind(v)),
+                };
+                let mut i = 0;
+                while i < a.len() && i < b.len() {
+                    if a[i] != b[i] {
+                        return Ok(Value::Int(a[i] as i64 - b[i] as i64));
+                    }
+                    i = i + 1
+                };
+                if a.len() == b.len() {
+                    Ok(Value::Int(0))
+                } else if a.len() < b.len() {
+                    Ok(Value::Int(-(b[i] as i64)))
+                } else {
+                    Ok(Value::Int(a[i] as i64))
+                }
+            }
+            "abs" => match &args[0] {
+                Value::Int(n) => Ok(Value::Int(n.abs())),
+                v => rterr!("extern abs 期望 int，实际 {}", val_kind(v)),
+            },
+            "strdup" => match &args[0] {
+                Value::Str(s) => Ok(Value::str((**s).clone())),
+                v => rterr!("extern strdup 期望 string，实际 {}", val_kind(v)),
+            },
+            _ => rterr!(
+                "解释器不支持 extern 函数 {}；请用 lumen build 生成原生程序运行（原生后端走真实 dlsym）",
+                e.name
+            ),
+        }
+    }
+
+    fn call_value(&mut self, callee: Value, args: Vec<Value>) -> RResult<Value> {
+        match callee {
+            Value::Closure(cv) => self.call_closure(cv, args),
+            Value::Func(name) => {
+                if let Some(f) = self.funcs.get(&name).copied() {
+                    self.call_func(f, args)
+                } else {
+                    rterr!("未知函数 {}", name)
+                }
+            }
+            Value::Void => rterr!("调用了一个空值"),
+            other => rterr!("不可调用：{}", other),
+        }
+    }
+
+    /// 调用闭包：捕获变量与外层隔离，形参落在新作用域里
+    fn call_closure(&mut self, cv: Rc<ClosureVal>, args: Vec<Value>) -> RResult<Value> {
+        if args.len() != cv.params.len() {
+            return rterr!(
+                "闭包期望 {} 个参数，实际 {}",
+                cv.params.len(),
+                args.len()
+            );
+        }
+        if self.depth > 2000 {
+            rterr!("调用栈过深（递归超过 2000 层）");
+        }
+        self.depth += 1;
+        self.scope.push(Scope {
+            vars: HashMap::new(),
+        });
+        for (n, v) in &cv.caps {
+            self.declare(n, v.clone());
+        }
+        for (p, a) in cv.params.iter().zip(args) {
+            let v = if matches!(a, Value::Struct(_)) {
+                a.deep_copy()
+            } else {
+                a
+            };
+            self.declare(&p.name, v);
+        }
+        let flow = self.exec_block(&cv.body);
+        self.scope.pop();
+        self.depth -= 1;
+        match flow? {
+            Flow::Return(v) => {
+                let v = if matches!(v, Value::Struct(_)) {
+                    v.deep_copy()
+                } else {
+                    v
+                };
+                Ok(v)
+            }
+            _ => Ok(Value::Void),
+        }
+    }
+
+    // ---------- 语句 ----------
+
+    fn exec_block(&mut self, b: &Block) -> RResult<Flow> {
+        self.scope.push(Scope {
+            vars: HashMap::new(),
+        });
+        let mut flow = Flow::Normal;
+        for s in &b.stats {
+            match self.exec_stat(s) {
+                Ok(Flow::Normal) => {}
+                Ok(f) => {
+                    flow = f;
+                    break;
+                }
+                Err(e) => {
+                    self.scope.pop();
+                    return Err(e);
+                }
+            }
+        }
+        self.scope.pop();
+        Ok(flow)
+    }
+
+    fn exec_stat(&mut self, s: &Stat) -> RResult<Flow> {
+        match s {
+            Stat::Local { binds, init } => {
+                if init.is_empty() {
+                    for b in binds {
+                        let v = match &b.ty {
+                            Some(t) => Value::zero_of(t, &self.structs),
+                            None => Value::Void,
+                        };
+                        self.declare(&b.name, v);
+                    }
+                } else {
+                    if binds.len() != init.len() {
+                        rterr!(
+                            "声明 {} 个变量却给了 {} 个初值",
+                            binds.len(),
+                            init.len()
+                        );
+                    }
+                    let mut vals = Vec::new();
+                    for (b, e) in binds.iter().zip(init) {
+                        vals.push(self.eval_exp(e, b.ty.as_ref())?);
+                    }
+                    for (b, v) in binds.iter().zip(vals) {
+                        let v = if matches!(v, Value::Struct(_)) {
+                            v.deep_copy()
+                        } else {
+                            v
+                        };
+                        self.declare(&b.name, v);
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stat::Assign { target, value } => {
+                let v = self.eval(value)?;
+                let v = if matches!(v, Value::Struct(_)) {
+                    v.deep_copy()
+                } else {
+                    v
+                };
+                self.store_lvalue(target, v)?;
+                Ok(Flow::Normal)
+            }
+            Stat::Call(e) => {
+                self.eval(e)?;
+                Ok(Flow::Normal)
+            }
+            Stat::If { arms, els } => {
+                for (cond, body) in arms {
+                    let cv = self.eval(cond)?;
+                    if self.truthy(&cv)? {
+                        return self.exec_block(body);
+                    }
+                }
+                if let Some(b) = els {
+                    return self.exec_block(b);
+                }
+                Ok(Flow::Normal)
+            }
+            Stat::While { cond, body } => {
+                loop {
+                    let cv = self.eval(cond)?;
+                    if !self.truthy(&cv)? {
+                        break;
+                    }
+                    match self.exec_block(body)? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stat::ForNum {
+                var,
+                lo,
+                hi,
+                step,
+                body,
+                parallel,
+            } => {
+                let lo = self.eval(lo)?.as_int()?;
+                let hi = self.eval(hi)?.as_int()?;
+                let st = match step {
+                    Some(e) => self.eval(e)?.as_int()?,
+                    None => 1,
+                };
+                if st == 0 {
+                    rterr!("for 的步长不能为 0");
+                }
+                // parfor v1 在解释器里顺序执行（语义等价，仅少并行）
+                let _ = parallel;
+                let mut i = lo;
+                while (st > 0 && i <= hi) || (st < 0 && i >= hi) {
+                    self.scope.push(Scope {
+                        vars: HashMap::new(),
+                    });
+                    self.declare(var, Value::Int(i));
+                    let flow = self.exec_block(body);
+                    self.scope.pop();
+                    match flow? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                    i += st;
+                }
+                Ok(Flow::Normal)
+            }
+            Stat::ForIn { vars, iter, body } => {
+                let it = self.eval(iter)?;
+                let pairs: Vec<Vec<Value>> = match &it {
+                    Value::Arr(a) => a
+                        .borrow()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            if vars.len() == 1 {
+                                vec![v.clone()]
+                            } else {
+                                vec![Value::Int(i as i64), v.clone()]
+                            }
+                        })
+                        .collect(),
+                    Value::Map(m) => {
+                        let m = m.borrow();
+                        m.order
+                            .iter()
+                            .map(|k| {
+                                let v = m.map.get(k).cloned().unwrap_or(Value::Void);
+                                if vars.len() == 1 {
+                                    vec![v]
+                                } else {
+                                    vec![key_to_value(k), v]
+                                }
+                            })
+                            .collect()
+                    }
+                    other => rterr!("for..in 不能遍历 {}", other),
+                };
+                for p in pairs {
+                    self.scope.push(Scope {
+                        vars: HashMap::new(),
+                    });
+                    for (n, v) in vars.iter().zip(p) {
+                        self.declare(n, v);
+                    }
+                    let flow = self.exec_block(body);
+                    self.scope.pop();
+                    match flow? {
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
+                        _ => {}
+                    }
+                }
+                Ok(Flow::Normal)
+            }
+            Stat::Return(e) => {
+                let v = match e {
+                    Some(e) => self.eval(e)?,
+                    None => Value::Void,
+                };
+                Ok(Flow::Return(v))
+            }
+            Stat::Break => Ok(Flow::Break),
+            Stat::Continue => Ok(Flow::Continue),
+        }
+    }
+
+    fn truthy(&self, v: &Value) -> RResult<bool> {
+        match v {
+            Value::Bool(b) => Ok(*b),
+            other => rterr!("条件必须是 bool，实际 {}", other),
+        }
+    }
+
+    // ---------- lvalue ----------
+
+    /// 把路径求值成 (容器, 最后一跳)
+    fn store_lvalue(&mut self, lv: &LValue, v: Value) -> RResult<()> {
+        if lv.path.is_empty() {
+            self.assign_var(&lv.base, v);
+            return Ok(());
+        }
+        let base = match self.lookup(&lv.base) {
+            Some(v) => v,
+            None => rterr!("未定义变量 {}", lv.base),
+        };
+        self.store_path(&base, &lv.path, v)
+    }
+
+    fn store_path(&mut self, cur: &Value, path: &[PathSeg], v: Value) -> RResult<()> {
+        let (head, rest) = path.split_first().unwrap();
+        match head {
+            PathSeg::Index(e) => {
+                let idx = self.eval(e)?;
+                let child = self.index_get(cur, &idx)?;
+                if rest.is_empty() {
+                    self.index_set(cur, &idx, v)
+                } else {
+                    self.store_path(&child, rest, v)
+                }
+            }
+            PathSeg::Field(name) => {
+                let child = self.field_get(cur, name)?;
+                if rest.is_empty() {
+                    self.field_set(cur, name, v)
+                } else {
+                    self.store_path(&child, rest, v)
+                }
+            }
+        }
+    }
+
+    fn index_get(&mut self, cur: &Value, idx: &Value) -> RResult<Value> {
+        match cur {
+            Value::Arr(a) => {
+                let i = idx.as_int()?;
+                let a = a.borrow();
+                if i < 0 || i as usize >= a.len() {
+                    rterr!("数组越界：下标 {}，长度 {}", i, a.len());
+                }
+                Ok(a[i as usize].clone())
+            }
+            Value::Map(m) => {
+                let k = value_to_key(idx)?;
+                let m = m.borrow();
+                Ok(m.get(&k).cloned().unwrap_or_else(|| m.zero.clone()))
+            }
+            Value::Str(s) => {
+                let i = idx.as_int()?;
+                if i < 0 || i as usize >= s.len() {
+                    rterr!("字符串越界：下标 {}，长度 {}", i, s.len());
+                }
+                Ok(Value::Int(s[i as usize] as i64))
+            }
+            other => rterr!("不能对 {} 取下标", other),
+        }
+    }
+
+    fn index_set(&mut self, cur: &Value, idx: &Value, v: Value) -> RResult<()> {
+        match cur {
+            Value::Arr(a) => {
+                let i = idx.as_int()?;
+                let mut a = a.borrow_mut();
+                if i < 0 || i as usize >= a.len() {
+                    rterr!("数组越界：下标 {}，长度 {}", i, a.len());
+                }
+                a[i as usize] = v;
+                Ok(())
+            }
+            Value::Map(m) => {
+                let k = value_to_key(idx)?;
+                m.borrow_mut().set(k, v);
+                Ok(())
+            }
+            other => rterr!("不能写入 {} 的下标", other),
+        }
+    }
+
+    fn field_get(&mut self, cur: &Value, name: &str) -> RResult<Value> {
+        match cur {
+            Value::Struct(s) => match s.get(name) {
+                Some(v) => Ok(v),
+                None => rterr!("结构体 {} 没有字段 {}", s.name, name),
+            },
+            other => rterr!("不能对 {} 取字段 .{}", other, name),
+        }
+    }
+
+    fn field_set(&mut self, cur: &Value, name: &str, v: Value) -> RResult<()> {
+        match cur {
+            Value::Struct(s) => {
+                if !s.fields.iter().any(|f| f == name) {
+                    rterr!("结构体 {} 没有字段 {}", s.name, name);
+                }
+                s.set(name, v);
+                Ok(())
+            }
+            other => rterr!("不能写 {} 的字段 .{}", other, name),
+        }
+    }
+
+    // ---------- 表达式 ----------
+
+    /// 带期望类型求值（DESIGN §5.2 双向检查的最小实现）：
+    /// 空字面量、int→float 提升、映射值零值都依赖它。
+    fn eval_exp(&mut self, e: &Exp, want: Option<&Type>) -> RResult<Value> {
+        match (e, want) {
+            // 期望 float 时，整数字面量直接按 float 解释
+            (Exp::Int(i), Some(Type::Float)) => Ok(Value::Float(*i as f64)),
+            // 空数组：元素零值由期望类型给出
+            (Exp::ArrayLit(items), Some(Type::Array(_))) if items.is_empty() => Ok(Value::arr()),
+            (Exp::MapLit(entries), Some(Type::Map(_, v))) => {
+                let zero = Value::zero_of(v, &self.structs);
+                let mut mv = MapVal {
+                    zero,
+                    ..Default::default()
+                };
+                let vt: Option<&Type> = Some(v);
+                for en in entries {
+                    let k = match &en.key {
+                        MapKey::Name(n) => Key::Str(n.clone().into_bytes()),
+                        MapKey::Expr(ke) => {
+                            let kv = self.eval(ke)?;
+                            value_to_key(&kv)?
+                        }
+                    };
+                    let v = self.eval_exp(&en.val, vt)?;
+                    mv.set(k, v);
+                }
+                Ok(Value::Map(Rc::new(RefCell::new(mv))))
+            }
+            (Exp::StructLit(name, fields), _) => {
+                let decl = match self.structs.get(name) {
+                    Some(d) => d,
+                    None => rterr!("未定义的结构体 {}", name),
+                };
+                let tys = self.structs.field_types(name).unwrap_or_default();
+                let mut vals = vec![Value::Void; decl.len()];
+                for (fname, fexp) in fields {
+                    let i = match decl.iter().position(|f| f == fname) {
+                        Some(i) => i,
+                        None => rterr!("结构体 {} 没有字段 {}", name, fname),
+                    };
+                    let ft = tys.get(i).map(|(_, t)| t.clone());
+                    vals[i] = self.eval_exp(fexp, ft.as_ref())?;
+                }
+                for i in 0..vals.len() {
+                    if vals[i].is_void() {
+                        if let Some((_, t)) = tys.get(i) {
+                            vals[i] = Value::zero_of(t, &self.structs);
+                        }
+                    }
+                }
+                Ok(Value::Struct(Rc::new(StructVal {
+                    name: name.clone(),
+                    fields: decl,
+                    vals: RefCell::new(vals),
+                })))
+            }
+            _ => self.eval(e),
+        }
+    }
+
+    fn eval(&mut self, e: &Exp) -> RResult<Value> {
+        match e {
+            Exp::Int(i) => Ok(Value::Int(*i)),
+            Exp::Float(f) => Ok(Value::Float(*f)),
+            Exp::Str(s) => Ok(Value::str(s.clone())),
+            Exp::Bool(b) => Ok(Value::Bool(*b)),
+            Exp::Name(n) => match self.lookup(n) {
+                Some(v) => Ok(v),
+                None => {
+                    if is_builtin(n) {
+                        Ok(Value::Func(format!("@{}", n)))
+                    } else {
+                        rterr!("未定义的名字 {}", n)
+                    }
+                }
+            },
+            Exp::Unary(op, x) => {
+                let v = self.eval(x)?;
+                match op {
+                    UnOp::Not => Ok(Value::Bool(!self.truthy(&v)?)),
+                    UnOp::Neg => match v {
+                        Value::Int(i) => Ok(Value::Int(i.wrapping_neg())),
+                        Value::Float(f) => Ok(Value::Float(-f)),
+                        other => rterr!("不能对 {} 取负", other),
+                    },
+                    UnOp::Len => match &v {
+                        Value::Str(s) => Ok(Value::Int(s.len() as i64)),
+                        Value::Arr(a) => Ok(Value::Int(a.borrow().len() as i64)),
+                        Value::Map(m) => Ok(Value::Int(m.borrow().order.len() as i64)),
+                        other => rterr!("不能对 {} 取长度", other),
+                    },
+                }
+            }
+            Exp::Binary(op, a, b) => self.eval_binary(*op, a, b),
+            Exp::Call(callee, args) => {
+                // 内建函数优先：print/len/... 以 @name 形式存在于 Value::Func
+                if let Exp::Name(n) = &**callee {
+                    if is_builtin(n) {
+                        let mut vs = Vec::new();
+                        for a in args {
+                            vs.push(self.eval(a)?);
+                        }
+                        return self.call_builtin(n, vs);
+                    }
+                }
+                // 方法调用：chan/future/shared 的成员
+                if let Exp::Field(base, m) = &**callee {
+                    if let Exp::Name(bn) = &**base {
+                        if let Some(Value::Chan(_)) | Some(Value::Future(_)) | Some(Value::Shared(_)) =
+                            self.lookup(bn)
+                        {
+                            let mut vs = Vec::new();
+                            for a in args {
+                                vs.push(self.eval(a)?);
+                            }
+                            let recv = self.lookup(bn).unwrap();
+                            return self.call_method(recv, m, vs);
+                        }
+                    }
+                }
+                // 用户函数的实参按形参类型求值（支持 int→float 与空字面量）
+                if let Exp::Name(n) = &**callee {
+                    if let Some(f) = self.funcs.get(n).copied() {
+                        let mut vs = Vec::new();
+                        for (i, a) in args.iter().enumerate() {
+                            let t = f.params.get(i).map(|p| p.ty.clone());
+                            vs.push(self.eval_exp(a, t.as_ref())?);
+                        }
+                        return self.call_func(f, vs);
+                    }
+                }
+                if let Exp::Name(n) = &**callee {
+                    if let Some(Value::Closure(cv)) = self.lookup(n) {
+                        let mut vs = Vec::new();
+                        for (i, a) in args.iter().enumerate() {
+                            let t = cv.params.get(i).map(|p| p.ty.clone());
+                            vs.push(self.eval_exp(a, t.as_ref())?);
+                        }
+                        return self.call_closure(cv, vs);
+                    }
+                }
+                // extern：解释器用内置表模拟，表外的一律明确报错
+                if let Exp::Name(n) = &**callee {
+                    let ed = match self.externs.get(n) {
+                        Some(e) => *e,
+                        None => {
+                            let c = self.eval(callee)?;
+                            let mut vs = Vec::new();
+                            for a in args {
+                                vs.push(self.eval(a)?);
+                            }
+                            return self.call_value(c, vs);
+                        }
+                    };
+                    let mut vs = Vec::new();
+                    for (i, a) in args.iter().enumerate() {
+                        let t = ed.params.get(i).map(|p| p.ty.clone());
+                        vs.push(self.eval_exp(a, t.as_ref())?);
+                    }
+                    return self.call_extern(ed, vs);
+                }
+                let c = self.eval(callee)?;
+                let mut vs = Vec::new();
+                for a in args {
+                    vs.push(self.eval(a)?);
+                }
+                self.call_value(c, vs)
+            }
+            Exp::Index(a, i) => {
+                let av = self.eval(a)?;
+                let iv = self.eval(i)?;
+                self.index_get(&av, &iv)
+            }
+            Exp::Field(a, n) => {
+                let av = self.eval(a)?;
+                self.field_get(&av, n)
+            }
+            Exp::ArrayLit(items) => {
+                let mut vs = Vec::new();
+                for i in items {
+                    vs.push(self.eval(i)?);
+                }
+                Ok(Value::Arr(Rc::new(RefCell::new(vs))))
+            }
+            Exp::MapLit(entries) => {
+                let mut mv = MapVal::default();
+                for en in entries {
+                    let k = match &en.key {
+                        MapKey::Name(n) => Key::Str(n.clone().into_bytes()),
+                        MapKey::Expr(e) => {
+                            let kv = self.eval(e)?;
+                            value_to_key(&kv)?
+                        }
+                    };
+                    let v = self.eval(&en.val)?;
+                    mv.set(k, v);
+                }
+                Ok(Value::Map(Rc::new(RefCell::new(mv))))
+            }
+            Exp::StructLit(name, fields) => {
+                let decl = match self.structs.get(name) {
+                    Some(d) => d,
+                    None => rterr!("未定义的结构体 {}", name),
+                };
+                let mut vals = vec![Value::Void; decl.len()];
+                for (fname, fexp) in fields {
+                    let i = match decl.iter().position(|f| f == fname) {
+                        Some(i) => i,
+                        None => rterr!("结构体 {} 没有字段 {}", name, fname),
+                    };
+                    vals[i] = self.eval(fexp)?;
+                }
+                // 未写出的字段补零值
+                let tys = self.structs.field_types(name).unwrap_or_default();
+                for i in 0..vals.len() {
+                    if vals[i].is_void() {
+                        if let Some((_, t)) = tys.get(i) {
+                            vals[i] = Value::zero_of(t, &self.structs);
+                        }
+                    }
+                }
+                Ok(Value::Struct(Rc::new(StructVal {
+                    name: name.clone(),
+                    fields: decl,
+                    vals: RefCell::new(vals),
+                })))
+            }
+            Exp::Closure { params, ret, body } => {
+                // 按值捕获：自由变量在创建这一刻快照（结构体深拷贝，数组/映射共享句柄）
+                let mut caps: Vec<(String, Value)> = Vec::new();
+                for n in crate::ast::free_vars(params, body) {
+                    if let Some(v) = self.lookup(&n) {
+                        caps.push((n, v));
+                    }
+                }
+                Ok(Value::Closure(Rc::new(ClosureVal {
+                    params: params.clone(),
+                    ret: ret.clone(),
+                    body: body.clone(),
+                    caps,
+                })))
+            }
+            Exp::Spawn(fname, args) => {
+                // 解释器是单线程：spawn 立即在新作用域里跑到结束，结果存进 future。
+                // 语义上与"已经 join 过"等价，凡是靠并发调度才成立的程序不适用于解释器。
+                let mut vals = Vec::new();
+                for a in args {
+                    vals.push(self.eval_exp(a, None)?);
+                }
+                let found = self.prog.items.iter().find_map(|i| match i {
+                    crate::ast::Item::Func(fd) if &fd.name == fname => Some(fd),
+                    _ => None,
+                });
+                let f = match found {
+                    Some(f) => f,
+                    None => return rterr!("spawn 的目标函数 {} 不存在", fname),
+                };
+                let r = self.call_func(f, vals)?;
+                Ok(Value::Future(Rc::new(FutureVal {
+                    state: RefCell::new(Some(r)),
+                })))
+            }
+            Exp::ChanCtor(ty, cap) => {
+                let _ = self.eval_exp(cap, Some(&crate::ast::Type::Int))?;
+                let z = Value::zero_of(ty, &self.structs);
+                Ok(Value::Chan(Rc::new(ChanVal {
+                    inner: RefCell::new(Vec::new()),
+                    closed: std::cell::Cell::new(false),
+                    zero: z,
+                })))
+            }
+            Exp::SharedCtor(_, init) => {
+                let v = self.eval_exp(init, None)?;
+                Ok(Value::Shared(Rc::new(SharedVal {
+                    v: RefCell::new(v),
+                })))
+            }
+        }
+    }
+
+    fn eval_binary(&mut self, op: BinOp, a: &Exp, b: &Exp) -> RResult<Value> {
+        // 短路
+        if matches!(op, BinOp::And) {
+            let l = self.eval(a)?;
+            if !self.truthy(&l)? {
+                return Ok(Value::Bool(false));
+            }
+            let r = self.eval(b)?;
+            return Ok(Value::Bool(self.truthy(&r)?));
+        }
+        if matches!(op, BinOp::Or) {
+            let l = self.eval(a)?;
+            if self.truthy(&l)? {
+                return Ok(Value::Bool(true));
+            }
+            let r = self.eval(b)?;
+            return Ok(Value::Bool(self.truthy(&r)?));
+        }
+        let l = self.eval(a)?;
+        let r = self.eval(b)?;
+        match op {
+            BinOp::Cat => {
+                let mut v = Vec::new();
+                v.extend(val_bytes(&l));
+                v.extend(val_bytes(&r));
+                Ok(Value::str(v))
+            }
+            BinOp::Eq => Ok(Value::Bool(values_equal(&l, &r))),
+            BinOp::Ne => Ok(Value::Bool(!values_equal(&l, &r))),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                arith(op, l, r)
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => compare(op, l, r),
+            BinOp::And | BinOp::Or => unreachable!(),
+        }
+    }
+
+    // ---------- 方法（并发原语占位）----------
+
+    fn call_method(&mut self, recv: Value, name: &str, _args: Vec<Value>) -> RResult<Value> {
+        let _ = &_args;
+        match recv {
+            Value::Future(f) => {
+                if name != "get" {
+                    return rterr!("future 只有 get()，没有 {}()", name);
+                }
+                let st = f.state.borrow_mut().take();
+                match st {
+                    Some(v) => Ok(v),
+                    None => rterr!("future.get() 只能调用一次"),
+                }
+            }
+            Value::Chan(c) => match name {
+                "send" => {
+                    if c.closed.get() {
+                        return rterr!("向已关闭的 chan 发送");
+                    }
+                    // 解释器把通道当无界队列：不模拟背压
+                    c.inner.borrow_mut().push(_args[0].clone());
+                    Ok(Value::Void)
+                }
+                "recv" => {
+                    let mut q = c.inner.borrow_mut();
+                    if !q.is_empty() {
+                        let v = q.remove(0);
+                        Ok(v)
+                    } else if c.closed.get() {
+                        Ok(c.zero.clone())
+                    } else {
+                        rterr!("recv 会阻塞：解释器单线程，空通道无法等待")
+                    }
+                }
+                "close" => {
+                    c.closed.set(true);
+                    Ok(Value::Void)
+                }
+                "is_closed" => Ok(Value::Bool(c.closed.get())),
+                "len" => Ok(Value::Int(c.inner.borrow().len() as i64)),
+                _ => rterr!("chan 没有方法 {}()", name),
+            },
+            Value::Shared(s) => match name {
+                "load" => Ok(s.v.borrow().clone()),
+                "store" => {
+                    *s.v.borrow_mut() = _args[0].clone();
+                    Ok(Value::Void)
+                }
+                "fetch_add" => {
+                    let old = s.v.borrow().clone();
+                    let d = match &_args[0] {
+                        Value::Int(i) => *i,
+                        other => rterr!("fetch_add 需要 int，实际 {}", other),
+                    };
+                    let cur = match &old {
+                        Value::Int(i) => *i,
+                        _ => rterr!("fetch_add 仅支持 shared[int]"),
+                    };
+                    *s.v.borrow_mut() = Value::Int(cur + d);
+                    Ok(Value::Int(cur))
+                }
+                "compare_exchange" => {
+                    let cur = s.v.borrow().clone();
+                    let same = values_equal(&cur, &_args[0]);
+                    if same {
+                        *s.v.borrow_mut() = _args[1].clone();
+                    }
+                    Ok(Value::Bool(same))
+                }
+                _ => rterr!("shared 没有方法 {}()", name),
+            },
+            other => rterr!("{} 没有方法 {}", other, name),
+        }
+    }
+
+    // ---------- 内建函数 ----------
+
+    fn call_builtin(&mut self, name: &str, args: Vec<Value>) -> RResult<Value> {
+        match name {
+            "print" => {
+                let mut buf = self.out.borrow_mut();
+                for (i, a) in args.iter().enumerate() {
+                    if i > 0 {
+                        buf.push(b'\t');
+                    }
+                    buf.extend(prim_to_string(a).into_bytes());
+                }
+                buf.push(b'\n');
+                drop(buf);
+                self.flush_out();
+                Ok(Value::Void)
+            }
+            "to_string" => {
+                let a = arg(&args, 0)?;
+                Ok(Value::str(prim_to_string(a).into_bytes()))
+            }
+            "len" => match arg(&args, 0)? {
+                Value::Str(s) => Ok(Value::Int(s.len() as i64)),
+                Value::Arr(a) => Ok(Value::Int(a.borrow().len() as i64)),
+                Value::Map(m) => Ok(Value::Int(m.borrow().order.len() as i64)),
+                other => rterr!("len 不支持 {}", other),
+            },
+            "push" => match arg(&args, 0)? {
+                Value::Arr(a) => {
+                    let v = arg(&args, 1)?.clone();
+                    a.borrow_mut().push(v);
+                    Ok(Value::Void)
+                }
+                other => rterr!("push 的第一个参数必须是数组，实际 {}", other),
+            },
+            "substr" => {
+                let s = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("substr 第一个参数必须是 string，实际 {}", other),
+                };
+                let i = arg(&args, 1)?.as_int()?;
+                let j = arg(&args, 2)?.as_int()?;
+                let lo = i.max(0) as usize;
+                let hi = (j.max(0) as usize).min(s.len());
+                if lo >= hi {
+                    Ok(Value::str(Vec::new()))
+                } else {
+                    Ok(Value::str(s[lo..hi].to_vec()))
+                }
+            }
+            "find" => {
+                let hay = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("find 第一个参数必须是 string，实际 {}", other),
+                };
+                let needle = match arg(&args, 1)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("find 第二个参数必须是 string，实际 {}", other),
+                };
+                Ok(Value::Int(match find_sub(&hay, &needle) {
+                    Some(i) => i as i64,
+                    None => -1,
+                }))
+            }
+            "char_at" => {
+                let s = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("char_at 第一个参数必须是 string，实际 {}", other),
+                };
+                let i = arg(&args, 1)?.as_int()?;
+                if i < 0 || i as usize >= s.len() {
+                    rterr!("char_at 越界：下标 {}，长度 {}", i, s.len());
+                }
+                Ok(Value::Int(s[i as usize] as i64))
+            }
+            "ord" => {
+                let s = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("ord 需要 string，实际 {}", other),
+                };
+                if s.is_empty() {
+                    rterr!("ord(\"\") 非法：空字符串");
+                }
+                Ok(Value::Int(s[0] as i64))
+            }
+            "chr" => {
+                let i = arg(&args, 0)?.as_int()?;
+                Ok(Value::str(vec![(i & 0xff) as u8]))
+            }
+            "parse_int" => {
+                let s = arg(&args, 0)?.as_bytes();
+                let t = String::from_utf8_lossy(&s).trim().to_string();
+                Ok(Value::Int(t.parse::<i64>().unwrap_or(0)))
+            }
+            "parse_float" => {
+                let s = arg(&args, 0)?.as_bytes();
+                let t = String::from_utf8_lossy(&s).trim().to_string();
+                Ok(Value::Float(t.parse::<f64>().unwrap_or(0.0)))
+            }
+            "error" => {
+                let s = prim_to_string(arg(&args, 0)?);
+                rterr!("{}", s)
+            }
+            "read_file" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                match std::fs::read(&path) {
+                    Ok(d) => Ok(Value::str(d)),
+                    Err(e) => rterr!("read_file 失败 {}: {}", path, e),
+                }
+            }
+            "write_file" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                let data = arg(&args, 1)?.as_bytes();
+                match std::fs::write(&path, &data) {
+                    Ok(_) => Ok(Value::Void),
+                    Err(e) => rterr!("write_file 失败 {}: {}", path, e),
+                }
+            }
+            "run" => {
+                let cmd = prim_to_string(arg(&args, 0)?);
+                match std::process::Command::new("sh").arg("-c").arg(&cmd).status() {
+                    Ok(st) => Ok(Value::Int(st.code().unwrap_or(-1) as i64)),
+                    Err(e) => rterr!("run 失败: {}", e),
+                }
+            }
+            "exec" => {
+                let cmd = prim_to_string(arg(&args, 0)?);
+                match std::process::Command::new("sh").arg("-c").arg(&cmd).output() {
+                    Ok(o) => Ok(Value::str(o.stdout)),
+                    Err(e) => rterr!("exec 失败: {}", e),
+                }
+            }
+            "get_args" => {
+                let vs: Vec<Value> = self.args.iter().map(|s| Value::str(s.as_bytes())).collect();
+                Ok(Value::Arr(Rc::new(RefCell::new(vs))))
+            }
+            "env" => {
+                let k = prim_to_string(arg(&args, 0)?);
+                Ok(Value::str(std::env::var(k).unwrap_or_default().into_bytes()))
+            }
+            "exit" => {
+                let c = arg(&args, 0)?.as_int()? as i32;
+                self.flush_out();
+                std::process::exit(c);
+            }
+            "set_error" => {
+                self.errbuf = prim_to_string(arg(&args, 0)?);
+                Ok(Value::Void)
+            }
+            "last_error" => Ok(Value::str(self.errbuf.as_bytes())),
+            "clear_error" => {
+                self.errbuf.clear();
+                Ok(Value::Void)
+            }
+            "has_error" => Ok(Value::Int(if self.errbuf.is_empty() { 0 } else { 1 })),
+            "cpu_count" => Ok(Value::Int(
+                std::thread::available_parallelism()
+                    .map(|n| n.get() as i64)
+                    .unwrap_or(1),
+            )),
+            _ => rterr!("未知内建函数 {}", name),
+        }
+    }
+}
+
+fn arg<'v>(args: &'v [Value], i: usize) -> RResult<&'v Value> {
+    match args.get(i) {
+        Some(v) => Ok(v),
+        None => Err(RtError {
+            msg: format!("内建函数缺少第 {} 个参数", i + 1),
+        }),
+    }
+}
+
+pub fn is_builtin(n: &str) -> bool {
+    matches!(
+        n,
+        "print"
+            | "to_string"
+            | "len"
+            | "push"
+            | "substr"
+            | "find"
+            | "char_at"
+            | "ord"
+            | "chr"
+            | "parse_int"
+            | "parse_float"
+            | "error"
+            | "read_file"
+            | "write_file"
+            | "run"
+            | "exec"
+            | "get_args"
+            | "env"
+            | "exit"
+            | "cpu_count"
+            | "set_error"
+            | "last_error"
+            | "clear_error"
+            | "has_error"
+    )
+}
+
+impl Value {
+    pub fn as_int(&self) -> RResult<i64> {
+        match self {
+            Value::Int(i) => Ok(*i),
+            Value::Float(f) => Ok(*f as i64),
+            other => Err(RtError {
+                msg: format!("期望 int，实际 {}", other),
+            }),
+        }
+    }
+}
+
+fn value_to_key(v: &Value) -> RResult<Key> {
+    match v {
+        Value::Int(i) => Ok(Key::Int(*i)),
+        Value::Float(f) => Ok(Key::Float(f.to_bits())),
+        Value::Bool(b) => Ok(Key::Bool(*b)),
+        Value::Str(s) => Ok(Key::Str((**s).clone())),
+        other => Err(RtError {
+            msg: format!("不能作为映射键的类型：{}", other),
+        }),
+    }
+}
+
+fn key_to_value(k: &Key) -> Value {
+    match k {
+        Key::Int(i) => Value::Int(*i),
+        Key::Float(b) => Value::Float(f64::from_bits(*b)),
+        Key::Bool(b) => Value::Bool(*b),
+        Key::Str(s) => Value::str(s.clone()),
+    }
+}
+
+fn prim_to_string(v: &Value) -> String {
+    match v {
+        Value::Void => String::new(),
+        other => format!("{}", other),
+    }
+}
+
+/// 拼接用的字节视图：字符串直接给原始字节，不做 UTF-8 校验。
+/// `..` 在 C 后端是按长度 memcpy 的字节拼接，解释器必须同样按字节处理，
+/// 否则 `chr(230)` 这类单字节会被替换成 U+FFFD（3 字节），逐字节重建中文时整串失真。
+fn val_bytes(v: &Value) -> Vec<u8> {
+    match v {
+        Value::Void => Vec::new(),
+        Value::Str(s) => (**s).clone(),
+        other => format!("{}", other).into_bytes(),
+    }
+}
+
+fn values_equal(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => x == y,
+        (Value::Float(x), Value::Float(y)) => x == y,
+        (Value::Int(x), Value::Float(y)) | (Value::Float(y), Value::Int(x)) => (*x as f64) == *y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
+        (Value::Str(x), Value::Str(y)) => x == y,
+        (Value::Ptr(x), Value::Ptr(y)) => x == y,
+        (Value::Void, Value::Void) => true,
+        (Value::Arr(x), Value::Arr(y)) => Rc::ptr_eq(x, y),
+        (Value::Map(x), Value::Map(y)) => Rc::ptr_eq(x, y),
+        (Value::Struct(x), Value::Struct(y)) => {
+            x.name == y.name
+                && x.vals.borrow().iter().zip(y.vals.borrow().iter()).all(|(a, b)| values_equal(a, b))
+        }
+        _ => false,
+    }
+}
+
+fn arith(op: BinOp, l: Value, r: Value) -> RResult<Value> {
+    use BinOp::*;
+    match (&l, &r) {
+        (Value::Int(a), Value::Int(b)) => {
+            let (a, b) = (*a, *b);
+            Ok(Value::Int(match op {
+                Add => a.wrapping_add(b),
+                Sub => a.wrapping_sub(b),
+                Mul => a.wrapping_mul(b),
+                Div => {
+                    if b == 0 {
+                        return Err(RtError {
+                            msg: "整数除以零".into(),
+                        });
+                    }
+                    a.wrapping_div(b)
+                }
+                Mod => {
+                    if b == 0 {
+                        return Err(RtError {
+                            msg: "整数取模零".into(),
+                        });
+                    }
+                    a.wrapping_rem(b)
+                }
+                _ => unreachable!(),
+            }))
+        }
+        _ => {
+            let a = num_as_f64(&l)?;
+            let b = num_as_f64(&r)?;
+            Ok(Value::Float(match op {
+                Add => a + b,
+                Sub => a - b,
+                Mul => a * b,
+                Div => a / b,
+                Mod => a % b,
+                _ => unreachable!(),
+            }))
+        }
+    }
+}
+
+fn num_as_f64(v: &Value) -> RResult<f64> {
+    match v {
+        Value::Int(i) => Ok(*i as f64),
+        Value::Float(f) => Ok(*f),
+        other => Err(RtError {
+            msg: format!("期望数值，实际 {}", other),
+        }),
+    }
+}
+
+fn compare(op: BinOp, l: Value, r: Value) -> RResult<Value> {
+    use BinOp::*;
+    let ord = match (&l, &r) {
+        (Value::Str(a), Value::Str(b)) => a.cmp(b),
+        _ => {
+            let a = num_as_f64(&l)?;
+            let b = num_as_f64(&r)?;
+            a.partial_cmp(&b).unwrap_or(std::cmp::Ordering::Equal)
+        }
+    };
+    Ok(Value::Bool(match op {
+        Lt => ord == std::cmp::Ordering::Less,
+        Le => ord != std::cmp::Ordering::Greater,
+        Gt => ord == std::cmp::Ordering::Greater,
+        Ge => ord != std::cmp::Ordering::Less,
+        _ => unreachable!(),
+    }))
+}
+
+fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    if needle.len() > hay.len() {
+        return None;
+    }
+    (0..=hay.len() - needle.len()).find(|&i| &hay[i..i + needle.len()] == needle)
+}

@@ -1,0 +1,3 @@
+-- expect: reject(E2001)
+-- type 只能是 struct 定义
+type X = int;

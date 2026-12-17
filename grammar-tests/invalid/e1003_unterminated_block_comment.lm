@@ -1,0 +1,5 @@
+-- expect: reject(E1003)
+--[[ never closed
+function main(): int
+  return 0
+end

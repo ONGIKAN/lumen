@@ -1,0 +1,5 @@
+-- expect: reject(E2006)
+function main(): int
+  1 = 2;
+  return 0
+end

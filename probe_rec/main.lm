@@ -1,0 +1,17 @@
+type Node = struct kind: int, kids: Node[], tag: string end
+type P = struct a: int end
+function walk(n: Node): int
+  local s = n.kind;
+  for i = 0, #n.kids - 1 do
+    s = s + walk(n.kids[i]);
+  end;
+  return s;
+end
+function main(): int
+  local a = Node { kind = 1, kids = [], tag = "x" };
+  local b = Node { kind = 2, kids = [a, a], tag = "y" };
+  print(walk(b));
+  local p = P { a = 1 };
+  print(p.a);
+  return 0
+end

@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: 调用实参嵌套调用、括号表达式
+
+function f(x: int): int
+  return x
+end
+
+function main(): int
+  print(f(f(1)));
+  print(f((1 + 2) * 3));
+  return 0
+end

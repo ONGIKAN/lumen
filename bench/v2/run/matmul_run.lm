@@ -1,0 +1,38 @@
+
+function main(): int
+  local n = 192;
+  local nn = n * n;
+  local a: float[] = [];
+  local b: float[] = [];
+  local c: float[] = [];
+  local i = 0;
+  while i < nn do
+    push(a, (i * 37) % 1000);
+    push(b, (i * 91) % 1000);
+    push(c, 0.0);
+    i = i + 1
+  end;
+  local r = 0;
+  while r < n do
+    local col = 0;
+    while col < n do
+      local acc = 0.0;
+      local k = 0;
+      while k < n do
+        acc = acc + a[r * n + k] * b[k * n + col];
+        k = k + 1
+      end;
+      c[r * n + col] = acc;
+      col = col + 1
+    end;
+    r = r + 1
+  end;
+  local tot = 0.0;
+  i = 0;
+  while i < nn do
+    tot = tot + c[i];
+    i = i + 1
+  end;
+  print(tot);
+  return 0
+end

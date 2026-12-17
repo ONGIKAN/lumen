@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen 性能报告 · v0.3.1</title>
+<link rel="preconnect" href="https://miaoda.feishu.cn">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@500;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{
+  --bg:#fbfaf6; --panel:#f4f2ec; --ink:#1b1a18; --ink2:#45423c; --muted:#86817a;
+  --line:#e2ded4; --line2:#efece4; --accent:#a8432f; --accent-soft:#f7eae5;
+  --bar-c:#c9c2b4; --good:#2f7a63; --bad:#b4462f;
+  --code-bg:#1c1e24; --shadow:0 1px 2px rgba(28,26,22,.06),0 10px 30px rgba(28,26,22,.08);
+}
+html[data-theme="dark"]{
+  --bg:#12141a; --panel:#181b22; --ink:#e9e6df; --ink2:#c2beb5; --muted:#8a857d;
+  --line:#2d333e; --line2:#242a34; --accent:#e0765c; --accent-soft:#33221d;
+  --bar-c:#3a3f48; --good:#5fbf9b; --bad:#e0765c;
+  --code-bg:#0d0f13; --shadow:0 1px 2px rgba(0,0,0,.45),0 10px 30px rgba(0,0,0,.4);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:70px}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Noto Sans SC",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:16px;line-height:1.75;-webkit-font-smoothing:antialiased}
+#progress{position:fixed;left:0;top:0;height:3px;width:0;background:var(--accent);z-index:60;transition:width .12s linear}
+header{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);opacity:.97}
+.hbar{max-width:1080px;margin:0 auto;padding:11px 22px;display:flex;align-items:center;gap:16px}
+.brand{font-family:"Noto Serif SC",serif;font-size:17px;font-weight:700;flex:0 0 auto}
+.brand i{font-style:normal;color:var(--accent)}
+nav.hlinks{display:flex;gap:2px;flex:1 1 auto;overflow:auto;scrollbar-width:none}
+nav.hlinks::-webkit-scrollbar{display:none}
+nav.hlinks a{text-decoration:none;color:var(--muted);font-size:13px;padding:5px 10px;border-radius:7px;white-space:nowrap}
+nav.hlinks a:hover{color:var(--ink);background:var(--line2)}
+nav.hlinks a.on{color:var(--accent);background:var(--accent-soft)}
+button{font-family:inherit;cursor:pointer}
+.btn{border:1px solid var(--line);background:var(--panel);color:var(--ink2);border-radius:8px;
+  padding:6px 10px;font-size:12.8px;display:inline-flex;align-items:center;gap:5px}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+main{max-width:1080px;margin:0 auto;padding:0 22px 110px;overflow-x:clip}
+.hero{padding:52px 0 30px;border-bottom:1px solid var(--line)}
+.hero .kicker{font-size:11.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:12px}
+.hero h1{font-family:"Noto Serif SC",serif;font-size:40px;line-height:1.2;margin:0 0 12px;font-weight:900;letter-spacing:-.015em}
+.hero h1 em{font-style:normal;color:var(--accent)}
+.hero p{margin:0;color:var(--muted);font-size:14.5px;max-width:620px}
+.hero .meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.tag{font-size:11.5px;padding:3px 9px;border-radius:20px;background:var(--panel);border:1px solid var(--line);color:var(--ink2)}
+.tag.a{background:var(--accent-soft);border-color:transparent;color:var(--accent)}
+h2{font-family:"Noto Serif SC",serif;font-size:24px;margin:60px 0 8px;font-weight:700;line-height:1.4}
+h2::before{content:"";display:block;width:26px;height:2px;background:var(--accent);margin-bottom:14px}
+h2+.lead{color:var(--muted);font-size:14px;margin:0 0 22px}
+h3{font-size:15.5px;margin:30px 0 12px;font-weight:700}
+p{color:var(--ink2);margin:12px 0}
+strong{color:var(--ink)}
+code{font-family:"JetBrains Mono",monospace;font-size:.86em;background:var(--panel);border:1px solid var(--line2);
+  border-radius:4px;padding:1px 5px;color:var(--accent);white-space:nowrap;
+  font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+/* 关键数字 */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 8px}
+.stat{border:1px solid var(--line);border-radius:12px;padding:16px 16px 14px;background:var(--panel)}
+.stat .n{font-family:"Noto Serif SC",serif;font-size:29px;font-weight:900;line-height:1.1;letter-spacing:-.02em}
+.stat .n small{font-size:14px;font-weight:500;color:var(--muted);margin-left:2px}
+.stat .l{font-size:12px;color:var(--muted);margin-top:7px;line-height:1.5}
+.stat.hl{border-color:var(--accent);background:var(--accent-soft)}
+.stat.hl .n{color:var(--accent)}
+/* 条形 */
+.panel{border:1px solid var(--line);border-radius:12px;padding:18px 18px 10px;margin:18px 0}
+.ptop{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap}
+.ptop .t{font-size:13px;color:var(--muted)}
+.switch{display:flex;gap:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.switch button{border:0;background:transparent;color:var(--muted);font-size:12px;padding:5px 10px}
+.switch button.on{background:var(--accent);color:#fff}
+.rows{margin-top:6px}
+.rows.wide .row{grid-template-columns:158px minmax(0,1fr) 92px;gap:14px}
+.rows.wide .kn{font-family:"Noto Sans SC",sans-serif;font-size:12.5px;line-height:1.45}
+.row{display:grid;grid-template-columns:76px minmax(0,1fr) 132px;gap:12px;align-items:center;
+  padding:9px 0;border-bottom:1px solid var(--line2)}
+.row:last-child{border-bottom:0}
+.row .kn{font-family:"JetBrains Mono",monospace;font-size:12.5px;color:var(--ink2)}
+.track{position:relative;height:30px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.bar{height:11px;border-radius:3px;min-width:2px;transition:width .5s cubic-bezier(.2,.7,.3,1)}
+.bar.lm{background:var(--accent)}
+.bar.c{background:var(--bar-c)}
+.row .v{text-align:right;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--muted);line-height:1.5}
+.row .v b{color:var(--ink);font-weight:600}
+.pill{display:inline-block;font-family:"JetBrains Mono",monospace;font-size:11px;padding:1px 6px;border-radius:20px;margin-top:2px}
+.pill.g{background:rgba(47,122,99,.14);color:var(--good)}
+.pill.r{background:rgba(180,70,47,.14);color:var(--bad)}
+html[data-theme="dark"] .pill.g{background:rgba(95,191,155,.16)}
+html[data-theme="dark"] .pill.r{background:rgba(224,118,92,.16)}
+.legend{display:flex;gap:16px;font-size:11.5px;color:var(--muted);margin:2px 0 8px;flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+/* 热力表 */
+.tw{overflow-x:auto;max-width:100%;border:1px solid var(--line);border-radius:10px;margin:16px 0;-webkit-overflow-scrolling:touch}
+table{border-collapse:collapse;width:100%;font-size:12.8px;min-width:720px}
+th{background:var(--panel);color:var(--ink2);font-weight:600;padding:8px 6px;border-bottom:1px solid var(--line);
+  white-space:nowrap;text-align:center;position:sticky;top:0;cursor:pointer;user-select:none}
+th:first-child,td:first-child{text-align:left;padding-left:13px;position:sticky;left:0;background:var(--bg);z-index:2}
+th:first-child{background:var(--panel);z-index:3}
+th.hover{color:var(--accent)}
+th .ar{opacity:.35;font-size:9px;margin-left:2px}
+td{padding:7px 6px;border-bottom:1px solid var(--line2);text-align:center;
+  font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--ink2)}
+tr:last-child td{border-bottom:0}
+td.lm{font-weight:700;color:var(--ink)}
+td.name{font-family:"inherit";font-size:13px}
+td.name b{font-weight:600}
+td.name span{color:var(--muted);font-size:11px;margin-left:4px}
+/* 堆叠 */
+.stack{display:flex;height:34px;border-radius:8px;overflow:hidden;margin:10px 0 4px;border:1px solid var(--line)}
+.stack div{display:flex;align-items:center;justify-content:center;font-size:11.5px;color:#fff;
+  font-family:"JetBrains Mono",monospace;overflow:hidden;white-space:nowrap}
+.scale{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-family:"JetBrains Mono",monospace}
+/* 修复对比 */
+.vs{display:grid;grid-template-columns:1fr;gap:10px;margin:14px 0}
+.vsrow{display:grid;grid-template-columns:120px 1fr 96px;gap:12px;align-items:center;font-size:12.5px}
+.vsrow .lb{color:var(--muted)}
+.vsrow .tr{height:26px;background:var(--line2);border-radius:5px;overflow:hidden}
+.vsrow .fl{height:100%;border-radius:5px;display:flex;align-items:center;padding-left:8px;
+  font-family:"JetBrains Mono",monospace;font-size:11px;color:#fff;white-space:nowrap}
+.vsrow .num{text-align:right;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--ink)}
+/* 结论卡 */
+.note{border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 8px 8px 0;
+  padding:12px 16px;margin:16px 0;font-size:14px;color:var(--ink)}
+.note b{color:var(--accent)}
+.warn{border-left-color:#b4462f}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.kv{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line2);font-size:13px}
+.kv:last-child{border-bottom:0}
+.kv span{color:var(--muted)}
+.kv b{font-family:"JetBrains Mono",monospace;font-weight:600}
+footer{border-top:1px solid var(--line);margin-top:60px;padding-top:22px;color:var(--muted);font-size:12.5px;line-height:1.9}
+footer code{font-size:11.5px}
+#top{position:fixed;right:22px;bottom:26px;width:38px;height:38px;border-radius:50%;border:1px solid var(--line);
+  background:var(--bg);color:var(--ink2);box-shadow:var(--shadow);display:none;align-items:center;justify-content:center;z-index:45}
+#top.on{display:flex}
+#top:hover{color:var(--accent);border-color:var(--accent)}
+@media(max-width:860px){
+  .stats{grid-template-columns:1fr 1fr}
+  .hero h1{font-size:30px}
+  .hero{padding:34px 0 24px}
+  .row{grid-template-columns:58px minmax(0,1fr) 92px;gap:8px}
+  .row .v{font-size:11px}
+  .rows.wide .row{grid-template-columns:minmax(0,1fr) 78px;gap:4px 10px}
+  .rows.wide .kn{grid-column:1/-1}
+  .rows.wide .track{grid-column:1}
+  .grid2{grid-template-columns:1fr}
+  h2{margin-top:44px}
+  nav.hlinks{display:none}
+  code{white-space:normal;word-break:break-word}
+  .stat .n{font-size:25px}
+  .note{font-size:13px}
+}
+</style>
+</head>
+<body>
+<div id="progress"></div>
+<header>
+  <div class="hbar">
+    <div class="brand">Lumen <i>性能</i></div>
+    <nav class="hlinks" id="hl">
+      <a href="#overview">概览</a>
+      <a href="#runtime">运行时</a>
+      <a href="#languages">全语言</a>
+      <a href="#interp">解释档</a>
+      <a href="#build">编译侧</a>
+      <a href="#method">口径</a>
+    </nav>
+    <button class="btn" id="themeBtn" aria-label="切换主题">◐</button>
+  </div>
+</header>
+<main>
+  <div class="hero">
+    <div class="kicker">Benchmark Report · 2026-12-09</div>
+    <h1>九内核、十语言、<br>131 个编译单元</h1>
+    <p>Lumen v0.3.1 在本机重采的全部性能数据。运行时用 C 作基准，编译侧用 2.2 万行的 <code>tbox</code> 工程实测增量。</p>
+    <div class="meta">
+      <span class="tag a">v0.3.1</span>
+      <span class="tag">Intel Xeon 6759P-C · 4 vCPU</span>
+      <span class="tag">Ubuntu · cc 11.4.0</span>
+      <span class="tag">9 内核 × 10 语言</span>
+      <span class="tag">22528 行 / 131 单元</span>
+    </div>
+  </div>
+
+  <section id="overview">
+    <div class="stats">
+      <div class="stat hl"><div class="n">0.90<small>×</small></div><div class="l">编译档几何平均<br>相对 C（同批口径）</div></div>
+      <div class="stat"><div class="n" id="s1">—</div><div class="l">综合分<br>C = 1000</div></div>
+      <div class="stat"><div class="n">3.58<small>×</small></div><div class="l">解释档几何平均<br>279 分</div></div>
+      <div class="stat"><div class="n">79.3<small>s</small></div><div class="l">冷编译 131 单元<br>全命中仅 3.08 s</div></div>
+    </div>
+    <div class="note">
+      <b>一句话结论</b>：九项里七项不慢于 C（最好 <code>struct</code> 0.74×，最差 <code>matmul</code> 1.02×），
+      几何平均卡在 0.90–0.93 之间摆动。真正的问题不在运行时，在<b>编译侧空转 3.08 s</b>——
+      改一行代码要 3.77 s，其中 3.08 s 与改动无关。
+    </div>
+  </section>
+
+  <section id="runtime">
+    <h2>运行时：九内核逐项</h2>
+    <p class="lead">每行独立归一，同色系长条是 Lumen，灰条是 C。比值 &lt; 1 表示 Lumen 更快。</p>
+    <div class="panel">
+      <div class="ptop">
+        <span class="t" id="rtHint">同批口径：十门语言同一时段测，各取 5 次最小</span>
+        <div class="switch" id="rtSwitch">
+          <button data-m="batch" class="on">同批</button>
+          <button data-m="duel">交替对拍</button>
+        </div>
+      </div>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Lumen v0.3.1</span><span><i style="background:var(--bar-c)"></i>C (-O2)</span><span style="margin-left:auto">单位：毫秒</span></div>
+      <div class="rows" id="rtRows"></div>
+    </div>
+  </section>
+
+  <section id="languages">
+    <h2>十门语言横向对比</h2>
+    <p class="lead">单元格是相对 C 的倍数，越小越好。点表头按该内核排序。</p>
+    <div class="tw">
+      <table id="heat">
+        <thead><tr id="heatHead"></tr></thead>
+        <tbody id="heatBody"></tbody>
+      </table>
+    </div>
+    <p style="font-size:12.5px;color:var(--muted)">PHP 本机无解释器、软件源不可用，本表缺席。所有校验和一致。</p>
+  </section>
+
+  <section id="interp">
+    <h2>解释档：JIT 之后的位置</h2>
+    <p class="lead">不编译、直接 <code>lumen run</code>，含约 18 ms 的解析与 JIT 开销。基准仍是 C 的编译档。</p>
+    <div class="panel">
+      <div class="legend"><span><i style="background:var(--accent)"></i>Lumen 解释档 vs C</span></div>
+      <div class="rows" id="ipRows"></div>
+    </div>
+    <div class="note">
+      <b>几何平均 3.58×</b>，279 分。九项里有八项落在 1.2–5.5 倍区间，
+      唯一掉队的是 <code>map</code>（10.07×）——哈希表每轮 put/get 都要经过装箱值。
+    </div>
+  </section>
+
+  <section id="build">
+    <h2>编译侧：131 个单元的真实增量</h2>
+    <p class="lead">工程 22528 行拆分 131 个编译单元。这一组数字比运行时更值得看。</p>
+    <div class="panel">
+      <div class="legend"><span><i style="background:var(--accent)"></i>耗时（秒）</span></div>
+      <div class="rows wide" id="bdRows"></div>
+    </div>
+
+    <h3>空转的 3.08 秒花在哪</h3>
+    <p>一个文件都没改、全部命中缓存时，构建仍然要 3.08 s。拆开是这样：</p>
+    <div class="stack">
+      <div style="width:74%;background:var(--accent)">前端 2.28 s</div>
+      <div style="width:26%;background:#6b7f96">链接 0.80 s</div>
+    </div>
+    <div class="scale"><span>0</span><span>3.08 s</span></div>
+    <p style="font-size:13px">链接 132 个目标文件（4.69 MB）实测 <b>0.80 s</b>，剩下的 <b>2.28 s</b> 是解析 131 个源文件 + 检查 + 缓存判定。
+    也就是说：<b>改一个叶子模块 3.77 s，其中 0.69 s 才是真正因为改动付出的成本</b>。</p>
+
+    <h3>改公共类型：修好之前 80.9 s</h3>
+    <p style="font-size:12px;color:var(--muted);margin:0 0 2px">条形为对数刻度，否则 17 倍差会把短条压到看不见</p>
+    <div class="vs">
+      <div class="vsrow"><div class="lb">修复前<br><span style="font-size:11px">130 重编</span></div>
+        <div class="tr"><div class="fl" style="width:100%;background:var(--bar-c);color:var(--ink2)">80.9 s</div></div>
+        <div class="num" style="color:var(--bad)">×17.5</div></div>
+      <div class="vsrow"><div class="lb">修复后<br><span style="font-size:11px">2 重编</span></div>
+        <div class="tr"><div class="fl" id="fixBar" style="width:6%;background:var(--accent)">4.64 s</div></div>
+        <div class="num" style="color:var(--good)">4.64 s</div></div>
+    </div>
+    <p style="font-size:13px">给 <code>Stat</code> 加一个字段，从 130 个模块全量重编降到 2 个（<code>types.lm</code> 自身 + 带字面量的入口）。
+    代价是结构体描述符必须收敛到单一拥有者。</p>
+
+    <div class="note warn">
+      <b>W9 边界</b>：同一字段如果插在 <code>Stat</code> 最前面，重编回到 <b>112 个 / 72.3 s</b>。
+      因为紧凑结构体的字段访问是按下标编的，顺序一变偏移全变。<b>结构体字段顺序就是 ABI，加字段只能追加在末尾。</b>
+    </div>
+  </section>
+
+  <section id="method">
+    <h2>口径、噪声与复现</h2>
+    <div class="grid2">
+      <div class="panel" style="padding:16px">
+        <h3 style="margin-top:0">两套口径差在哪</h3>
+        <div class="kv"><span>同批口径（主表）</span><b>0.904× → 1107 分</b></div>
+        <div class="kv"><span>交替对拍（更保守）</span><b>0.931× → 1074 分</b></div>
+        <div class="kv"><span>两者差异</span><b>约 3%，噪声量级</b></div>
+        <div class="kv"><span>机间不可比</span><b>本机 cc 为 Ubuntu 11.4.0</b></div>
+        <p style="font-size:12.5px;margin-bottom:0">BENCH.md 里 v9 的 1094 分测于另一台机器（Debian 12）。版本间分数不能直接相减，能比的是同机同批的逐项比值。</p>
+      </div>
+      <div class="panel" style="padding:16px">
+        <h3 style="margin-top:0">怎么自己跑一遍</h3>
+        <p style="font-size:12.5px;margin:6px 0">运行时（C 与 Lumen 交替，各 20 次取最小）：</p>
+        <p style="font-size:12px;margin:4px 0"><code>cd bench/v2 &amp;&amp; N=20 R=1 bash duel.sh</code></p>
+        <p style="font-size:12.5px;margin:10px 0 6px">十语言全量：</p>
+        <p style="font-size:12px;margin:4px 0"><code>cd bench/v2 &amp;&amp; ROUNDS=3 bash run.sh</code></p>
+        <p style="font-size:12.5px;margin:10px 0 6px">编译侧四项：</p>
+        <p style="font-size:12px;margin:4px 0"><code>cd stress &amp;&amp; python3 tools/measure.py cold --reps 3</code></p>
+        <p style="font-size:12px;margin:4px 0"><code>… leaf / types</code></p>
+      </div>
+    </div>
+    <div class="note">
+      <b>读数噪声</b>：九项里 <code>sieve</code>、<code>arr</code>、<code>map</code> 单轮极差 6–7%，其余 ≤1%。
+      冷编译受文件系统影响更明显，同一台机上两次测量可差 5–30%，所以看中位数不看单次。
+    </div>
+  </section>
+
+  <footer>
+    <p>数据文件：<code>bench/v2/</code>（运行时源码与脚本）、<code>stress/bench.json</code>（编译侧原始采样）、<code>stress/REPORT.md</code>（压测报告）。</p>
+    <p>全部校验和一致：fib 2178309 · loop 9990000000 · sieve 148933 · arr 95998839 · float 16695311365 · map 1000000 · sort 5044089 · struct 1499998500000 · matmul 1765502948224</p>
+  </footer>
+</main>
+<button id="top" aria-label="回到顶部">↑</button>
+
+<script>
+const D = {"kernels": ["fib", "loop", "sieve", "arr", "float", "map", "sort", "struct", "matmul"], "langs": {"c": {"ms": [3.886, 60.571, 6.441, 10.252, 12.09, 2.74, 7.17, 7.8, 7.4], "ratio": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], "gm": 1.0, "score": 1000}, "cpp": {"ms": [3.943, 60.595, 6.582, 10.291, 12.131, 3.093, 6.939, 13.788, 7.234], "ratio": [1.015, 1.0, 1.022, 1.004, 1.003, 1.129, 0.968, 1.768, 0.978], "gm": 1.0784, "score": 927}, "rs": {"ms": [5.539, 36.248, 6.837, 8.651, 12.07, 9.82, 7.31, 7.69, 7.6], "ratio": [1.425, 0.598, 1.061, 0.844, 0.998, 3.584, 1.02, 0.986, 1.027], "gm": 1.1222, "score": 891}, "go": {"ms": [9.723, 60.438, 6.333, 8.861, 12.05, 22.44, 8.21, 8.88, 6.69], "ratio": [2.502, 0.998, 0.983, 0.864, 0.997, 8.19, 1.145, 1.138, 0.904], "gm": 1.3981, "score": 715}, "java": {"ms": [8.732, 63.209, 12.111, 9.305, 16.79, 31.68, 21.57, 40.48, 12.85], "ratio": [2.247, 1.044, 1.88, 0.908, 1.389, 11.562, 3.008, 5.19, 1.736], "gm": 2.2915, "score": 436}, "js": {"ms": [20.948, 40.913, 16.638, 18.223, 15.78, 21.26, 17.22, 154.48, 17.44], "ratio": [5.391, 0.675, 2.583, 1.778, 1.305, 7.759, 2.402, 19.805, 2.357], "gm": 2.9879, "score": 335}, "py": {"ms": [202.985, 1468.926, 258.569, 181.169, 564.68, 108.55, 91.06, 417.21, 967.13], "ratio": [52.235, 24.251, 40.144, 17.672, 46.706, 39.617, 12.7, 53.488, 130.693], "gm": 37.5277, "score": 27}, "rb": {"ms": [127.964, 547.305, 146.29, 87.922, 435.27, 75.2, 78.42, 231.82, 422.96], "ratio": [32.929, 9.036, 22.712, 8.576, 36.002, 27.445, 10.937, 29.721, 57.157], "gm": 21.6933, "score": 46}, "lua": {"ms": [159.84, 240.869, 118.953, 66.245, 101.49, 19.26, 54.24, 194.27, 258.81], "ratio": [41.132, 3.977, 18.468, 6.462, 8.395, 7.029, 7.565, 24.906, 34.974], "gm": 12.5257, "score": 80}, "lm": {"ms": [3.755, 59.811, 5.536, 7.854, 10.768, 2.652, 7.094, 5.749, 7.535], "ratio": [0.966, 0.987, 0.859, 0.766, 0.891, 0.968, 0.989, 0.737, 1.018], "gm": 0.9037, "score": 1107}}, "c_ms": [3.886, 60.571, 6.441, 10.252, 12.09, 2.74, 7.17, 7.8, 7.4], "lumen_ratio": [0.966, 0.987, 0.859, 0.766, 0.891, 0.968, 0.989, 0.737, 1.018], "lumen_gm": 0.9037, "interp": {"ms": [21.208, 72.383, 31.679, 31.88, 22.265, 27.593, 30.91, 28.572, 24.402], "ratio": [5.458, 1.195, 4.918, 3.11, 1.842, 10.07, 4.311, 3.663, 3.298], "gm": 3.5789, "score": 279}, "duel": {"ratio": [0.999, 0.996, 0.852, 0.837, 0.888, 1.026, 0.967, 0.833, 1.008], "gm": 0.9308, "score": 1074, "lm_ms": [3.676, 59.55, 5.229, 6.634, 10.672, 2.586, 6.913, 5.531, 7.339], "c_ms": [3.68, 59.8, 6.139, 7.927, 12.02, 2.52, 7.15, 6.64, 7.28]}, "duel_last": [0.999, 0.992, 0.874, 0.847, 0.889, 1.008, 0.963, 0.833, 1.019], "build": {"cold": 79.281, "cold_min": 78.635, "noop": 3.079, "leaf": 3.766, "types": 4.64, "link": 0.8, "link_obj": 132, "link_mb": 4.69, "units": 131, "types_before": {"sec": 80.9, "rebuild": 130}, "w9_head": {"sec": 72.3, "rebuild": 112}, "frontend": 2.28}, "lumen_ms": [3.755, 59.811, 5.536, 7.854, 10.768, 2.652, 7.094, 5.749, 7.535]};
+const K = D.kernels;
+const NAME = {lm:'Lumen', c:'C', cpp:'C++', rs:'Rust', go:'Go', java:'Java', js:'JavaScript', lua:'Lua', rb:'Ruby', py:'Python'};
+const SUB = {lm:'编译档', c:'-O2 基准', cpp:'-O2', rs:'-O', go:'默认', java:'JIT', js:'V8', lua:'5.3', rb:'3.0', py:'3.12'};
+
+document.getElementById('s1').textContent = D.langs.lm.score;
+const root = document.documentElement;
+function setTheme(t){ root.dataset.theme = t; try{ localStorage.setItem('lm-bench-theme', t); }catch(e){} }
+(function(){
+  let t = null;
+  try{ t = localStorage.getItem('lm-bench-theme'); }catch(e){}
+  if(!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  setTheme(t);
+})();
+document.getElementById('themeBtn').onclick = () => setTheme(root.dataset.theme === 'dark' ? 'light' : 'dark');
+
+/* 进度 + 回顶 */
+const prog = document.getElementById('progress'), topBtn = document.getElementById('top');
+addEventListener('scroll', () => {
+  const h = document.documentElement, max = h.scrollHeight - h.clientHeight;
+  prog.style.width = (max > 0 ? h.scrollTop / max * 100 : 0) + '%';
+  topBtn.classList.toggle('on', h.scrollTop > 600);
+}, {passive:true});
+topBtn.onclick = () => scrollTo({top:0, behavior:'smooth'});
+
+/* 顶部导航高亮 */
+const hl = document.getElementById('hl');
+document.querySelectorAll('section').forEach(s => {
+  new IntersectionObserver(es => {
+    es.forEach(e => {
+      if(e.isIntersecting){
+        hl.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + s.id));
+      }
+    });
+  }, {rootMargin:'-30% 0px -60% 0px'}).observe(s);
+});
+
+/* 九内核条形 */
+function renderRuntime(mode){
+  const lm = mode === 'batch' ? D.lumen_ms : D.duel.lm_ms;
+  const c  = mode === 'batch' ? D.c_ms : D.duel.c_ms;
+  const rt = mode === 'batch' ? D.lumen_ratio : D.duel.ratio;
+  document.getElementById('rtHint').textContent = mode === 'batch'
+    ? '同批口径：十门语言同一时段测，各取 5 次最小'
+    : '交替口径：C 与 Lumen 轮流跑，各 20 次取最小';
+  document.getElementById('rtRows').innerHTML = K.map((k, i) => {
+    const a = lm[i], b = c[i], r = rt[i], mx = Math.max(a, b);
+    const win = r < 1;
+    return '<div class="row"><div class="kn">' + k + '</div>' +
+      '<div class="track">' +
+        '<div class="bar lm" style="width:' + (a / mx * 100).toFixed(1) + '%"></div>' +
+        '<div class="bar c" style="width:' + (b / mx * 100).toFixed(1) + '%"></div>' +
+      '</div>' +
+      '<div class="v"><b>' + a.toFixed(2) + '</b> / ' + b.toFixed(2) + '<br>' +
+      '<span class="pill ' + (win ? 'g' : 'r') + '">' + r.toFixed(3) + '×</span></div></div>';
+  }).join('');
+}
+renderRuntime('batch');
+document.querySelectorAll('#rtSwitch button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#rtSwitch button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    renderRuntime(b.dataset.m);
+  };
+});
+
+/* 解释档 */
+(function(){
+  const ms = D.interp.ms, rt = D.interp.ratio, mx = Math.max(...rt);
+  document.getElementById('ipRows').innerHTML = K.map((k, i) =>
+    '<div class="row"><div class="kn">' + k + '</div>' +
+    '<div class="track"><div class="bar lm" style="width:' + (rt[i] / mx * 100).toFixed(1) + '%"></div></div>' +
+    '<div class="v"><b>' + ms[i].toFixed(1) + '</b> ms<br><span class="pill ' + (rt[i] < 3 ? 'g' : 'r') + '">' + rt[i].toFixed(2) + '×</span></div></div>'
+  ).join('');
+})();
+
+/* 编译侧 */
+(function(){
+  const rows = [
+    {k:'冷编译（131 单元全重编）', v:D.build.cold, note:'131 重编'},
+    {k:'改公共类型（Stat 加字段）', v:D.build.types, note:'2 重编'},
+    {k:'改叶子模块', v:D.build.leaf, note:'1 重编'},
+    {k:'空转（全命中，什么都不改）', v:D.build.noop, note:'0 重编'}
+  ];
+  const mx = Math.max(...rows.map(r => r.v));
+  document.getElementById('bdRows').innerHTML = rows.map(r =>
+    '<div class="row"><div class="kn" style="font-family:inherit;font-size:12.5px">' + r.k + '</div>' +
+    '<div class="track"><div class="bar lm" style="width:' + (r.v / mx * 100).toFixed(1) + '%"></div></div>' +
+    '<div class="v"><b>' + r.v.toFixed(2) + '</b> s<br><span style="font-size:11px">' + r.note + '</span></div></div>'
+  ).join('');
+})();
+
+/* 热力表 */
+let sortKey = -1, sortAsc = true;
+function heatColor(r){
+  const t = Math.max(-1, Math.min(1, Math.log2(r) / 3));
+  if(t < 0) return 'rgba(47,122,99,' + (Math.abs(t) * 0.42).toFixed(3) + ')';
+  return 'rgba(180,70,47,' + (t * 0.5).toFixed(3) + ')';
+}
+function renderHeat(){
+  const langs = Object.keys(D.langs);
+  const head = ['<th>语言</th>'].concat(K.map((k, i) =>
+    '<th data-i="' + i + '" class="' + (sortKey === i ? 'hover' : '') + '">' + k +
+    (sortKey === i ? '<span class="ar">' + (sortAsc ? '▲' : '▼') + '</span>' : '') + '</th>'))
+    .concat(['<th>几何平均</th><th>综合分</th>']).join('');
+  document.getElementById('heatHead').innerHTML = head;
+
+  let arr = langs.slice();
+  if(sortKey >= 0) arr.sort((a, b) => sortAsc ? D.langs[a].ratio[sortKey] - D.langs[b].ratio[sortKey]
+                                               : D.langs[b].ratio[sortKey] - D.langs[a].ratio[sortKey]);
+  else arr.sort((a, b) => D.langs[b].score - D.langs[a].score);
+
+  document.getElementById('heatBody').innerHTML = arr.map(l => {
+    const d = D.langs[l];
+    return '<tr><td class="name' + (l === 'lm' ? ' lm' : '') + '"><b>' + NAME[l] + '</b><span>' + (SUB[l] || '') + '</span></td>' +
+      d.ratio.map(r => '<td style="background:' + heatColor(r) + '">' + r.toFixed(2) + '</td>').join('') +
+      '<td><b>' + d.gm.toFixed(2) + '×</b></td><td>' + d.score + '</td></tr>';
+  }).join('');
+
+  document.querySelectorAll('#heatHead th[data-i]').forEach(th => {
+    th.onclick = () => {
+      const i = +th.dataset.i;
+      if(sortKey === i) sortAsc = !sortAsc; else { sortKey = i; sortAsc = true; }
+      renderHeat();
+    };
+  });
+}
+renderHeat();
+
+/* 修复对比条宽度按对数，避免 17 倍差被压没 */
+(function(){
+  const el = document.getElementById('fixBar');
+  const w = Math.max(4, Math.log(4.635) / Math.log(80.9) * 100);
+  el.style.width = w.toFixed(1) + '%';
+})();
+</script>
+</body>
+</html>

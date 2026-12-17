@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: parforstat、sharedctor、内建方法 fetch_add / load
+
+function main(): int
+  local data = [1, 2, 3, 4];
+  local total = shared[int](0);
+  parfor i = 0, 3 do
+    total.fetch_add(data[i])
+  end;
+  print(total.load());
+  return 0
+end

@@ -1,0 +1,4 @@
+-- expect: accept
+-- covers: typelist、fn 类型作 extern 参数
+
+extern fn qsort(base: *void, n: int, sz: int, cmp: fn(*void, *void) -> int): void

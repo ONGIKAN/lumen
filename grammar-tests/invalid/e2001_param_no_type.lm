@@ -1,0 +1,2 @@
+-- expect: reject(E2001)
+function f(a) end

@@ -1,0 +1,16 @@
+extern fn clock(): int64
+
+function fib(n: int): int
+  if n < 2 then
+    return n
+  end;
+  return fib(n - 1) + fib(n - 2)
+end
+
+function main(): int
+  local t0 = clock();
+  local r = fib(32);
+  local t1 = clock();
+  print(r, (t1 - t0) / 1000.0);
+  return 0
+end

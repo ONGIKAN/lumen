@@ -1,0 +1,10 @@
+-- expect: accept
+-- covers: 结构体字段为 map / 数组时的字面量与访问
+
+type Rec = struct id: int, tags: map[string, int], items: int[] end
+
+function main(): int
+  local r = Rec { id = 1, tags = { a = 1 }, items = [1, 2] };
+  print(r.id, r.tags["a"], r.items[0]);
+  return 0
+end

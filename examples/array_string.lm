@@ -1,0 +1,10 @@
+-- string[]：字面量、push、for..in 取元素
+function main(): int
+  local s: string[] = ["ab", "cde"];
+  push(s, "fghi");
+  print(#s, s[0], s[1], s[2]);
+  local last = "";
+  for v in s do last = v end;
+  print(last);
+  return 0
+end

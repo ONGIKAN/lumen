@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: 一元运算符右结合链、# 作用于括号表达式
+
+function main(): int
+  local a = true;
+  local b = not not a;
+  local c = -#([1, 2, 3]);
+  local s = [1, 2];
+  local d = #s;
+  print(b, c, d);
+  return 0
+end

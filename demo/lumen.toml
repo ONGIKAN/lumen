@@ -1,0 +1,10 @@
+# P0–P6 能力的演示工程：多文件 + import + module + 闭包 + 错误槽
+# 用法：cd demo && lumen build && ./demo
+[package]
+name = "demo"
+version = "0.1.0"
+
+[build]
+entry = "src/main.lm"
+out = "demo"
+safe = true

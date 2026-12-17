@@ -1,0 +1,21 @@
+
+type P = struct x: int, y: int end
+
+function main(): int
+  local n = 1000000;
+  local ps: P[] = [];
+  local i = 0;
+  while i < n do
+    push(ps, P { x = i, y = i * 2 });
+    i = i + 1
+  end;
+  local s = 0;
+  i = 0;
+  while i < n do
+    local p = ps[i];
+    s = s + p.x + p.y;
+    i = i + 1
+  end;
+  print(s);
+  return 0
+end

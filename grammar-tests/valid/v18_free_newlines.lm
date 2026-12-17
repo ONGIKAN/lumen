@@ -1,0 +1,4 @@
+-- expect: accept
+-- covers: 换行等同空白——整段程序写在一行、语句靠 ; 分隔
+
+function main(): int print(1); print(2); return 0 end

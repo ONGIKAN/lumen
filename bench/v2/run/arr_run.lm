@@ -1,0 +1,18 @@
+
+function main(): int
+  local n = 2000000;
+  local a: int[] = [];
+  local i = 0;
+  while i < n do
+    push(a, i % 97);
+    i = i + 1
+  end;
+  local s = 0;
+  i = 0;
+  while i < n do
+    s = s + a[i];
+    i = i + 1
+  end;
+  print(s);
+  return 0
+end

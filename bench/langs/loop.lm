@@ -1,0 +1,10 @@
+function main(): int
+  local s = 0;
+  local i = 1;
+  while i <= 20000000 do
+    s = s + (i * 37) % 1000;
+    i = i + 1
+  end;
+  print(s);
+  return 0
+end

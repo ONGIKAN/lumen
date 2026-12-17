@@ -1,0 +1,83 @@
+{
+  "cold": {
+    "rows": [
+      {
+        "sec": 79.928,
+        "mods": 131,
+        "rebuild": 131,
+        "hit": 0,
+        "rc": 0,
+        "err": ""
+      },
+      {
+        "sec": 78.635,
+        "mods": 131,
+        "rebuild": 131,
+        "hit": 0,
+        "rc": 0,
+        "err": ""
+      }
+    ],
+    "median_sec": 79.281,
+    "min_sec": 78.635,
+    "rebuild": [
+      131,
+      131
+    ],
+    "mods": 131
+  },
+  "leaf": {
+    "rows": [
+      {
+        "sec": 3.75,
+        "mods": 131,
+        "rebuild": 1,
+        "hit": 130,
+        "rc": 0,
+        "err": ""
+      },
+      {
+        "sec": 3.782,
+        "mods": 131,
+        "rebuild": 1,
+        "hit": 130,
+        "rc": 0,
+        "err": ""
+      }
+    ],
+    "median_sec": 3.766,
+    "min_sec": 3.75,
+    "rebuild": [
+      1,
+      1
+    ],
+    "mods": 131
+  },
+  "types": {
+    "rows": [
+      {
+        "sec": 4.814,
+        "mods": 131,
+        "rebuild": 2,
+        "hit": 129,
+        "rc": 0,
+        "err": ""
+      },
+      {
+        "sec": 4.456,
+        "mods": 131,
+        "rebuild": 2,
+        "hit": 129,
+        "rc": 0,
+        "err": ""
+      }
+    ],
+    "median_sec": 4.635,
+    "min_sec": 4.456,
+    "rebuild": [
+      2,
+      2
+    ],
+    "mods": 131
+  }
+}

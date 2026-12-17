@@ -1,0 +1,9 @@
+sqrt(2)	1.4142135623731
+pow(2,10)	1024
+floor(-3.7)	-4
+sum_sqrt(1..4)	6.146264369942
+strlen	11
+strcmp(b,a)	1
+strcmp(a,b)	-1
+abs(-42)	42
+strdup	abcabc

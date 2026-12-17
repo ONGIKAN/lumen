@@ -1,0 +1,7 @@
+-- expect: reject(E2001)
+type P = struct x: int end
+
+function main(): int
+  local p = P { 1 };
+  return 0
+end

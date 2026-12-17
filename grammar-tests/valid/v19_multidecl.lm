@@ -1,0 +1,10 @@
+-- expect: accept
+-- covers: localstat 多绑定（保留能力）、带注解的多绑定
+
+function main(): int
+  local a, b = 1, 2;
+  local c: int, d: int = 3, 4;
+  local e: int;
+  print(a, b, c, d, e);
+  return 0
+end

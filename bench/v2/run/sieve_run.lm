@@ -1,0 +1,25 @@
+
+function main(): int
+  local n = 2000000;
+  local mark: bool[] = [];
+  local i = 0;
+  while i < n do
+    push(mark, false);
+    i = i + 1
+  end;
+  local cnt = 0;
+  i = 2;
+  while i < n do
+    if not mark[i] then
+      cnt = cnt + 1;
+      local j = i * i;
+      while j < n do
+        mark[j] = true;
+        j = j + i
+      end
+    end;
+    i = i + 1
+  end;
+  print(cnt);
+  return 0
+end

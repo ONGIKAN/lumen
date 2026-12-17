@@ -1,0 +1,1571 @@
+//! 解释器的 JIT：把「标量 + 容器」的 Lumen 函数编成机器码。
+//!
+//! 设计取舍（v3）：
+//! - 标量部分与 v2 相同：`int`/`bool`/`float` 走寄存器，调用约定统一成
+//!   `extern "C" fn(i64, i64, i64, i64) -> i64`，float 用 f64 位模式塞进 i64。
+//! - v3 新增容器子集：`int[]` / `bool[]` / `float[]` / `map[int,int]`。
+//!   容器值在机器码里就是一个指针（`jit_rt::JArr` / `JMap`），索引读写**内联**
+//!   成「取长度 → 无符号比较 → 取数据指针 → load/store」，只有 `push`、哈希表
+//!   探测、越界报错才回调宿主函数。
+//! - 容器只在机器码内部流转：解释器把 `Value::Arr` 喂给 JIT 函数时仍然会退回
+//!   解释执行（`call_func` 里只接受标量参数），所以不必在边界上做封送。
+//!
+//! 语义与解释器逐项对齐：越界报错文案、`print` 的 `\t` 分隔、float 打印格式、
+//! `map` 缺键取零值、`m[k] = m[k] + d` 的读改写。
+
+use std::collections::{HashMap, HashSet};
+
+use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
+use cranelift_codegen::ir::types::{F64, I8, I64};
+use cranelift_codegen::ir::{AbiParam, FuncRef, InstBuilder, MemFlags, UserFuncName, Value};
+use cranelift_codegen::settings::{self, Configurable};
+use cranelift_codegen::Context;
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_jit::{JITBuilder, JITModule};
+use cranelift_module::{FuncId, Linkage, Module};
+
+use crate::ast::*;
+
+/// 机器码入口；`ret_float` 决定返回值按 f64 位模式解释
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub ptr: *const u8,
+    pub nparams: usize,
+    pub ret_void: bool,
+    pub ret_float: bool,
+    /// 返回类型是 bool：机器码里是 i64 0/1，装箱时必须还原成 Value::Bool，
+    /// 否则调用方拿到 Int，`if f(x) then` 会报"条件必须是 bool"。
+    pub ret_bool: bool,
+}
+
+pub struct Jit {
+    map: HashMap<String, Entry>,
+}
+
+impl Jit {
+    pub fn get(&self, name: &str) -> Option<Entry> {
+        self.map.get(name).copied()
+    }
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ty {
+    I,
+    /// 布尔：机器层同 I64，只是 print 要打 true/false
+    B,
+    F,
+}
+
+/// 容器种类。机器码里一律是 `*mut JArr` / `*mut JMap`（i64 指针）。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum KKind {
+    ArrI,
+    ArrB,
+    ArrF,
+    MapII,
+    /// 结构体数组，参数是 `structs` 表里的下标；每元素 `8 × 字段数` 字节
+    ArrS(u32),
+}
+
+impl KKind {
+    fn esz(self, structs: &[StructDef]) -> i64 {
+        match self {
+            KKind::ArrB => 1,
+            KKind::ArrS(sid) => 8 * structs[sid as usize].fields.len() as i64,
+            _ => 8,
+        }
+    }
+    fn elem_ty(self) -> Ty {
+        match self {
+            KKind::ArrF => Ty::F,
+            KKind::ArrB => Ty::B,
+            _ => Ty::I,
+        }
+    }
+    fn is_struct(self) -> bool {
+        matches!(self, KKind::ArrS(_))
+    }
+}
+
+/// 变量的机器层类型：标量走寄存器，容器走指针（i64）
+#[derive(Clone, Copy, PartialEq)]
+enum VTy {
+    Reg(Ty),
+    K(KKind),
+    /// 结构体元素指针（`local p = ps[i]` 之后的 p）
+    Elem(u32),
+}
+
+impl VTy {
+    fn reg(self) -> Ty {
+        match self {
+            VTy::Reg(t) => t,
+            _ => Ty::I,
+        }
+    }
+    fn kind(self) -> Option<KKind> {
+        match self {
+            VTy::K(k) => Some(k),
+            _ => None,
+        }
+    }
+    fn elem_sid(self) -> Option<u32> {
+        match self {
+            VTy::Elem(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Var {
+    v: Variable,
+    t: VTy,
+}
+
+fn kind_of_ty(t: &Type, sid: &HashMap<String, u32>) -> Option<KKind> {
+    match t {
+        Type::Array(b) => match b.as_ref() {
+            Type::Int | Type::Int32 | Type::Int64 => Some(KKind::ArrI),
+            Type::Bool => Some(KKind::ArrB),
+            Type::Float => Some(KKind::ArrF),
+            Type::Named(n) => sid.get(n).map(|s| KKind::ArrS(*s)),
+            _ => None,
+        },
+        Type::Map(k, v) => {
+            if matches!(**k, Type::Int) && matches!(**v, Type::Int) {
+                Some(KKind::MapII)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_num_ty(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Int | Type::Bool | Type::Int32 | Type::Int64 | Type::Float
+    )
+}
+
+fn ty_of(lumen: &Type) -> Ty {
+    match lumen {
+        Type::Float => Ty::F,
+        Type::Bool => Ty::B,
+        _ => Ty::I,
+    }
+}
+
+/// `atol(getenv("X"))` → 编译期常量（环境变量进程内不变，等价于启动读一次）
+fn env_const(e: &Exp) -> Option<i64> {
+    let Exp::Call(c, args) = e else { return None };
+    let Exp::Name(cn) = c.as_ref() else {
+        return None;
+    };
+    if cn != "atol" || args.len() != 1 {
+        return None;
+    }
+    let Exp::Call(c2, a2) = &args[0] else {
+        return None;
+    };
+    let Exp::Name(c2n) = c2.as_ref() else {
+        return None;
+    };
+    if c2n != "getenv" || a2.len() != 1 {
+        return None;
+    }
+    let Exp::Str(k) = &a2[0] else { return None };
+    let key = std::str::from_utf8(k).ok()?;
+    std::env::var(key).ok()?.trim().parse::<i64>().ok()
+}
+
+/// 允许 JIT 直接调用的宿主导入（`extern fn`）
+const EXT_OK: &[&str] = &["clock"];
+
+// ---------------------------------------------------------------- 扫描
+
+/// 判断一个函数能否整只编成机器码，并收集「哪些变量是容器、是哪种容器」。
+///
+/// 生成阶段就按这里的结论写代码，所以扫描必须保守：任何拿不准的形状一律判否，
+/// 让这个函数留在解释器里。
+struct Scan<'a> {
+    kinds: HashMap<String, VTy>,
+    all: &'a HashSet<String>,
+    sid: &'a HashMap<String, u32>,
+    ok: bool,
+}
+
+impl<'a> Scan<'a> {
+    fn cont(&self, n: &str) -> Option<KKind> {
+        self.kinds.get(n).and_then(|t| t.kind())
+    }
+
+    fn block(&mut self, bl: &Block) -> bool {
+        let mut good = true;
+        for s in &bl.stats {
+            if !self.stat(s) {
+                good = false;
+            }
+        }
+        good
+    }
+
+    fn stat(&mut self, s: &Stat) -> bool {
+        match s {
+            Stat::Local { binds, init } => {
+                let mut good = true;
+                for (i, bd) in binds.iter().enumerate() {
+                    let e = init.get(i);
+                    if let Some(k) = bd.ty.as_ref().and_then(|t| kind_of_ty(t, self.sid)) {
+                        let ok = matches!(e, Some(Exp::ArrayLit(v)) if v.is_empty())
+                            || matches!(e, Some(Exp::MapLit(v)) if v.is_empty());
+                        if !ok {
+                            good = false;
+                        }
+                        self.kinds.insert(bd.name.clone(), VTy::K(k));
+                        continue;
+                    }
+                    // 结构体元素引用：`local p = ps[i]` / `local p: P = ps[i]`
+                    let mut elem = None;
+                    if let Some(Type::Named(n)) = &bd.ty {
+                        elem = self.sid.get(n).copied();
+                        if elem.is_none() {
+                            good = false;
+                        }
+                    }
+                    if elem.is_none() {
+                        if let Some(Exp::Index(b, _)) = e {
+                            if let Exp::Name(bn) = b.as_ref() {
+                                if let Some(KKind::ArrS(x)) = self.cont(bn) {
+                                    elem = Some(x);
+                                }
+                            }
+                        }
+                    }
+                    if let Some(x) = elem {
+                        if let Some(e) = e {
+                            if !self.exp(e) {
+                                good = false;
+                            }
+                        }
+                        self.kinds.insert(bd.name.clone(), VTy::Elem(x));
+                        continue;
+                    }
+                    if let Some(t) = &bd.ty {
+                        if !is_num_ty(t) {
+                            good = false;
+                        }
+                    }
+                    if let Some(e) = e {
+                        if !self.exp(e) {
+                            good = false;
+                        }
+                    }
+                }
+                good
+            }
+            Stat::Assign { target, value } => {
+                if target.path.is_empty() {
+                    // 整体赋值：容器变量被重绑就走解释器
+                    if self.cont(&target.base).is_some() {
+                        return false;
+                    }
+                    return self.exp(value);
+                }
+                if target.path.len() != 1 {
+                    return false;
+                }
+                match &target.path[0] {
+                    PathSeg::Index(k) => {
+                        if self.cont(&target.base).is_none() {
+                            return false;
+                        }
+                        self.exp(k) && self.exp(value)
+                    }
+                    PathSeg::Field(f) => {
+                        // 只允许 `p.x = ...`，且 p 是结构体元素
+                        if self.kinds.get(&target.base).and_then(|t| t.elem_sid()).is_none() {
+                            return false;
+                        }
+                        let _ = f;
+                        self.exp(value)
+                    }
+                }
+            }
+            Stat::If { arms, els } => {
+                let mut good = true;
+                for (c, b) in arms {
+                    if !self.exp(c) || !self.block(b) {
+                        good = false;
+                    }
+                }
+                if let Some(b) = els {
+                    if !self.block(b) {
+                        good = false;
+                    }
+                }
+                good
+            }
+            Stat::While { cond, body } => self.exp(cond) && self.block(body),
+            Stat::ForNum {
+                lo,
+                hi,
+                step,
+                body,
+                parallel,
+                ..
+            } => {
+                !*parallel
+                    && self.exp(lo)
+                    && self.exp(hi)
+                    && step.as_ref().map(|s| self.exp(s)).unwrap_or(true)
+                    && self.block(body)
+            }
+            Stat::Return(e) => e.as_ref().map(|e| self.exp(e)).unwrap_or(true),
+            Stat::Call(e) => self.exp(e),
+            _ => false,
+        }
+    }
+
+    fn exp(&mut self, e: &Exp) -> bool {
+        if env_const(e).is_some() {
+            return true;
+        }
+        match e {
+            Exp::Int(_) | Exp::Bool(_) | Exp::Float(_) | Exp::Name(_) => true,
+            Exp::Unary(_, a) => self.exp(a),
+            Exp::Binary(op, a, c) => !matches!(op, BinOp::Cat) && self.exp(a) && self.exp(c),
+            Exp::Index(b, i) => {
+                let Exp::Name(n) = b.as_ref() else { return false };
+                self.cont(n).is_some() && self.exp(i)
+            }
+            Exp::Field(b, _) => {
+                let Exp::Name(n) = b.as_ref() else { return false };
+                self.kinds.get(n).and_then(|t| t.elem_sid()).is_some()
+            }
+            Exp::ArrayLit(v) => v.is_empty(),
+            Exp::MapLit(v) => v.is_empty(),
+            Exp::Call(c, args) => {
+                let Exp::Name(n) = c.as_ref() else { return false };
+                if n == "print" {
+                    return args.iter().all(|a| self.exp(a));
+                }
+                if n == "push" {
+                    if args.len() != 2 {
+                        return false;
+                    }
+                    let Exp::Name(b) = &args[0] else { return false };
+                    let Some(k) = self.cont(b) else { return false };
+                    return match (&args[1], k) {
+                        (Exp::StructLit(_, fields), KKind::ArrS(_)) => {
+                            fields.iter().all(|(_, v)| self.exp(v))
+                        }
+                        (v, _) => self.exp(v),
+                    };
+                }
+                if EXT_OK.contains(&n.as_str()) {
+                    return args.iter().all(|a| self.exp(a));
+                }
+                self.all.contains(n) && args.iter().all(|a| self.exp(a))
+            }
+            _ => false,
+        }
+    }
+}
+
+struct Ctxg<'a> {
+    refs: &'a HashMap<String, FuncRef>,
+    /// 可 JIT 函数的返回类型
+    ftys: &'a HashMap<String, Ty>,
+    /// 当前函数的返回类型
+    ret_ty: Ty,
+    /// 全部结构体声明（`ArrS(sid)` 用它算字段偏移与宽度）
+    structs: &'a [StructDef],
+    /// 结构体名 → sid
+    sid: &'a HashMap<String, u32>,
+}
+
+fn vars_ty(vars: &HashMap<String, Var>) -> HashMap<String, VTy> {
+    vars.iter().map(|(k, v)| (k.clone(), v.t)).collect()
+}
+
+/// 表达式静态类型（只区分整数域 / 浮点域；容器一律当整数指针）
+fn exp_ty(e: &Exp, tys: &HashMap<String, VTy>, cx: &Ctxg) -> Ty {
+    if env_const(e).is_some() {
+        return Ty::I;
+    }
+    match e {
+        Exp::Float(_) => Ty::F,
+        Exp::Bool(_) => Ty::B,
+        Exp::Int(_) => Ty::I,
+        Exp::Name(n) => tys.get(n).map(|t| t.reg()).unwrap_or(Ty::I),
+        Exp::Unary(UnOp::Neg, a) => exp_ty(a, tys, cx),
+        Exp::Unary(UnOp::Len, _) => Ty::I,
+        Exp::Unary(_, _) => Ty::B,
+        Exp::Index(b, _) => match b.as_ref() {
+            Exp::Name(n) => match tys.get(n).and_then(|t| t.kind()) {
+                Some(KKind::ArrS(_)) => Ty::I,
+                Some(k) => k.elem_ty(),
+                None => Ty::I,
+            },
+            _ => Ty::I,
+        },
+        Exp::Field(b, f) => match b.as_ref() {
+            Exp::Name(n) => match tys.get(n).and_then(|t| t.elem_sid()) {
+                Some(sid) => cx
+                    .structs
+                    .get(sid as usize)
+                    .and_then(|sd| sd.fields.iter().find(|x| &x.name == f))
+                    .map(|x| ty_of(&x.ty))
+                    .unwrap_or(Ty::I),
+                None => Ty::I,
+            },
+            _ => Ty::I,
+        },
+        Exp::Binary(op, a, c) => match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                if exp_ty(a, tys, cx) == Ty::F || exp_ty(c, tys, cx) == Ty::F {
+                    Ty::F
+                } else {
+                    Ty::I
+                }
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Ty::B,
+            BinOp::And | BinOp::Or => Ty::B,
+            _ => Ty::I,
+        },
+        Exp::Call(c, _) => {
+            if let Exp::Name(n) = c.as_ref() {
+                if n == "print" || n == "push" {
+                    return Ty::I;
+                }
+                if n == "clock" {
+                    return Ty::I;
+                }
+                return cx.ftys.get(n).copied().unwrap_or(Ty::I);
+            }
+            Ty::I
+        }
+        _ => Ty::I,
+    }
+}
+
+fn new_var(b: &mut FunctionBuilder, nv: &mut u32, ty: Ty) -> Variable {
+    let v = Variable::from_u32(*nv);
+    *nv += 1;
+    b.declare_var(v, if ty == Ty::F { F64 } else { I64 });
+    v
+}
+
+fn bitcast(b: &mut FunctionBuilder, to: Ty, v: Value) -> Value {
+    if to == Ty::F {
+        b.ins().bitcast(F64, MemFlags::new(), v)
+    } else {
+        b.ins().bitcast(I64, MemFlags::new(), v)
+    }
+}
+
+/// 数值域转换（不是位重解释）
+fn coerce(b: &mut FunctionBuilder, v: Value, from: Ty, to: Ty) -> Value {
+    let fi = matches!(from, Ty::I | Ty::B);
+    let ti = matches!(to, Ty::I | Ty::B);
+    if from == to || (fi && ti) {
+        v
+    } else if to == Ty::F {
+        b.ins().fcvt_from_sint(F64, v)
+    } else {
+        b.ins().fcvt_to_sint_sat(I64, v)
+    }
+}
+
+// ---------------------------------------------------------------- 容器访问
+
+/// 越界检查：`(u64)idx >= (u64)len` 就调宿主报错并退出。返回 len。
+fn bounds(b: &mut FunctionBuilder, cx: &Ctxg, base: Value, idx: Value) -> Value {
+    let len = b.ins().load(I64, MemFlags::new(), base, 0);
+    let bad = b
+        .ins()
+        .icmp(IntCC::UnsignedGreaterThanOrEqual, idx, len);
+    let bb = b.create_block();
+    let gb = b.create_block();
+    b.ins().brif(bad, bb, &[], gb, &[]);
+    b.switch_to_block(bb);
+    b.seal_block(bb);
+    if let Some(f) = cx.refs.get("__oob").copied() {
+        b.ins().call(f, &[idx, len]);
+    }
+    let z = b.ins().iconst(I64, 0);
+    b.ins().return_(&[z]);
+    b.switch_to_block(gb);
+    b.seal_block(gb);
+    len
+}
+
+fn elem_addr(b: &mut FunctionBuilder, base: Value, idx: Value, esz: i64) -> Value {
+    let d = b.ins().load(I64, MemFlags::new(), base, 16);
+    let off = if esz == 1 {
+        idx
+    } else {
+        let c = b.ins().iconst(I64, esz);
+        b.ins().imul(idx, c)
+    };
+    b.ins().iadd(d, off)
+}
+
+fn gen_load_idx(
+    b: &mut FunctionBuilder,
+    cx: &Ctxg,
+    base: Value,
+    idx: Value,
+    k: KKind,
+    esz: i64,
+) -> Value {
+    bounds(b, cx, base, idx);
+    let addr = elem_addr(b, base, idx, esz);
+    match k {
+        KKind::ArrF => b.ins().load(F64, MemFlags::new(), addr, 0),
+        KKind::ArrB => {
+            let v = b.ins().load(I8, MemFlags::new(), addr, 0);
+            b.ins().uextend(I64, v)
+        }
+        _ => b.ins().load(I64, MemFlags::new(), addr, 0),
+    }
+}
+
+fn gen_store_idx(
+    b: &mut FunctionBuilder,
+    cx: &Ctxg,
+    base: Value,
+    idx: Value,
+    k: KKind,
+    esz: i64,
+    v: Value,
+) {
+    bounds(b, cx, base, idx);
+    let addr = elem_addr(b, base, idx, esz);
+    match k {
+        KKind::ArrF => {
+            b.ins().store(MemFlags::new(), v, addr, 0);
+        }
+        KKind::ArrB => {
+            let z = b.ins().iconst(I64, 0);
+            let nz = b.ins().icmp(IntCC::NotEqual, v, z);
+            let wide = b.ins().uextend(I64, nz);
+            let byte = b.ins().ireduce(I8, wide);
+            b.ins().store(MemFlags::new(), byte, addr, 0);
+        }
+        _ => {
+            b.ins().store(MemFlags::new(), v, addr, 0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 表达式
+
+fn gen_exp(
+    b: &mut FunctionBuilder,
+    vars: &mut HashMap<String, Var>,
+    nv: &mut u32,
+    cx: &Ctxg,
+    e: &Exp,
+) -> Value {
+    if let Some(k) = env_const(e) {
+        return b.ins().iconst(I64, k);
+    }
+    let tys = vars_ty(vars);
+    match e {
+        Exp::Int(k) => b.ins().iconst(I64, *k),
+        Exp::Float(f) => b.ins().f64const(*f),
+        Exp::Bool(v) => b.ins().iconst(I64, if *v { 1 } else { 0 }),
+        Exp::Name(n) => match vars.get(n) {
+            Some(v) => b.use_var(v.v),
+            None => b.ins().iconst(I64, 0),
+        },
+        Exp::Index(base, idx) => {
+            let Exp::Name(n) = base.as_ref() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(bv) = vars.get(n).copied() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(k) = bv.t.kind() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let base_v = b.use_var(bv.v);
+            let it = exp_ty(idx, &tys, cx);
+            let raw = gen_exp(b, vars, nv, cx, idx);
+            let i = coerce(b, raw, it, Ty::I);
+            match k {
+                KKind::MapII => {
+                    if let Some(f) = cx.refs.get("__mget").copied() {
+                        let call = b.ins().call(f, &[base_v, i]);
+                        b.inst_results(call)[0]
+                    } else {
+                        b.ins().iconst(I64, 0)
+                    }
+                }
+                KKind::ArrS(_) => {
+                    bounds(b, cx, base_v, i);
+                    elem_addr(b, base_v, i, k.esz(cx.structs))
+                }
+                _ => gen_load_idx(b, cx, base_v, i, k, k.esz(cx.structs)),
+            }
+        }
+        Exp::Field(b0, fname) => {
+            let Exp::Name(n) = b0.as_ref() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(v) = vars.get(n).copied() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(sid) = v.t.elem_sid() else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(sd) = cx.structs.get(sid as usize) else {
+                return b.ins().iconst(I64, 0);
+            };
+            let Some(k) = sd.fields.iter().position(|x| &x.name == fname) else {
+                return b.ins().iconst(I64, 0);
+            };
+            let ft = ty_of(&sd.fields[k].ty);
+            let addr = b.use_var(v.v);
+            let off = (k * 8) as i32;
+            match ft {
+                Ty::F => b.ins().load(F64, MemFlags::new(), addr, off),
+                _ => {
+                    let raw = b.ins().load(I64, MemFlags::new(), addr, off);
+                    if ft == Ty::B {
+                        let z = b.ins().iconst(I64, 0);
+                        let c = b.ins().icmp(IntCC::NotEqual, raw, z);
+                        b.ins().uextend(I64, c)
+                    } else {
+                        raw
+                    }
+                }
+            }
+        }
+        Exp::Unary(UnOp::Len, a) => {
+            let Exp::Name(n) = a.as_ref() else {
+                return b.ins().iconst(I64, 0);
+            };
+            match vars.get(n).copied() {
+                Some(v) if v.t.kind().is_some() => {
+                    let base = b.use_var(v.v);
+                    b.ins().load(I64, MemFlags::new(), base, 0)
+                }
+                _ => b.ins().iconst(I64, 0),
+            }
+        }
+        Exp::Unary(op, a) => {
+            let at = exp_ty(a, &tys, cx);
+            let x = gen_exp(b, vars, nv, cx, a);
+            match op {
+                UnOp::Neg => {
+                    if at == Ty::F {
+                        b.ins().fneg(x)
+                    } else {
+                        b.ins().ineg(x)
+                    }
+                }
+                _ => {
+                    let z = b.ins().iconst(I64, 0);
+                    let c = b.ins().icmp(IntCC::Equal, x, z);
+                    b.ins().uextend(I64, c)
+                }
+            }
+        }
+        Exp::Binary(op, a, c) => {
+            let lt = exp_ty(a, &tys, cx);
+            let rt = exp_ty(c, &tys, cx);
+            let f = lt == Ty::F || rt == Ty::F;
+            let x0 = gen_exp(b, vars, nv, cx, a);
+            let y0 = gen_exp(b, vars, nv, cx, c);
+            let x = coerce(b, x0, lt, if f { Ty::F } else { Ty::I });
+            let y = coerce(b, y0, rt, if f { Ty::F } else { Ty::I });
+            match op {
+                BinOp::Add => {
+                    if f {
+                        b.ins().fadd(x, y)
+                    } else {
+                        b.ins().iadd(x, y)
+                    }
+                }
+                BinOp::Sub => {
+                    if f {
+                        b.ins().fsub(x, y)
+                    } else {
+                        b.ins().isub(x, y)
+                    }
+                }
+                BinOp::Mul => {
+                    if f {
+                        b.ins().fmul(x, y)
+                    } else {
+                        b.ins().imul(x, y)
+                    }
+                }
+                BinOp::Div | BinOp::Mod => {
+                    if f {
+                        if matches!(op, BinOp::Div) {
+                            b.ins().fdiv(x, y)
+                        } else if let Some(fr) = cx.refs.get("__fmod").copied() {
+                            let call = b.ins().call(fr, &[x, y]);
+                            b.inst_results(call)[0]
+                        } else {
+                            b.ins().fdiv(x, y)
+                        }
+                    } else {
+                        let z = b.ins().iconst(I64, 0);
+                        let isz = b.ins().icmp(IntCC::Equal, y, z);
+                        let bad = b.create_block();
+                        let good = b.create_block();
+                        b.ins().brif(isz, bad, &[], good, &[]);
+                        b.switch_to_block(bad);
+                        b.seal_block(bad);
+                        if let Some(fref) = cx.refs.get("__divz").copied() {
+                            let is_mod =
+                                b.ins().iconst(I64, if matches!(op, BinOp::Mod) { 1 } else { 0 });
+                            b.ins().call(fref, &[is_mod]);
+                        }
+                        let z2 = b.ins().iconst(I64, 0);
+                        b.ins().return_(&[z2]);
+                        b.switch_to_block(good);
+                        b.seal_block(good);
+                        if matches!(op, BinOp::Div) {
+                            b.ins().sdiv(x, y)
+                        } else {
+                            b.ins().srem(x, y)
+                        }
+                    }
+                }
+                BinOp::And | BinOp::Or => {
+                    if matches!(op, BinOp::And) {
+                        b.ins().band(x, y)
+                    } else {
+                        b.ins().bor(x, y)
+                    }
+                }
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let cond = if f {
+                        let cc = match op {
+                            BinOp::Eq => FloatCC::Equal,
+                            BinOp::Ne => FloatCC::NotEqual,
+                            BinOp::Lt => FloatCC::LessThan,
+                            BinOp::Le => FloatCC::LessThanOrEqual,
+                            BinOp::Gt => FloatCC::GreaterThan,
+                            _ => FloatCC::GreaterThanOrEqual,
+                        };
+                        b.ins().fcmp(cc, x, y)
+                    } else {
+                        let cc = match op {
+                            BinOp::Eq => IntCC::Equal,
+                            BinOp::Ne => IntCC::NotEqual,
+                            BinOp::Lt => IntCC::SignedLessThan,
+                            BinOp::Le => IntCC::SignedLessThanOrEqual,
+                            BinOp::Gt => IntCC::SignedGreaterThan,
+                            _ => IntCC::SignedGreaterThanOrEqual,
+                        };
+                        b.ins().icmp(cc, x, y)
+                    };
+                    b.ins().uextend(I64, cond)
+                }
+                BinOp::Cat => x,
+            }
+        }
+        Exp::ArrayLit(_) => {
+            // 只有 `local a: int[] = []` 这种空字面量，走 Local 分支创建
+            b.ins().iconst(I64, 0)
+        }
+        Exp::MapLit(_) => b.ins().iconst(I64, 0),
+        Exp::Call(c, args) => {
+            let Exp::Name(n) = c.as_ref() else {
+                return b.ins().iconst(I64, 0);
+            };
+            // print：逐参数打「值 + \t」，最后换行（与解释器一致）
+            if n == "print" {
+                let nargs = args.len();
+                for (ai, a) in args.iter().enumerate() {
+                    let at = exp_ty(a, &tys, cx);
+                    let v = gen_exp(b, vars, nv, cx, a);
+                    let key = match at {
+                        Ty::F => "__pf",
+                        Ty::B => "__pb",
+                        _ => "__pi",
+                    };
+                    if let Some(f) = cx.refs.get(key).copied() {
+                        b.ins().call(f, &[v]);
+                    }
+                    if ai + 1 < nargs {
+                        if let Some(f) = cx.refs.get("__tab").copied() {
+                            b.ins().call(f, &[]);
+                        }
+                    }
+                }
+                if let Some(f) = cx.refs.get("__nl").copied() {
+                    b.ins().call(f, &[]);
+                }
+                return b.ins().iconst(I64, 0);
+            }
+            // push：容器指针 + 值（float[] 先转 f64，bool[] 用 push1）
+            if n == "push" && args.len() == 2 {
+                let Exp::Name(bn) = &args[0] else {
+                    return b.ins().iconst(I64, 0);
+                };
+                let Some(bv) = vars.get(bn).copied() else {
+                    return b.ins().iconst(I64, 0);
+                };
+                let Some(k) = bv.t.kind() else {
+                    return b.ins().iconst(I64, 0);
+                };
+                let base = b.use_var(bv.v);
+                if let (KKind::ArrS(sid), Exp::StructLit(_, fields)) = (k, &args[1]) {
+                    let Some(sd) = cx.structs.get(sid as usize) else {
+                        return b.ins().iconst(I64, 0);
+                    };
+                    let addr = match cx.refs.get("__alloc1").copied() {
+                        Some(f) => {
+                            let call = b.ins().call(f, &[base]);
+                            b.inst_results(call)[0]
+                        }
+                        None => b.ins().iconst(I64, 0),
+                    };
+                    for (fname, fe) in fields {
+                        let Some(ci) = sd.fields.iter().position(|x| &x.name == fname) else {
+                            continue;
+                        };
+                        let ft = ty_of(&sd.fields[ci].ty);
+                        let et = exp_ty(fe, &tys, cx);
+                        let raw = gen_exp(b, vars, nv, cx, fe);
+                        let v = coerce(b, raw, et, ft);
+                        b.ins().store(MemFlags::new(), v, addr, (ci * 8) as i32);
+                    }
+                    return b.ins().iconst(I64, 0);
+                }
+                let at = exp_ty(&args[1], &tys, cx);
+                let raw = gen_exp(b, vars, nv, cx, &args[1]);
+                let key = match k {
+                    KKind::ArrB => "__push1",
+                    KKind::ArrF => "__push8",
+                    _ => "__push8",
+                };
+                let v = match k {
+                    KKind::ArrF => {
+                        let fv = coerce(b, raw, at, Ty::F);
+                        bitcast(b, Ty::I, fv)
+                    }
+                    KKind::ArrB => {
+                        let iv = coerce(b, raw, at, Ty::I);
+                        iv
+                    }
+                    _ => coerce(b, raw, at, Ty::I),
+                };
+                if let Some(f) = cx.refs.get(key).copied() {
+                    b.ins().call(f, &[base, v]);
+                }
+                return b.ins().iconst(I64, 0);
+            }
+            // 宿主导入：clock()
+            if n == "clock" && args.is_empty() {
+                if let Some(f) = cx.refs.get("__clock").copied() {
+                    let call = b.ins().call(f, &[]);
+                    return b.inst_results(call)[0];
+                }
+                return b.ins().iconst(I64, 0);
+            }
+            let mut vals = Vec::new();
+            for a in args {
+                let at = exp_ty(a, &tys, cx);
+                let v = gen_exp(b, vars, nv, cx, a);
+                // 统一 i64 ABI：float 走位模式
+                vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
+            }
+            match cx.refs.get(n).copied() {
+                Some(fref) => {
+                    let call = b.ins().call(fref, &vals);
+                    let res = b.inst_results(call);
+                    if res.is_empty() {
+                        b.ins().iconst(I64, 0)
+                    } else {
+                        let r = res[0];
+                        if cx.ftys.get(n) == Some(&Ty::F) {
+                            bitcast(b, Ty::F, r)
+                        } else {
+                            r
+                        }
+                    }
+                }
+                None => b.ins().iconst(I64, 0),
+            }
+        }
+        _ => b.ins().iconst(I64, 0),
+    }
+}
+
+/// 返回 true 表示这个块已经以 return 收尾
+fn gen_block(
+    b: &mut FunctionBuilder,
+    vars: &mut HashMap<String, Var>,
+    nv: &mut u32,
+    cx: &Ctxg,
+    stmts: &Block,
+) -> bool {
+    let mut term = false;
+    for s in &stmts.stats {
+        if term {
+            let dead = b.create_block();
+            b.switch_to_block(dead);
+            b.seal_block(dead);
+            term = false;
+        }
+        term = gen_stat(b, vars, nv, cx, s);
+    }
+    term
+}
+
+fn gen_stat(
+    b: &mut FunctionBuilder,
+    vars: &mut HashMap<String, Var>,
+    nv: &mut u32,
+    cx: &Ctxg,
+    s: &Stat,
+) -> bool {
+    match s {
+        Stat::Local { binds, init } => {
+            for (i, bd) in binds.iter().enumerate() {
+                let tys = vars_ty(vars);
+                if let Some(k) = bd.ty.as_ref().and_then(|t| kind_of_ty(t, cx.sid)) {
+                    // 容器：新建一个 JArr / JMap
+                    let var = new_var(b, nv, Ty::I);
+                    let ptr = match k {
+                        KKind::MapII => match cx.refs.get("__mapnew").copied() {
+                            Some(f) => {
+                                let call = b.ins().call(f, &[]);
+                                b.inst_results(call)[0]
+                            }
+                            None => b.ins().iconst(I64, 0),
+                        },
+                        _ => match cx.refs.get("__arrnew").copied() {
+                            Some(f) => {
+                                let esz = b.ins().iconst(I64, k.esz(cx.structs));
+                                let call = b.ins().call(f, &[esz]);
+                                b.inst_results(call)[0]
+                            }
+                            None => b.ins().iconst(I64, 0),
+                        },
+                    };
+                    b.def_var(var, ptr);
+                    vars.insert(bd.name.clone(), Var { v: var, t: VTy::K(k) });
+                    continue;
+                }
+                // 结构体元素引用：`local p = ps[i]`
+                let mut esid = None;
+                if let Some(Type::Named(n)) = &bd.ty {
+                    esid = cx.sid.get(n).copied();
+                }
+                if esid.is_none() {
+                    if let Some(Exp::Index(bb, _)) = init.get(i) {
+                        if let Exp::Name(bn) = bb.as_ref() {
+                            if let Some(vv) = vars.get(bn) {
+                                if let Some(KKind::ArrS(x)) = vv.t.kind() {
+                                    esid = Some(x);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(x) = esid {
+                    let var = new_var(b, nv, Ty::I);
+                    let v = gen_exp(b, vars, nv, cx, &init[i]);
+                    b.def_var(var, v);
+                    vars.insert(bd.name.clone(), Var { v: var, t: VTy::Elem(x) });
+                    continue;
+                }
+                let et = match &bd.ty {
+                    Some(t) => ty_of(t),
+                    None => init
+                        .get(i)
+                        .map(|e| exp_ty(e, &tys, cx))
+                        .unwrap_or(Ty::I),
+                };
+                let var = new_var(b, nv, et);
+                let v = if i < init.len() {
+                    let xt = exp_ty(&init[i], &tys, cx);
+                    let raw = gen_exp(b, vars, nv, cx, &init[i]);
+                    coerce(b, raw, xt, et)
+                } else if et == Ty::F {
+                    b.ins().f64const(0.0)
+                } else {
+                    b.ins().iconst(I64, 0)
+                };
+                b.def_var(var, v);
+                vars.insert(
+                    bd.name.clone(),
+                    Var {
+                        v: var,
+                        t: VTy::Reg(et),
+                    },
+                );
+            }
+            false
+        }
+        Stat::Assign { target, value } => {
+            let tys = vars_ty(vars);
+            let tv = vars.get(&target.base).map(|x| x.t).unwrap_or(VTy::Reg(Ty::I));
+            // 容器元素写
+            if let Some(k) = tv.kind() {
+                if let Some(PathSeg::Index(ix)) = target.path.first() {
+                    let Some(bv) = vars.get(&target.base).copied() else {
+                        return false;
+                    };
+                    let base = b.use_var(bv.v);
+                    let it = exp_ty(ix, &tys, cx);
+                    let raw_i = gen_exp(b, vars, nv, cx, ix);
+                    let i = coerce(b, raw_i, it, Ty::I);
+                    match k {
+                        KKind::MapII => {
+                            // m[k] = m[k] + d → 单次探测
+                            let mut done = false;
+                            if let Exp::Binary(BinOp::Add, l, r) = value {
+                                if let Exp::Index(lb, li) = l.as_ref() {
+                                    if matches!(lb.as_ref(), Exp::Name(bn) if bn == &target.base)
+                                        && li.as_ref() == ix
+                                    {
+                                        let rt = exp_ty(r, &tys, cx);
+                                        let rv = gen_exp(b, vars, nv, cx, r);
+                                        let d = coerce(b, rv, rt, Ty::I);
+                                        if let Some(f) = cx.refs.get("__mincr").copied() {
+                                            b.ins().call(f, &[base, i, d]);
+                                            done = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if !done {
+                                let vt = exp_ty(value, &tys, cx);
+                                let vv = gen_exp(b, vars, nv, cx, value);
+                                let v = coerce(b, vv, vt, Ty::I);
+                                if let Some(f) = cx.refs.get("__mset").copied() {
+                                    b.ins().call(f, &[base, i, v]);
+                                }
+                            }
+                        }
+                        _ => {
+                            let et = k.elem_ty();
+                            let vt = exp_ty(value, &tys, cx);
+                            let vv = gen_exp(b, vars, nv, cx, value);
+                            let v = coerce(b, vv, vt, et);
+                            gen_store_idx(b, cx, base, i, k, k.esz(cx.structs), v);
+                        }
+                    }
+                    return false;
+                }
+            }
+            // p.x = v（结构体元素字段写）
+            if let Some(sid) = tv.elem_sid() {
+                if let Some(PathSeg::Field(fname)) = target.path.first() {
+                    let Some(vr) = vars.get(&target.base).copied() else {
+                        return false;
+                    };
+                    let Some(sd) = cx.structs.get(sid as usize) else {
+                        return false;
+                    };
+                    let Some(ci) = sd.fields.iter().position(|x| &x.name == fname) else {
+                        return false;
+                    };
+                    let ft = ty_of(&sd.fields[ci].ty);
+                    let xt = exp_ty(value, &tys, cx);
+                    let raw = gen_exp(b, vars, nv, cx, value);
+                    let v = coerce(b, raw, xt, ft);
+                    let addr = b.use_var(vr.v);
+                    b.ins().store(MemFlags::new(), v, addr, (ci * 8) as i32);
+                    return false;
+                }
+            }
+            let vt = tv.reg();
+            let xt = exp_ty(value, &tys, cx);
+            let raw = gen_exp(b, vars, nv, cx, value);
+            let v = coerce(b, raw, xt, vt);
+            if let Some(vr) = vars.get(&target.base).copied() {
+                b.def_var(vr.v, v);
+            }
+            false
+        }
+        Stat::If { arms, els } => {
+            let join = b.create_block();
+            for (cond, body) in arms {
+                let then_b = b.create_block();
+                let next = b.create_block();
+                let cv = gen_exp(b, vars, nv, cx, cond);
+                let z = b.ins().iconst(I64, 0);
+                let c = b.ins().icmp(IntCC::NotEqual, cv, z);
+                b.ins().brif(c, then_b, &[], next, &[]);
+                b.switch_to_block(then_b);
+                b.seal_block(then_b);
+                let t = gen_block(b, vars, nv, cx, body);
+                if !t {
+                    b.ins().jump(join, &[]);
+                }
+                b.switch_to_block(next);
+                b.seal_block(next);
+            }
+            if let Some(body) = els {
+                let t = gen_block(b, vars, nv, cx, body);
+                if !t {
+                    b.ins().jump(join, &[]);
+                }
+            } else {
+                b.ins().jump(join, &[]);
+            }
+            b.seal_block(join);
+            b.switch_to_block(join);
+            false
+        }
+        Stat::While { cond, body } => {
+            let header = b.create_block();
+            let body_b = b.create_block();
+            let exit = b.create_block();
+            b.ins().jump(header, &[]);
+            b.switch_to_block(header);
+            let cv = gen_exp(b, vars, nv, cx, cond);
+            let z = b.ins().iconst(I64, 0);
+            let c = b.ins().icmp(IntCC::NotEqual, cv, z);
+            b.ins().brif(c, body_b, &[], exit, &[]);
+            b.switch_to_block(body_b);
+            b.seal_block(body_b);
+            let t = gen_block(b, vars, nv, cx, body);
+            if !t {
+                b.ins().jump(header, &[]);
+            }
+            b.seal_block(header);
+            b.switch_to_block(exit);
+            b.seal_block(exit);
+            false
+        }
+        Stat::ForNum {
+            var,
+            lo,
+            hi,
+            step,
+            body,
+            ..
+        } => {
+            let tys0 = vars_ty(vars);
+            let ivar = new_var(b, nv, Ty::I);
+            let lt = exp_ty(lo, &tys0, cx);
+            let lo_v = gen_exp(b, vars, nv, cx, lo);
+            let lv = coerce(b, lo_v, lt, Ty::I);
+            b.def_var(ivar, lv);
+            vars.insert(
+                var.clone(),
+                Var {
+                    v: ivar,
+                    t: VTy::Reg(Ty::I),
+                },
+            );
+            let step_v = new_var(b, nv, Ty::I);
+            match step {
+                Some(s) => {
+                    let st = exp_ty(s, &tys0, cx);
+                    let raw = gen_exp(b, vars, nv, cx, s);
+                    let sv = coerce(b, raw, st, Ty::I);
+                    b.def_var(step_v, sv);
+                }
+                None => {
+                    let one = b.ins().iconst(I64, 1);
+                    b.def_var(step_v, one);
+                }
+            }
+            let header = b.create_block();
+            let body_b = b.create_block();
+            let exit = b.create_block();
+            b.ins().jump(header, &[]);
+            b.switch_to_block(header);
+            let cur = b.use_var(ivar);
+            let ht = exp_ty(hi, &tys0, cx);
+            let hv0 = gen_exp(b, vars, nv, cx, hi);
+            let hv = coerce(b, hv0, ht, Ty::I);
+            let c = b.ins().icmp(IntCC::SignedLessThanOrEqual, cur, hv);
+            b.ins().brif(c, body_b, &[], exit, &[]);
+            b.switch_to_block(body_b);
+            b.seal_block(body_b);
+            let t = gen_block(b, vars, nv, cx, body);
+            if !t {
+                let cur2 = b.use_var(ivar);
+                let st = b.use_var(step_v);
+                let nvv = b.ins().iadd(cur2, st);
+                b.def_var(ivar, nvv);
+                b.ins().jump(header, &[]);
+            }
+            b.seal_block(header);
+            b.switch_to_block(exit);
+            b.seal_block(exit);
+            false
+        }
+        Stat::Call(e) => {
+            gen_exp(b, vars, nv, cx, e);
+            false
+        }
+        Stat::Return(e) => {
+            let tys = vars_ty(vars);
+            let (raw, xt) = match e {
+                Some(e) => {
+                    let xt = exp_ty(e, &tys, cx);
+                    (gen_exp(b, vars, nv, cx, e), xt)
+                }
+                None => (b.ins().iconst(I64, 0), Ty::I),
+            };
+            let v = coerce(b, raw, xt, cx.ret_ty);
+            let v = if cx.ret_ty == Ty::F {
+                bitcast(b, Ty::I, v)
+            } else {
+                v
+            };
+            b.ins().return_(&[v]);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// JIT 版 print(int)：宿主直接写 stdout
+extern "C" fn jit_print(v: i64) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = writeln!(o, "{}", v);
+    let _ = o.flush();
+}
+
+/// JIT 版 print(float)：格式必须与解释器 `fmt_float` 一致，否则校验和会对不上
+extern "C" fn jit_printf(v: f64) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = writeln!(o, "{}", crate::value::fmt_float(v));
+    let _ = o.flush();
+}
+
+/// JIT 版 print(bool)
+extern "C" fn jit_printb(v: i64) {
+    use std::io::Write;
+    let mut o = std::io::stdout();
+    let _ = writeln!(o, "{}", if v != 0 { "true" } else { "false" });
+    let _ = o.flush();
+}
+
+extern "C" fn jit_fmod(a: f64, b: f64) -> f64 {
+    a % b
+}
+
+extern "C" fn jit_divz(is_mod: i64) {
+    if is_mod != 0 {
+        eprintln!("lumen runtime error: 取模的除数为 0");
+    } else {
+        eprintln!("lumen runtime error: 除法的除数为 0");
+    }
+    std::process::exit(1);
+}
+
+fn sig_of(module: &mut JITModule, np: usize) -> cranelift_codegen::ir::Signature {
+    let mut sig = module.make_signature();
+    for _ in 0..np {
+        sig.params.push(AbiParam::new(I64));
+    }
+    sig.returns.push(AbiParam::new(I64));
+    sig
+}
+
+extern "C" {
+    fn clock() -> i64;
+}
+
+pub fn build(prog: &Program) -> Option<Jit> {
+    if std::env::var("LUMEN_NO_JIT").is_ok() {
+        return None;
+    }
+    let mut funcs: HashMap<String, &FuncDef> = HashMap::new();
+    for it in &prog.items {
+        if let Item::Func(f) = it {
+            funcs.insert(f.name.clone(), f);
+        }
+    }
+    let all: HashSet<String> = funcs.keys().cloned().collect();
+
+    // 结构体表（只收字段全是标量的，够 JIT 用的）
+    let mut structs: Vec<StructDef> = Vec::new();
+    let mut sid: HashMap<String, u32> = HashMap::new();
+    for it in &prog.items {
+        if let Item::Struct(sd) = it {
+            if sd.fields.iter().all(|f| is_num_ty(&f.ty)) {
+                sid.insert(sd.name.clone(), structs.len() as u32);
+                structs.push(sd.clone());
+            }
+        }
+    }
+
+    // 每个函数：扫描出「能否 JIT」与容器变量表
+    let mut kinds_of: HashMap<String, HashMap<String, VTy>> = HashMap::new();
+    let mut cand: HashSet<String> = HashSet::new();
+    for (n, f) in funcs.iter() {
+        if f.params.len() > 4 {
+            continue;
+        }
+        // 参数只允许标量或四类容器；返回只允许标量/void
+        let pok = f
+            .params
+            .iter()
+            .all(|p| is_num_ty(&p.ty) || kind_of_ty(&p.ty, &sid).is_some());
+        if !pok || !(is_num_ty(&f.ret) || matches!(f.ret, Type::Void)) {
+            continue;
+        }
+        let mut sc = Scan {
+            kinds: HashMap::new(),
+            all: &all,
+            sid: &sid,
+            ok: true,
+        };
+        for p in &f.params {
+            if let Some(k) = kind_of_ty(&p.ty, &sid) {
+                sc.kinds.insert(p.name.clone(), VTy::K(k));
+            }
+        }
+        let body_ok = sc.block(&f.body);
+        if body_ok {
+            kinds_of.insert(n.clone(), sc.kinds);
+            cand.insert(n.clone());
+        }
+    }
+
+    // 传递闭包：调用目标必须也可 JIT
+    let mut ok = cand.clone();
+    loop {
+        let mut changed = false;
+        let snap = ok.clone();
+        for n in snap.iter() {
+            let f = funcs[n];
+            let mut sc = Scan {
+                kinds: kinds_of.get(n).cloned().unwrap_or_default(),
+                all: &ok,
+                sid: &sid,
+                ok: true,
+            };
+            for p in &f.params {
+                if let Some(k) = kind_of_ty(&p.ty, &sid) {
+                    sc.kinds.insert(p.name.clone(), VTy::K(k));
+                }
+            }
+            if !sc.block(&f.body) {
+                ok.remove(n);
+                changed = true;
+            } else {
+                kinds_of.insert(n.clone(), sc.kinds);
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    if ok.is_empty() {
+        return None;
+    }
+    if std::env::var("LUMEN_JIT_DEBUG").is_ok() {
+        let mut v: Vec<&String> = ok.iter().collect();
+        v.sort();
+        eprintln!("[jit] ok = {:?}", v);
+    }
+
+    let mut fb = settings::builder();
+    fb.set("opt_level", "speed").ok()?;
+    fb.set("is_pic", "false").ok()?;
+    let isa = cranelift_native::builder()
+        .ok()?
+        .finish(settings::Flags::new(fb))
+        .ok()?;
+    let mut jb = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+    jb.symbol("lumen_jit_divz", jit_divz as *const u8);
+    jb.symbol("lumen_jit_print", jit_print as *const u8);
+    jb.symbol("lumen_jit_printf", jit_printf as *const u8);
+    jb.symbol("lumen_jit_printb", jit_printb as *const u8);
+    jb.symbol("lumen_jit_fmod", jit_fmod as *const u8);
+    jb.symbol("clock", clock as *const u8);
+    for (n, p) in crate::jit_rt::SYMS {
+        jb.symbol(*n, *p);
+    }
+    let mut module = JITModule::new(jb);
+
+    let mut ids: HashMap<String, FuncId> = HashMap::new();
+    let mut names: Vec<String> = ok.iter().cloned().collect();
+    names.sort();
+    for n in names.iter() {
+        let np = funcs[n].params.len();
+        let sig = sig_of(&mut module, np);
+        let id = module
+            .declare_function(&format!("lmjit_{}", n), Linkage::Export, &sig)
+            .ok()?;
+        ids.insert(n.clone(), id);
+    }
+
+    macro_rules! imp {
+        ($name:expr, [$($p:expr),*], $ret:expr) => {{
+            let mut sig = module.make_signature();
+            $(sig.params.push(AbiParam::new($p));)*
+            if $ret {
+                sig.returns.push(AbiParam::new(I64));
+            }
+            module.declare_function($name, Linkage::Import, &sig).ok()?
+        }};
+    }
+    let divz_sig = imp!("lumen_jit_divz", [I64], false);
+    let print_sig = imp!("lumen_jit_print", [I64], false);
+    let printf_sig = imp!("lumen_jit_printf", [F64], false);
+    let printb_sig = imp!("lumen_jit_printb", [I64], false);
+    let fmod_sig = imp!("lumen_jit_fmod", [F64, F64], true);
+    let oob_sig = imp!("lumen_jit_oob", [I64, I64], false);
+    let arrnew_sig = imp!("lumen_jit_arr_new", [I64], true);
+    let push8_sig = imp!("lumen_jit_arr_push8", [I64, I64], false);
+    let push1_sig = imp!("lumen_jit_arr_push1", [I64, I64], false);
+    let alloc1_sig = imp!("lumen_jit_arr_alloc1", [I64], true);
+    let mapnew_sig = imp!("lumen_jit_map_new", [], true);
+    let mget_sig = imp!("lumen_jit_map_get", [I64, I64], true);
+    let mset_sig = imp!("lumen_jit_map_set", [I64, I64, I64], false);
+    let mincr_sig = imp!("lumen_jit_map_incr", [I64, I64, I64], true);
+    let pi_sig = imp!("lumen_jit_pi", [I64], false);
+    let pf_sig = imp!("lumen_jit_pf", [F64], false);
+    let pb_sig = imp!("lumen_jit_pb", [I64], false);
+    let nl_sig = imp!("lumen_jit_nl", [], false);
+    let tab_sig = imp!("lumen_jit_tab", [], false);
+    let clock_sig = imp!("clock", [], true);
+
+    let ftys: HashMap<String, Ty> = names
+        .iter()
+        .map(|n| (n.clone(), ty_of(&funcs[n].ret)))
+        .collect();
+
+    let mut entries: HashMap<String, Entry> = HashMap::new();
+    for n in names.iter() {
+        let f = funcs[n.as_str()];
+        let id = ids[n];
+        let mut ctx = Context::new();
+        ctx.func.signature = sig_of(&mut module, f.params.len());
+        ctx.func.name = UserFuncName::user(0, 1);
+        let mut refs: HashMap<String, FuncRef> = HashMap::new();
+        for (nm, fid) in ids.iter() {
+            let r = module.declare_func_in_func(*fid, &mut ctx.func);
+            refs.insert(nm.clone(), r);
+        }
+        let adds: Vec<(&str, FuncId)> = vec![
+            ("__divz", divz_sig),
+            ("__print", print_sig),
+            ("__printf", printf_sig),
+            ("__printb", printb_sig),
+            ("__fmod", fmod_sig),
+        ];
+        for (k, s) in adds {
+            refs.insert(k.into(), module.declare_func_in_func(s, &mut ctx.func));
+        }
+        let adds2: Vec<(&str, FuncId)> = vec![
+            ("__oob", oob_sig),
+            ("__arrnew", arrnew_sig),
+            ("__push8", push8_sig),
+            ("__push1", push1_sig),
+            ("__alloc1", alloc1_sig),
+            ("__mapnew", mapnew_sig),
+            ("__mget", mget_sig),
+            ("__mset", mset_sig),
+            ("__mincr", mincr_sig),
+            ("__pi", pi_sig),
+            ("__pf", pf_sig),
+            ("__pb", pb_sig),
+            ("__nl", nl_sig),
+            ("__tab", tab_sig),
+            ("__clock", clock_sig),
+        ];
+        for (k, s) in adds2 {
+            refs.insert(k.into(), module.declare_func_in_func(s, &mut ctx.func));
+        }
+        let cx = Ctxg {
+            refs: &refs,
+            ftys: &ftys,
+            ret_ty: ty_of(&f.ret),
+            structs: &structs,
+            sid: &sid,
+        };
+        let mut bcx = FunctionBuilderContext::new();
+        let mut vars: HashMap<String, Var> = HashMap::new();
+        let mut nv: u32 = 0;
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut bcx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            b.seal_block(entry);
+            let params = b.block_params(entry).to_vec();
+            for (i, p) in f.params.iter().enumerate() {
+                let vt = match kind_of_ty(&p.ty, &sid) {
+                    Some(k) => VTy::K(k),
+                    None => VTy::Reg(ty_of(&p.ty)),
+                };
+                let pt = vt.reg();
+                let var = new_var(&mut b, &mut nv, pt);
+                let raw = if i < params.len() {
+                    params[i]
+                } else {
+                    b.ins().iconst(I64, 0)
+                };
+                // ABI 是 i64，float 参数在这里还原成 f64；容器参数直接是指针
+                let v = if pt == Ty::F {
+                    bitcast(&mut b, Ty::F, raw)
+                } else {
+                    raw
+                };
+                b.def_var(var, v);
+                vars.insert(p.name.clone(), Var { v: var, t: vt });
+            }
+            let term = gen_block(&mut b, &mut vars, &mut nv, &cx, &f.body);
+            if !term {
+                let z = b.ins().iconst(I64, 0);
+                b.ins().return_(&[z]);
+            }
+            b.finalize();
+        }
+        if let Err(e) = module.define_function(id, &mut ctx) {
+            if std::env::var("LUMEN_JIT_DEBUG").is_ok() {
+                eprintln!("[jit] define {} 失败: {:?}", n, e);
+            }
+            continue;
+        }
+        module.clear_context(&mut ctx);
+        entries.insert(
+            n.clone(),
+            Entry {
+                ptr: std::ptr::null(),
+                nparams: f.params.len(),
+                ret_void: matches!(f.ret, Type::Void),
+                ret_float: matches!(f.ret, Type::Float),
+                ret_bool: matches!(f.ret, Type::Bool),
+            },
+        );
+    }
+    module.finalize_definitions().ok()?;
+    let mut out = HashMap::new();
+    for (n, e) in entries {
+        let id = ids[&n];
+        out.insert(
+            n,
+            Entry {
+                ptr: module.get_finalized_function(id),
+                nparams: e.nparams,
+                ret_void: e.ret_void,
+                ret_float: e.ret_float,
+                ret_bool: e.ret_bool,
+            },
+        );
+    }
+    Some(Jit { map: out })
+}

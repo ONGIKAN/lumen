@@ -1,0 +1,13 @@
+-- expect: accept
+-- covers: spawncall、future 类型、.get() 以及 spawn 后缀链
+
+function work(x: int): int
+  return x * 2
+end
+
+function main(): int
+  local f: future[int] = spawn work(21);
+  print(f.get());
+  print(spawn work(1).get());
+  return 0
+end
