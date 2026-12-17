@@ -17,6 +17,8 @@ pub struct Segment {
     pub structs: Vec<String>,
     /// 入口文件（唯一一个会生成 C 的 main）
     pub is_entry: bool,
+    /// 原始源码内容（manifest 增量缓存做内容哈希用；不进检查/代码生成）。
+    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +28,8 @@ pub struct Program {
     pub imports: Vec<Import>,
     /// 每个源文件贡献了哪些函数；为空表示"整个单元当作一个模块"。
     pub segments: Vec<Segment>,
+    /// 本编译单元对应文件的原始源码（loader 填入，manifest 哈希用）。
+    pub source: String,
 }
 
 impl Program {
@@ -68,6 +72,7 @@ impl Program {
                         funcs,
                         structs,
                         is_entry: false,
+                        source: p.source.clone(),
                     });
                 }
             } else {
@@ -107,7 +112,7 @@ impl Program {
                 ));
             }
         }
-        Ok(Program { items, imports: Vec::new(), segments })
+        Ok(Program { items, imports: Vec::new(), segments, source: String::new() })
     }
 }
 

@@ -1,0 +1,15 @@
+-42
+0
+1.5
+7
+true
+false
+null
+"hello 中文"
+"quote\"back\\slash newline\n tab\t"
+"ctrl: \u0001 end"
+[1,2,3]
+["alpha","beta","中文"]
+{"name":"json_demo","score":95,"tags":["x","y"]}
+{}
+obj err: json_obj: 键值对个数必须为偶数

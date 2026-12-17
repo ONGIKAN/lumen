@@ -1,0 +1,19 @@
+empty len: 0
+false
+0
+empty get err: map_get: 键不存在
+empty after del: 0
+3
+11
+20
+true
+false
+0
+get err: map_get: 键不存在
+2
+false
+true
+key: alpha
+key: gamma
+14
+rehash all back: true

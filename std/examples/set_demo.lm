@@ -1,0 +1,52 @@
+-- std/examples/set_demo.lm —— std/set.lm 增删查、并集 / 交集、空集与自并演示
+-- 注意：集合按值返回，写操作后必须重新接回 `s = set_add(s, x)`。
+import "../set.lm"
+
+function main(): int
+  local s = set_new();
+  s = set_add(s, 3);
+  s = set_add(s, 1);
+  s = set_add(s, 3); -- 重复插入
+  s = set_add(s, 7);
+  s = set_add(s, 2);
+  print(set_len(s));
+  local arr = set_to_array(s);
+  for v in arr do
+    print(v)
+  end;
+
+  print(set_has(s, 3));
+  print(set_has(s, 9));
+
+  s = set_del(s, 3);
+  s = set_del(s, 99); -- 不存在，静默无操作
+  print(set_len(s));
+  print(set_has(s, 3));
+
+  local a = set_new();
+  a = set_add(a, 1);
+  a = set_add(a, 2);
+  a = set_add(a, 3);
+  local b = set_new();
+  b = set_add(b, 2);
+  b = set_add(b, 3);
+  b = set_add(b, 4);
+
+  local u = set_union(a, b);
+  print("union:");
+  for v in set_to_array(u) do
+    print(v)
+  end;
+
+  local inter = set_inter(a, b);
+  print("inter:");
+  for v in set_to_array(inter) do
+    print(v)
+  end;
+
+  local e = set_new();
+  print("empty len: " .. to_string(set_len(e)));
+  local selfu = set_union(s, s);
+  print("self union len: " .. to_string(set_len(selfu)));
+  return 0
+end

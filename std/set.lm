@@ -1,0 +1,155 @@
+-- std/set.lm —— int 集合：排序数组 + 二分查找
+-- 边界：本语言没有泛型，元素类型固定为 int；不存在字符串 / 浮点集合版本。
+-- 实现：内部数组始终保持升序；查找走二分；增删为 O(n)（数组搬移）。
+
+module set
+  -- 结构体字段顺序即 ABI，后续加字段只能追加在末尾。
+  type IntSet = struct elems: int[] end
+
+  -- 私有：二分查找，返回下标；找不到返回 -1。
+  function binary_search(s: IntSet, x: int): int
+    local lo = 0;
+    local hi = #s.elems - 1;
+    while lo <= hi do
+      local mid = (lo + hi) / 2;
+      if s.elems[mid] == x then
+        return mid
+      elseif s.elems[mid] < x then
+        lo = mid + 1
+      else
+        hi = mid - 1
+      end
+    end;
+    return -1
+  end
+
+  -- 新建空集。
+  export function set_new(): IntSet
+    local e: int[] = [];
+    return IntSet { elems = e }
+  end
+
+  -- 加入元素；已存在则不重复插入。返回更新后的集合，调用方重新接回。
+  export function set_add(s: IntSet, x: int): IntSet
+    local n = #s.elems;
+    local lo = 0;
+    local hi = n - 1;
+    local pos = n;
+    while lo <= hi do
+      local mid = (lo + hi) / 2;
+      if s.elems[mid] == x then
+        return s
+      elseif s.elems[mid] < x then
+        lo = mid + 1
+      else
+        hi = mid - 1;
+        pos = mid
+      end
+    end;
+    push(s.elems, 0);
+    local j = #s.elems - 1;
+    while j > pos do
+      s.elems[j] = s.elems[j - 1];
+      j = j - 1
+    end;
+    s.elems[pos] = x;
+    return s
+  end
+
+  -- 是否包含 x。
+  export function set_has(s: IntSet, x: int): bool
+    return binary_search(s, x) >= 0
+  end
+
+  -- 删除元素；不存在时静默无操作，不写错误槽。返回更新后的集合，调用方重新接回。
+  export function set_del(s: IntSet, x: int): IntSet
+    local i = binary_search(s, x);
+    if i < 0 then
+      return s
+    end;
+    local n = #s.elems;
+    local out: int[] = [];
+    local j = 0;
+    while j < n do
+      if j != i then
+        push(out, s.elems[j])
+      end;
+      j = j + 1
+    end;
+    s.elems = out;
+    return s
+  end
+
+  -- 元素个数。
+  export function set_len(s: IntSet): int
+    return #s.elems
+  end
+
+  -- 返回升序数组的拷贝。
+  export function set_to_array(s: IntSet): int[]
+    local out: int[] = [];
+    local n = #s.elems;
+    local i = 0;
+    while i < n do
+      push(out, s.elems[i]);
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 并集：a ∪ b，结果升序去重。
+  export function set_union(a: IntSet, b: IntSet): IntSet
+    local out = set_new();
+    local na = #a.elems;
+    local nb = #b.elems;
+    local i = 0;
+    local j = 0;
+    while i < na and j < nb do
+      local x = a.elems[i];
+      local y = b.elems[j];
+      if x < y then
+        push(out.elems, x);
+        i = i + 1
+      elseif y < x then
+        push(out.elems, y);
+        j = j + 1
+      else
+        push(out.elems, x);
+        i = i + 1;
+        j = j + 1
+      end
+    end;
+    while i < na do
+      push(out.elems, a.elems[i]);
+      i = i + 1
+    end;
+    while j < nb do
+      push(out.elems, b.elems[j]);
+      j = j + 1
+    end;
+    return out
+  end
+
+  -- 交集：a ∩ b，结果升序去重。
+  export function set_inter(a: IntSet, b: IntSet): IntSet
+    local out = set_new();
+    local na = #a.elems;
+    local nb = #b.elems;
+    local i = 0;
+    local j = 0;
+    while i < na and j < nb do
+      local x = a.elems[i];
+      local y = b.elems[j];
+      if x < y then
+        i = i + 1
+      elseif y < x then
+        j = j + 1
+      else
+        push(out.elems, x);
+        i = i + 1;
+        j = j + 1
+      end
+    end;
+    return out
+  end
+end

@@ -29,6 +29,8 @@ pub struct Def {
     pub kind: DefKind,
     /// 1-based 行列、字节列（与编译器内部 Pos 一致）
     pub pos: Pos,
+    /// 仅 Func 有意义：`export function`（模块对外导出）；其余恒为 false
+    pub exported: bool,
 }
 
 /// 一个函数的词法作用域：起止行、形参、体内局部绑定。
@@ -191,6 +193,8 @@ pub fn build(src: &str) -> Index {
                         _ => String::new(),
                     };
                     let pos = toks[i + 1].pos;
+                    // `export` 紧邻 `function`（模块块内导出）；闭包与顶层普通 function 均为 false
+                    let exported = i > 0 && matches!(toks[i - 1].tok, Tok::Kw(Kw::Export));
                     // 形参：左括号到右括号之间的 Name
                     let mut params = Vec::new();
                     let mut j = i + 3;
@@ -200,6 +204,7 @@ pub fn build(src: &str) -> Index {
                                 name: n.clone(),
                                 kind: DefKind::Param,
                                 pos: toks[j].pos,
+                                exported: false,
                             });
                             params.push(n.clone());
                         }
@@ -209,6 +214,7 @@ pub fn build(src: &str) -> Index {
                         name: name.clone(),
                         kind: DefKind::Func,
                         pos,
+                        exported,
                     });
                     funcs.push(FuncScope {
                         name,
@@ -229,6 +235,7 @@ pub fn build(src: &str) -> Index {
                             name: n.clone(),
                             kind: DefKind::Type,
                             pos: a.pos,
+                            exported: false,
                         });
                     }
                 }
@@ -242,6 +249,7 @@ pub fn build(src: &str) -> Index {
                                 name: n.clone(),
                                 kind: DefKind::Local,
                                 pos: toks[j].pos,
+                                exported: false,
                             });
                             if let Some(&fi) = stack.last() {
                                 funcs[fi].locals.push(n.clone());

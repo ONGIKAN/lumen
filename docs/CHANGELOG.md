@@ -2,6 +2,30 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.5.0] - 2026-12-18
+
+Wave-2 五个工作包并行开发、刻薄审查全部通过后合并。审查记录见 `dev/reviews/wave-2-review.md`。
+
+### 新增
+
+- **用户定义遮蔽内建**：查找顺序统一为「局部变量/闭包 → 顶层用户函数 → extern → 内建兜底」，调用表达式、标识符当值、checker 签名判定三处口径一致。修掉 `std/string.lm` 的 `substr` 越界在解释档与 C 后端行为分叉的老问题。副作用：遮蔽后**没有**访问原内建的语法，要用就先改个函数名。
+- **标准库第二批**：`std/map.lm`（string→int 开放寻址哈希表，线性探测 + 32 位乘法哈希，负载因子 >0.7 双倍 rehash，删除做 Knuth 向后压缩）、`std/set.lm`（int 集合，排序数组 + 二分，union/inter 双指针）、`std/json.lm`（转义与序列化原语）。三个示例三档（解释 / 编译 / golden）逐字节一致。
+- **`lumen lsp` 重命名与范围格式化**：`textDocument/rename`（函数 / 类型 / 局部 / 形参，跨 import 文件返回多 uri edits；拒绝关键字、内建、`main`、非法标识符、非标识符位置；同作用域与顶层冲突检测）、`textDocument/rangeFormatting`（只改请求范围内的整行，范围外字节零改动）。`initialize` 如实声明两项能力。
+- **`lumen.toml` 的 `[deps]`**：`import "math.lm"` 同目录找不到时，按 `[deps]` 声明顺序在依赖根目录下找；相对路径按 lumen.toml 所在目录解析；dep 不存在报错并指明依赖名；循环 import 与重名检测沿用原逻辑。
+- **增量缓存 manifest 落盘**：`.lumen-build/<产物名>/manifest.json` 记录模块源码的 FNV-1a 64 内容哈希、目标 `.o`、cc 参数与 cc 名；命中条件全一致才跳过 cc；manifest 缺失 / 损坏 / 版本不符一律全量重建且不 panic。
+- **性能护栏**：`bench/guard.sh`（v2 九内核 × 多轮中位数，默认 25% 容差，超阈值或校验和漂移 exit 1，`--update` 重写 `bench/baseline.json`）。CI 上以 60% 容差、`continue-on-error` 只做趋势观察。
+
+### 修复
+
+- **CI 徽章与官网对 LSP 能力的过期表述**：README / index.html 仍写"没有重命名、range 格式化"，与本轮实现矛盾，已按现状改写。
+
+### 已知限制
+
+- C 后端 `bool[]` 元素赋值缺 `T_BARR` 分支（`lm_idx_set`），`std/map.lm` 的 `used` 槽因此用 `int[]` 0/1 顶替；编译器侧待修。
+- 依赖目录里若有自己的 `lumen.toml`，`[deps]` 不递归读取（传递性依赖未做）。
+- `--legacy` / `--emit-c` 单 TU 路径未接入 manifest，仍走内容比对 + 时间戳。
+- LSP 仍是全量文档同步，无增量同步。
+
 ## [0.4.0] - 2026-12-18
 
 Wave-1 五个工作包并行开发、刻薄审查后合并。审查记录见 `dev/reviews/wave-1-review.md`。

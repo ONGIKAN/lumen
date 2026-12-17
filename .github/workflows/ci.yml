@@ -47,6 +47,15 @@ jobs:
       - name: 端到端双档比对（FAST=1 ./verify.sh）
         run: FAST=1 ./verify.sh
 
+      # 性能护栏：CI runner 与本地机器硬件、负载不同，基准数字不可直接比较，
+      # 因此这一步在 CI 上只做趋势观察，不阻断流水线：
+      #   - 阈值放宽到 60%（本地硬护栏是 bench/guard.sh 默认 25%）；
+      #   - continue-on-error: true，失败只告警、不让红。
+      # 本地开发请跑 ./bench/guard.sh 做带基线的硬检查。
+      - name: 性能护栏（趋势观察，不阻断流水线）
+        continue-on-error: true
+        run: ./bench/guard.sh --tolerance 60
+
   windows:
     name: Windows 编译冒烟（仅 release 构建）
     runs-on: windows-latest

@@ -12,6 +12,7 @@ pub mod lexer;
 pub mod loader;
 pub mod lsp;
 pub mod lsp_index;
+pub mod manifest;
 pub mod names;
 pub mod parser;
 pub mod rt;
@@ -22,7 +23,7 @@ pub mod value;
 pub use ast::Program;
 pub use error::{PResult, SynError};
 pub use interp::{run_program, RtError};
-pub use loader::load as load_program;
+pub use loader::{load, load_with_deps};
 pub use parser::parse_program;
 
-pub const VERSION: &str = "0.3.1";
+pub const VERSION: &str = "0.5.0";

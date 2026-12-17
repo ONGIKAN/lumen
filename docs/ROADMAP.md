@@ -321,7 +321,7 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 2. **P4 没做 `?`**：按计划里的"替代方案"执行，只加了错误槽。
 3. **P2 的 `link.rs` 没单独建**：逻辑写进了 `main.rs` 的 `build()`（`write_if_changed` + `single_fresh`）。模块化更好看，但当时改动面更小。
 4. **`lmtypes.h` 没做**：结构体仍是每个模块各自 `typedef`。目前不冲突（都是 `static`），代价只是头文件重复解析；跨模块共享结构体定义等真需要时再做。
-5. **P6 的 `[deps]` 与增量缓存持久化没做**：`lumen.toml` 解析器只认 package/build 两段；缓存仍是"每次比对内容 + 时间戳"，没有落盘的 manifest。
+5. ~~**P6 的 `[deps]` 与增量缓存持久化没做**~~ **本轮（w2p4）已补**：`[deps]` 本地路径依赖与 `manifest.json` 落盘缓存见文末「实施记录 · w2p4」。
 
 ## 下一步真正该做的（按收益排）
 
@@ -341,3 +341,46 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 | 改公共类型全量重编（80.9 s） | 每个模块各背一份全量结构体描述符 | `Segment` 加 `structs`，描述符只在拥有者模块生成，其余出 `extern`；降到 2 个模块 / 3.5 s |
 
 同时暴露一条新的语言约束：**结构体字段顺序是 ABI**。同一个字段追加在末尾只重编 2 个模块，插在开头就是 112 个——因为紧凑结构体按字段下标访问。已写进 `README.md` 的「已知边界」。
+
+## v0.4.0 · Wave-1（2026-12-18）
+
+本轮合并的能力均可在仓库内直接核对（语法用例 `grammar-tests/valid/v32_question.lm`，标准库示例与黄金输出在 `std/`，清单见 `docs/std.md`）：
+
+- **`?` 短路错误传播**：`local v = read_num()?` / `f()?`；错误槽非空时按返回类型零值提前返回，错误槽保留给调用方；含 `?` 的函数不进 JIT，自动退回解释执行。
+- **`lumen fmt` 行内规范化**：按 lexer token 位置规范化运算符、逗号、括号与注释前间距；token 覆盖不全的行整行跳过；幂等，`--check` 语义不变。
+- **`lumen lsp` 补全与跳转定义**：关键字/内建/函数/类型/形参/局部补全，函数与类型/局部支持同文件及跨 import 文件跳转定义。
+- **标准库 `std/` 第一批**：`math` 10 个、`string` 15 个（字节语义）、`list` 10 个（按元素类型分函数），附示例与逐字节黄金输出。
+- **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
+- **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
+
+## v0.5.0 · Wave-2（2026-12-18）
+
+五个工作包并行：修掉 Wave-1 审查定级最高的编译器缺陷，并把工程化再往前推一格。
+
+- **内建遮蔽统一**：用户定义优先于内建（局部 → 顶层用户函数 → extern → 内建兜底），调用表达式、标识符当值、checker 签名判定三处口径一致；`std/string.lm` 的 `len`/`substr` 因此在解释档与 C 后端行为一致。
+- **标准库 `std/` 第二批**：`map`（string→int 开放寻址哈希表，负载因子 >0.7 双倍 rehash）、`set`（int 集合，排序数组 + 二分）、`json`（转义与序列化原语），三示例三档（解释 / 编译 / golden）逐字节一致。
+- **`lumen lsp` 重命名与范围格式化**：`textDocument/rename`（函数/类型/局部/形参，跨 import 文件的双 uri edits，拒绝关键字、内建、`main`、非法名）、`textDocument/rangeFormatting`（只改请求范围内的整行，范围外字节零改动）。
+- **性能护栏**：`bench/guard.sh` 用 v2 九内核跑 N 轮取中位数，对照 `bench/baseline.json` 本机实测基线，超阈值（默认 25%）或校验和漂移即 exit 1；CI 上加 60% 容差、`continue-on-error` 的观察 step。
+- **`[deps]` 与增量 manifest**：见下。
+
+### `[deps]` 与 manifest 细节
+
+### 做了什么
+
+1. **`[deps]` 解析**（`src/toml.rs`）：`Manifest` 新增有序 `deps: Vec<(String, String)>`；`resolved_deps()` 把相对路径按 lumen.toml 所在目录拼绝对路径，目录不存在/不是目录时报错并指明依赖名。loader（`src/loader.rs`）新增 `load_with_deps`：import 先在发起文件同目录找，找不到再按 `[deps]` 顺序搜依赖根目录；循环 import 检测、visited 去重、重名函数/类型检测全部沿用原逻辑，没有另写一套。
+2. **manifest 落盘**（新增 `src/manifest.rs`，手写最小 JSON，继续零第三方依赖）：`.lumen-build/<产物名>/manifest.json` 记录每个模块的源码 FNV-1a 64 内容哈希、目标 `.o` 名、cc 参数与 cc 名。哈希只依赖源码字节，不含系统时间/随机数，可跨机器复现。命中条件：`--force` 未置位、`.o` 存在、哈希/目标名/参数/cc 全一致；拿不到源码内容时保守判未命中，宁可多编不许错编。manifest 缺失、损坏、JSON 解析失败或版本号不符 → 忽略并全量重建，解析过程不 panic。
+3. **测试**：`tests/deps.rs`（跨工程正向构建 + dep 不存在报错 + 相对路径按 toml 目录解析）、`tests/manifest.rs`（命中 0 重编 / 单文件改动只重编 1 / 损坏 manifest 全量 / 版本不符全量）。
+
+### 实测记录（release 二进制，4 核）
+
+- 独立工程 A + 依赖目录 `std/`：`import "math.lm"` 命中 `std/math.lm` 的 `gcd`，`gcd(12,18)=6`、`gcd(-12,-18)=6`。
+- 同一工程连续构建：无改动 → `重编 0，命中缓存 2`；改 `main.lm` 一个文件 → `重编 1，命中缓存 1`；删掉 manifest.json → `重编 2，命中缓存 0`；写乱码 manifest 与版本号 99 的 manifest 均全量重建。
+- 回归：`cargo test --offline` 59 项（原 52 项未删未改）全绿；`FAST=1 ./verify.sh` 解释档/编译档各 21/21；`selfhost/bootstrap.sh` 固定点成立、21 个示例输出与黄金值一致。
+
+### 边界与没做的
+
+- 依赖目录里若有自己的 `lumen.toml`，本轮不递归读取其 `[deps]`（传递性依赖留待后续）。
+- `--legacy` / `--emit-c` 单 TU 路径仍走原来的内容比对 + 时间戳判断，未接入 manifest。
+- 命中缓存时前端代码生成仍按既有流程跑一遍（生成的 `.c` 由 `write_if_changed` 内容比对保留），manifest 跳过的是 cc 编译与时间戳比对。
+- dep 名目前只用于报错信息，还没有命名空间隔离；两个依赖目录提供同名 `.lm` 时按声明顺序先到先得。
+

@@ -181,7 +181,7 @@ impl Parser {
                 }
             }
         }
-        Ok(Program { items, imports, segments: Vec::new() })
+        Ok(Program { items, imports, segments: Vec::new(), source: String::new() })
     }
 
     /// `module NAME ... end`：块内的 `function` 默认私有，`export function` 才对外。

@@ -497,7 +497,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.4.0</span>
+      <span class="nav-ver">v0.5.0</span>
     </a>
     <button class="burger" id="burger" aria-label="菜单">☰</button>
     <nav class="nav-links" id="navlinks">
@@ -517,7 +517,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.4.0 · 自举通过 · Apache-2.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.5.0 · 自举通过 · Apache-2.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -750,6 +750,44 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.4.0 新增 ===== -->
+<section class="sec" id="v040">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.4.0</span>
+      <h2>本轮新增的五个工程化能力</h2>
+      <p>五项都落在仓库内可直接验证：语法用例在 <code>grammar-tests/valid/v32_question.lm</code>，标准库示例与逐字节黄金输出在 <code>std/</code>，清单见 <code>docs/std.md</code>。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">? 错误传播</span>
+        <h4>短路错误传播</h4>
+        <p><code>local v = read_num()?</code>：错误槽非空时按返回类型零值提前返回，错误槽保留给调用方；含 <code>?</code> 的函数不进 JIT，自动退回解释执行，结果一致。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen fmt</span>
+        <h4>行内空格规范化</h4>
+        <p>按 lexer token 位置规范化运算符、逗号、括号与注释前间距；token 覆盖不全的行整行跳过。格式化幂等，<code>--check</code> 语义不变。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen lsp</span>
+        <h4>补全与跳转定义</h4>
+        <p>关键字、内建、函数、类型、形参与局部补全；函数、类型、局部可在同文件与跨 import 文件之间跳转定义。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">std/ 标准库</span>
+        <h4>第一批基础模块</h4>
+        <p><code>math</code> 10 个、<code>string</code> 15 个（字节语义）、<code>list</code> 10 个（按元素类型分函数），附示例与黄金输出，见 <code>docs/std.md</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen new</span>
+        <h4>工程脚手架</h4>
+        <p><code>lumen new &lt;name&gt;</code> 生成 <code>lumen.toml</code>、<code>src/main.lm</code> 与 <code>.gitignore</code>；目录已存在退出 1，非法工程名退出 2。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -972,10 +1010,10 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li>闭包按值捕获，不支持自引用递归；含闭包的函数不进 JIT（自动退回解释，结果一致）。</li>
       <li>结构体字段顺序就是 ABI：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。</li>
       <li>导出函数名全局唯一，命名空间只隔离私有实现。</li>
-      <li>错误处理是“字符串槽 + 手动判断”，没有 <code>?</code>、没有异常。</li>
+      <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
       <li>没有泛型，没有数据竞争检测。</li>
-      <li><code>lumen fmt</code> 只整理缩进与空行，不重排行内空格。</li>
-      <li><code>lumen lsp</code> 只有实时诊断，没有补全和跳转。</li>
+      <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容。</li>
+      <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
     </ul>
   </div>
@@ -1014,7 +1052,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.4.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.5.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>

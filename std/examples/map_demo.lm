@@ -1,0 +1,66 @@
+-- std/examples/map_demo.lm —— std/map.lm 功能、覆盖 / 删除与扩容演示
+-- 注意：表按值返回，写操作后必须重新接回 `m = map_put(m, k, v)`。
+import "../map.lm"
+
+function main(): int
+  -- 边界：空表的长度 / 查表 / 删不存在的键
+  local empty = map_new(8);
+  print("empty len: " .. to_string(map_len(empty)));
+  print(map_has(empty, "nope"));
+  local e_miss = map_get(empty, "nope");
+  print(e_miss);
+  if has_error() == 1 then
+    print("empty get err: " .. last_error());
+    clear_error()
+  end;
+  empty = map_del(empty, "nope");
+  print("empty after del: " .. to_string(map_len(empty)));
+
+  local m = map_new(4);
+  m = map_put(m, "alpha", 10);
+  m = map_put(m, "beta", 20);
+  m = map_put(m, "gamma", 30);
+  m = map_put(m, "alpha", 11); -- 覆盖原值
+
+  print(map_len(m));
+  print(map_get(m, "alpha"));
+  print(map_get(m, "beta"));
+  print(map_has(m, "gamma"));
+  print(map_has(m, "nope"));
+
+  local missing = map_get(m, "nope");
+  print(missing);
+  if has_error() == 1 then
+    print("get err: " .. last_error());
+    clear_error()
+  end;
+
+  m = map_del(m, "beta");
+  m = map_del(m, "ghost"); -- 不存在，静默无操作
+  print(map_len(m));
+  print(map_has(m, "beta"));
+  print(map_has(m, "gamma"));
+
+  local ks = map_keys(m);
+  for k in ks do
+    print("key: " .. k)
+  end;
+
+  -- 再插入 12 个键，装载因子超过 0.7 触发 rehash 到 2 倍；扩容后全部查回
+  local i = 0;
+  while i < 12 do
+    m = map_put(m, "k" .. to_string(i), i * 100);
+    i = i + 1
+  end;
+  print(map_len(m));
+  local ok = true;
+  i = 0;
+  while i < 12 do
+    if map_get(m, "k" .. to_string(i)) != i * 100 then
+      ok = false
+    end;
+    i = i + 1
+  end;
+  print("rehash all back: " .. to_string(ok));
+  return 0
+end

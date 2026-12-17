@@ -1,7 +1,8 @@
-# Lumen 标准库 `std/`（第一批）
+# Lumen 标准库 `std/`（第一批 + 第二批）
 
-> 版本基线：编译器 v0.3.1。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
+> 版本基线：编译器 v0.4.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
+> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）。
 
 ## 1. 引入方式
 
@@ -51,7 +52,7 @@ end
 | `ends_with(s: string, suffix: string): bool` | 字节后缀匹配 | `suffix` 长于 `s` 返回 `false` |
 | `contains(s: string, sub: string): bool` | 是否含子串 | — |
 | `index_of(s: string, sub: string): int` | 子串首字节下标；找不到返回 `-1` | — |
-| `substr(s: string, lo: int, hi: int): string` | 字节区间 `[lo, hi)` 取子串 | `lo < 0` / `hi > 长度` / `lo > hi`：写错误槽，返回空串（**仅 C 编译档**；解释档因内建同名遮蔽会静默裁剪成空串且不写错误槽，见 §4 撞墙点，待编译器侧修复）|
+| `substr(s: string, lo: int, hi: int): string` | 字节区间 `[lo, hi)` 取子串 | `lo < 0` / `hi > 长度` / `lo > hi`：写错误槽，返回空串（解释档与 C 编译档行为一致）|
 | `split(s: string, delim: string): string[]` | 按单字节分隔符切分，空字段保留（`"a,,b" → ["a", "", "b"]`） | `delim` 不是单字节：写错误槽，返回空数组 |
 | `join(parts: string[], delim: string): string` | 用 `delim` 拼接；空数组返回空串 | — |
 | `repeat(s: string, n: int): string` | 重复 `n` 次；上限 1048576 次 | `n < 0` 或超过上限：写错误槽，返回空串；`n == 0` 或 `s` 为空返回空串 |
@@ -77,6 +78,77 @@ end
 | `contains_string(a: string[], v: string): bool` | 是否含字符串 `v` | — |
 | `join_lines(a: string[]): string` | 用换行 `\n` 拼接；空数组返回空串 | — |
 
+### 2.4 `std/map.lm`（module `hashmap`，类型 `StrIntMap`）
+
+> string → int 的开放寻址哈希表。**无泛型**：键固定 `string`、值固定 `int`，不存在其他键值类型版本。
+>
+> **冲突策略**：线性探测（linear probing），哈希为 32 位乘法哈希（djb2 风格 `h = h*33 + byte`，对素数 2^32-59 取模，结果归一到非负）。**扩容**：装载因子 `len/cap > 0.7` 时把全部槽位 rehash 到 2 倍容量的新表。**删除**：不用墓碑，采用 Knuth 向后压缩，把探测链上可前移的记录前移，保持空槽可终止探测。
+>
+> **复杂度**：平均查找 / 插入 / 删除 O(1)（负载因子 ≤ 0.7）；最坏情况（哈希冲突扎堆、探测链退化）O(n)；扩容一次性 O(n)。`map_keys` 为 O(cap)。
+>
+> **值语义注意**：结构体按值拷贝、数组字段共享缓冲，标量字段（`cap` / `len`）在被调函数内的修改不会回写调用方。因此所有写操作**返回更新后的表**，调用方必须重新接回：`m = map_put(m, k, v)`。
+
+结构体字段顺序即 ABI（只能末尾追加）：
+
+```
+type StrIntMap = struct
+  keys: string[]   -- 槽位键（空槽为 ""）
+  vals: int[]      -- 槽位值
+  used: int[]      -- 占用标志：1 已用 / 0 空槽（int 0/1 实现，见 §4 撞墙点）
+  cap: int         -- 槽位容量
+  len: int         -- 已用键值对个数
+end
+```
+
+| 签名 | 行为 | 非法参数行为 / 复杂度 |
+|---|---|---|
+| `map_new(cap: int): StrIntMap` | 新建空表，预分配 `cap` 个槽位 | `cap <= 0` 回退默认容量 16；O(cap) |
+| `map_put(m: StrIntMap, k: string, v: int): StrIntMap` | 键存在覆盖原值；不存在插入；超 0.7 先扩容。返回更新后的表 | 平均 O(1)，最坏 O(n)；扩容 O(n) |
+| `map_get(m: StrIntMap, k: string): int` | 取键值 | 键不存在：`set_error("map_get: 键不存在")`，返回 0；平均 O(1) |
+| `map_has(m: StrIntMap, k: string): bool` | 是否包含键 | 平均 O(1)；不写错误槽 |
+| `map_del(m: StrIntMap, k: string): StrIntMap` | 删除键并做向后压缩。返回更新后的表 | 键不存在：静默无操作，不写错误槽；平均 O(1)，最坏 O(n) |
+| `map_len(m: StrIntMap): int` | 已用键值对个数 | O(1) |
+| `map_keys(m: StrIntMap): string[]` | 返回全部已用键 | 顺序为**槽位下标顺序**（稳定可测，不保证与插入顺序一致）；O(cap) |
+
+### 2.5 `std/set.lm`（module `set`，类型 `IntSet`）
+
+> int 集合：内部数组始终保持升序，查找走二分。**无泛型**：元素固定 `int`，不存在字符串 / 浮点集合版本。
+>
+> **复杂度**：`set_has` O(log n)；`set_add` / `set_del` O(n)（数组搬移 / 重建）；`set_union` / `set_inter` O(n+m) 双指针归并。
+>
+> **值语义注意**：与 `map` 同理，`set_add` / `set_del` 返回更新后的集合，调用方重新接回：`s = set_add(s, x)`。
+
+```
+type IntSet = struct elems: int[] end
+```
+
+| 签名 | 行为 | 非法参数行为 / 复杂度 |
+|---|---|---|
+| `set_new(): IntSet` | 新建空集 | O(1) |
+| `set_add(s: IntSet, x: int): IntSet` | 按序插入；已存在不重复。返回更新后的集合 | O(n) |
+| `set_has(s: IntSet, x: int): bool` | 二分查找 | O(log n) |
+| `set_del(s: IntSet, x: int): IntSet` | 删除元素。返回更新后的集合 | 不存在：静默无操作，不写错误槽；O(n) |
+| `set_len(s: IntSet): int` | 元素个数 | O(1) |
+| `set_to_array(s: IntSet): int[]` | 返回升序数组的拷贝 | O(n) |
+| `set_union(a: IntSet, b: IntSet): IntSet` | 并集 a ∪ b，升序去重 | O(n+m) |
+| `set_inter(a: IntSet, b: IntSet): IntSet` | 交集 a ∩ b，升序去重 | O(n+m) |
+
+### 2.6 `std/json.lm`（module `json`）
+
+> 最小 JSON **序列化**原语，**不做解析**。**无泛型**：数组按元素类型分函数（`int[]` / `string[]`），不存在通用元素版本。
+
+| 签名 | 行为 | 非法参数行为 |
+|---|---|---|
+| `json_escape(s: string): string` | 转义内容（不含外层引号）：`"` → `\"`，`\` → `\\`，换行 / 回车 / 制表 → `\n \r \t`，其余 ASCII 控制字符（< 32）→ `\u00XX`；其余字节（含 UTF-8 多字节序列）原样透传 | — |
+| `json_int(v: int): string` | 整数序列化为 JSON 数字片段 | — |
+| `json_float(v: float): string` | 浮点序列化为最短可读形式（与运行时浮点格式一致，14 位有效数字去尾零；整值浮点不带 `.0`） | 不保证额外精度补全；NaN / Inf 沿用运行时文案 |
+| `json_bool(v: bool): string` | 序列化为 `true` / `false` | — |
+| `json_null(): string` | `null` 字面量片段 | — |
+| `json_str(s: string): string` | 带外层引号的转义字符串 | — |
+| `json_arr_int(a: int[]): string` | 整数数组 → JSON 数组；空数组 `[]` | — |
+| `json_arr_str(a: string[]): string` | 字符串数组 → JSON 数组；空数组 `[]` | — |
+| `json_obj(pairs: string[]): string` | 对象序列化。`pairs` 为扁平键值对 `["k1","v1","k2","v2"]`，值是调用方已序列化好的片段，键经 `json_str` 转义后拼接 `{...}` | 元素个数为奇数：`set_error("json_obj: 键值对个数必须为偶数")`，返回 `"{}"` |
+
 ## 3. 错误约定
 
 1. 标准库没有异常，也没有 `Result` 类型；可恢复错误统一写入全局字符串错误槽：
@@ -90,8 +162,13 @@ end
 - **字节语义，不是字符语义**：`substr` / `split` / `trim` / `len` / 下标全部按字节工作。中文、emoji 等多字节序列可能被切到字符中间；本批不声称支持 UTF-8 字符切割。需要按字符处理时，应等后续加入 Unicode 边界能力。
 - **无泛型**：数组工具按元素类型分函数（`sum_int` / `sum_float` / `contains_string` …），不存在通用容器函数。
 - **溢出不检测**：`pow_int` / `lcm` / 乘法等结果超出 `int64` 时按整数回绕，本批不做溢出检查。
-- **同名内建遮蔽（撞墙点）**：`len`、`substr` 与语言内建函数同名。解释档（`lumen run`）调用解析时内建优先，用户同名函数被遮蔽；C 后端（`lumen build`）则优先调用用户函数。两档在**合法路径**上输出一致；`substr` 越界时“写错误槽返回空串”的分支只在 C 后端生效，解释档会走内建的静默裁剪。该解析优先级差异记为编译器侧待办，本批未改动编译器代码。
+- **同名内建遮蔽（已统一两档口径）**：`str.len`、`str.substr` 与语言内建函数同名。现行解析规则为**用户定义优先于内建**：顶层用户函数 / `extern` / 局部绑定遮蔽同名内建，内建只在没有任何用户定义时才参与解析；调用表达式、标识符当值、checker 签名判定三处口径一致，解释档（`lumen run`）与 C 后端（`lumen build`）行为逐字节一致。标准库模块内部不依赖被遮蔽的内建同名函数；需要访问原内建语义时，本语言不提供绕过遮蔽的语法，应在遮蔽前另起名字调用。
 - **字符串按字节复制**：拼接、切分都会产生新字符串，没有 rope 或写时共享；长文本处理性能见使用手册第 18 章。
+- **第二批类型固定**：`map` 键固定 `string` / 值固定 `int`，`set` 元素固定 `int`，JSON 数组只提供 `int[]` / `string[]` 两套；没有泛型，不存在 `T` 版本。
+- **第二批值语义**：`map` / `set` 的写操作因结构体按值拷贝，必须返回更新后的容器并由调用方重新接回；直接丢弃返回值会导致标量字段（容量 / 长度）不回写。
+- **JSON 只序列化不解析**：`json_obj` 的值片段由调用方保证是合法 JSON；本批不做对象嵌套构造、不做格式校验（除键值对偶数个）。
+- **哈希表键顺序**：`map_keys` 按槽位下标顺序返回，不等于插入顺序；需要有序输出时由调用方自行排序。
+- **撞墙点（编译器侧待修，本批未改编译器代码）**：C 后端经结构体字段对 `bool[]` 做元素赋值时，运行时 `lm_idx_set` 缺少 `T_BARR` 分支，会报“该类型不支持下标赋值”。因此 `StrIntMap.used` 以 `int[]` 的 0/1 标志实现，而非 `bool[]`；`int[]` / `string[]` 槽位读写两档均正常。该缺口应由编译器在下一轮补全 `T_BARR`（及 `T_SARR`）的槽位写回路径。
 
 ## 5. 示例与测试
 
@@ -100,7 +177,10 @@ end
   - `string_demo.lm`：字符串功能、中文 9 字节证据、解析失败与大小写转换。
   - `list_demo.lm`：数组聚合、反转、排序、换行拼接与空数组最值。
   - `boundary.lm`：空串 / 中文串 / 负数 / 越界区间 / 除零保护 / 解析失败集中断言。
-- 测试：`lumen/tests/stdlib.rs`。对每个示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+  - `map_demo.lm`（第二批）：写入 / 覆盖 / 查找 / 删除、空表边界、扩容后全部查回。
+  - `set_demo.lm`（第二批）：增删查、升序输出、并集 / 交集、空集与自并。
+  - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
+- 测试：`lumen/tests/stdlib.rs`（第一批四个示例）与 `lumen/tests/stdlib2.rs`（第二批三个示例）。对每个示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

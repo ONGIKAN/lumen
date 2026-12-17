@@ -795,6 +795,9 @@ entry = "src/main.lm"
 out = "demo"
 sources = []
 safe = false
+
+[deps]
+std = "../std"
 ```
 
 | 键 | 作用 |
@@ -804,8 +807,13 @@ safe = false
 | `build.sources` | 额外源文件（等价于命令行再给几个文件名） |
 | `build.out` | 产物路径；命令行 `-o` 优先 |
 | `build.safe` | 等价于 `--safe` |
+| `deps.<名字>` | 本地路径依赖目录；`import "x.lm"` 在当前文件同目录找不到时，按声明顺序在这些根目录下查找 |
 
-解析器只认 `[section]` + `key = "字符串" / 数组 / true|false`，其余写法忽略不报错。没有 `[deps]`——本地路径与 git 依赖还没做。
+`[deps]` 里每个键值对是 `名字 = "目录路径"`，目录里可以直接放 `.lm` 源码，也可以再有自己的 `lumen.toml`（当前版本不递归读取依赖方的 `[deps]`）。相对路径按 **lumen.toml 所在目录**解析，不按执行命令时的 cwd；依赖目录不存在或不是目录时，构建报错并指明是哪个依赖。
+
+解析器只认 `[section]` + `key = "字符串" / 数组 / true|false`，其余写法忽略不报错。
+
+**增量缓存**：分单元编译时，构建目录 `.lumen-build/<产物名>/manifest.json` 记录每个模块的源码内容哈希（FNV-1a 64，稳定、不含时间戳或随机数）、目标 `.o` 与 cc 参数。下次构建哈希命中且 `.o` 存在就跳过该模块的 cc 编译；manifest 损坏、版本不符或被删除时全量重建。`--force` 忽略缓存全量重编；`--verbose` 打印「重编 N，命中缓存 M」。
 
 ### 14.3 lumen fmt
 
@@ -845,10 +853,21 @@ lumen lsp          # stdio + JSON-RPC 2.0
 - **跳转定义**（`textDocument/definition`）：光标落在标识符上时返回定义处 `Location`（uri + range）——
   - 先查当前函数作用域内的形参 / `local`，再查当前文档的函数 / 类型，最后查 `import` 进来的模块；
   - 跨文件（import 进来的 `.lm`）能找到就给目标文件的 uri；找不到返回 `null`，不会瞎指位置。
+- **重命名**（`textDocument/rename`）：光标落在标识符上时返回 `WorkspaceEdit`（`changes`：按 uri 分组的 `TextEdit` 数组）——
+  - 覆盖：当前文档内的函数名、类型（struct）名、局部变量（含形参）；
+  - 跨文件：仅当符号是 `import` 进来模块里的导出函数 / 类型（词法层识别 `export function`）；编辑同时包含当前文档引用与模块定义两处 uri；模块内私有函数不做跨文件改名；
+  - 拒绝并返回 JSON-RPC error（code `-32602`，不给空 edits）：关键字、checker 内建函数名、入口 `main`、非法标识符（`newName` 不是合法标识符）、光标不在标识符上；
+  - 冲突检测：改完与同作用域已有名字撞名时返回 error（`newName 已存在`）；顶层冲突按同文档已有函数 / 类型判定；
+  - 作用域与遮蔽按词法层函数体配对收集，闭包嵌套、块级遮蔽的精确关系不做分析。
+- **范围格式化**（`textDocument/rangeFormatting`）：只格式化请求 range 覆盖的整行——
+  - 做法：对整文件跑 `fmt::format_src`，再把 range 内的行换成新结果；range 外字节与原文逐字节一致；
+  - 起止行列落在行中间时按"包含该行的整行"处理，响应 `TextEdit` 范围从首行行首到末行下一行行首；
+  - 词法 / 语法过不了的文件返回 `null`，不 panic；未打开文档返回 `null`；
+  - 未提供全文档格式化（不带 range 的 format），capabilities 只声明 `documentRangeFormattingProvider`。
 
 位置换算：LSP 坐标是 0-based 行 + 0-based UTF-16 码元列，编译器内部是 1-based 行列、列按 UTF-8 字节计；两套坐标在 LSP 模块内集中往返，含中文 / emoji 的行已做过换算验证。
 
-**明确没做**：重命名、range 格式化、hover 悬浮、签名帮助、代码操作；局部变量只按词法层的函数体配对收集，闭包嵌套、块级作用域的精确遮蔽关系不做分析；`import` 路径按当前文件所在目录解析，只认 `file://` URI，未做 URL 百分号解码。
+**明确没做**：hover 悬浮、签名帮助、代码操作、全文档格式化；局部变量只按词法层的函数体配对收集，闭包嵌套、块级作用域的精确遮蔽关系不做分析；`import` 路径按当前文件所在目录解析，只认 `file://` URI，未做 URL 百分号解码。
 
 Neovim 里的最小配置：
 

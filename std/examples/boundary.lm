@@ -18,7 +18,7 @@ function main(): int
   print("abs -17", abs_int(-17));
   print("gcd neg", gcd(-12, -18));
 
-  -- 越界区间：合法区间取值；非法区间的错误槽行为见 docs/std.md 撞墙点说明
+  -- 越界区间：合法区间取值；非法区间的错误槽行为见 docs/std.md §4 遮蔽规则说明
   print("substr ok", substr("abcdef", 2, 5));
 
   -- 除零保护：gcd(0, 0)、lcm(0, 5) 不应崩溃

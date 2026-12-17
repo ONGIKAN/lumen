@@ -214,6 +214,7 @@ pub struct Lsp {
     stdin: ChildStdin,
     reader: BufReader<std::process::ChildStdout>,
     next_id: i64,
+    init_caps: Option<Json>,
 }
 
 impl Lsp {
@@ -227,7 +228,7 @@ impl Lsp {
             .expect("启动 lumen lsp 子进程");
         let stdin = child.stdin.take().expect("stdin");
         let reader = BufReader::new(child.stdout.take().expect("stdout"));
-        let mut lsp = Lsp { child, stdin, reader, next_id: 0 };
+        let mut lsp = Lsp { child, stdin, reader, next_id: 0, init_caps: None };
         lsp.handshake();
         lsp
     }
@@ -236,8 +237,15 @@ impl Lsp {
         self.raw_send(
             r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"capabilities":{}}}"#,
         );
-        let _ = self.recv_body();
+        let raw = self.recv_body();
+        let msg = parse_json(&raw).expect("initialize 响应是合法 JSON");
+        self.init_caps = msg.get("result").and_then(|r| r.get("capabilities")).cloned();
         self.raw_send(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#);
+    }
+
+    /// initialize 响应里声明的 capabilities（只读快照）。
+    pub fn capabilities(&self) -> Option<&Json> {
+        self.init_caps.as_ref()
     }
 
     fn raw_send(&mut self, body: &str) {

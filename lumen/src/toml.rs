@@ -20,6 +20,8 @@ pub struct Manifest {
     pub sources: Vec<String>,
     pub out: Option<String>,
     pub safe: bool,
+    /// `[deps]` 段：依赖名 → 原始路径字符串（保留声明顺序）。
+    pub deps: Vec<(String, String)>,
     /// 原始文本，`lumen fmt` 之类不关心，但诊断里用得上
     pub path: String,
 }
@@ -44,6 +46,7 @@ pub fn load(path: &str) -> Result<Manifest, String> {
     };
     let mut section = String::new();
     let mut kv: HashMap<String, String> = HashMap::new();
+    let mut deps: Vec<(String, String)> = Vec::new();
     for raw in text.lines() {
         let line = strip_comment(raw).trim().to_string();
         if line.is_empty() {
@@ -54,7 +57,12 @@ pub fn load(path: &str) -> Result<Manifest, String> {
             continue;
         }
         if let Some((k, v)) = line.split_once('=') {
-            kv.insert(format!("{}.{}", section, k.trim()), v.trim().to_string());
+            let k = k.trim();
+            if section == "deps" {
+                deps.push((k.to_string(), unquote(v.trim())));
+            } else {
+                kv.insert(format!("{}.{}", section, k), v.trim().to_string());
+            }
         }
     }
     let get = |k: &str| kv.get(k).cloned();
@@ -76,7 +84,37 @@ pub fn load(path: &str) -> Result<Manifest, String> {
     if let Some(v) = get("build.sources") {
         m.sources = parse_array(&v);
     }
+    m.deps = deps;
     Ok(m)
+}
+
+impl Manifest {
+    /// 解析 `[deps]`：相对路径按 **lumen.toml 所在目录**解析（不按 cwd）。
+    /// 目录不存在或不是目录 → 报错并指明是哪个 dep。
+    pub fn resolved_deps(&self) -> Result<Vec<(String, std::path::PathBuf)>, String> {
+        let base = std::path::Path::new(&self.path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        let mut out = Vec::new();
+        for (name, raw) in &self.deps {
+            let p = if std::path::Path::new(raw).is_absolute() {
+                std::path::PathBuf::from(raw)
+            } else {
+                base.join(raw)
+            };
+            if !p.is_dir() {
+                return Err(format!(
+                    "依赖 `{}`（`{}`）不存在或不是目录：{}",
+                    name,
+                    raw,
+                    p.display()
+                ));
+            }
+            out.push((name.clone(), p));
+        }
+        Ok(out)
+    }
 }
 
 fn strip_comment(s: &str) -> String {

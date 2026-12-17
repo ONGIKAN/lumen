@@ -1,0 +1,31 @@
+-- std/examples/json_demo.lm —— std/json.lm 序列化原语与转义边界演示
+import "../json.lm"
+
+function main(): int
+  print(json_int(-42));
+  print(json_int(0));
+  print(json_float(1.5));
+  print(json_float(7.0));
+  print(json_bool(true));
+  print(json_bool(false));
+  print(json_null());
+
+  print(json_str("hello 中文"));
+  print(json_str("quote\"back\\slash newline\n tab\t"));
+  local ctl = "ctrl: " .. chr(1) .. " end";
+  print(json_str(ctl));
+
+  print(json_arr_int([1, 2, 3]));
+  print(json_arr_str(["alpha", "beta", "中文"]));
+
+  local obj = json_obj(["name", json_str("json_demo"), "score", json_int(95), "tags", json_arr_str(["x", "y"])]);
+  print(obj);
+
+  local bad = json_obj(["a", "b", "c"]); -- 奇数个元素
+  print(bad);
+  if has_error() == 1 then
+    print("obj err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

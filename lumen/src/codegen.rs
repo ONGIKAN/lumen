@@ -2355,6 +2355,13 @@ impl<'a> Cg<'a> {
         if !self.fast {
             return false;
         }
+        // 用户定义的同名函数遮蔽了内建 push 时，不走本快路径，按普通调用生成
+        let push_declared = self.prog.items.iter().any(|i| {
+            matches!(i, Item::Func(f) if &f.name == "push") || matches!(i, Item::Extern(e) if &e.name == "push")
+        });
+        if push_declared {
+            return false;
+        }
         let (var, hi) = match cond {
             Exp::Binary(BinOp::Lt, a, b) => match a.as_ref() {
                 Exp::Name(n) => (n.clone(), b.as_ref()),
@@ -2587,6 +2594,18 @@ impl<'a> Cg<'a> {
             if let Some(v) = self.gen_closure_call(n, args) {
                 return v;
             }
+            // 用户函数 / 外部声明优先于内建：同名定义遮蔽内建，与解释档、检查器口径一致。
+            let is_extern = self
+                .prog
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Extern(e) if &e.name == n));
+            let is_func = self
+                .prog
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Func(f) if &f.name == n));
+            let declared = is_func || is_extern;
             // 原生签名的用户函数：直接按 C 标量传参，省掉参数数组与逐参 clone
             if let Some(sig) = self.sig.get(n).cloned().filter(|_| self.fast) {
                 let mut vals = Vec::new();
@@ -2602,8 +2621,8 @@ impl<'a> Cg<'a> {
                 }
                 return format!("lm_fn_{}({})", n, vals.join(", "));
             }
-            // push 到原生元素数组：直写缓冲，不经 lm_val
-            if n == "push" && args.len() == 2 {
+            // push 到原生元素数组：直写缓冲，不经 lm_val（用户定义的同名函数除外）
+            if n == "push" && args.len() == 2 && !declared {
                 if let Exp::Name(v) = &args[0] {
                     if self.sarrs.contains(v) {
                         let arr = self.resolve(v);
@@ -2667,34 +2686,27 @@ impl<'a> Cg<'a> {
                     }
                 }
             }
-            if let Some(cname) = builtin_c_name(n) {
-                if n == "print" {
+            // 内建：仅当没有同名用户定义时才生成内建调用
+            if !declared {
+                if let Some(cname) = builtin_c_name(n) {
+                    if n == "print" {
+                        let mut vals = Vec::new();
+                        for a in args {
+                            vals.push(self.gen_boxed(a, None));
+                        }
+                        if vals.is_empty() {
+                            return "lm_print(0, NULL)".to_string();
+                        }
+                        return format!("lm_print({}, (lm_val[]){{ {} }})", vals.len(), vals.join(", "));
+                    }
                     let mut vals = Vec::new();
                     for a in args {
                         vals.push(self.gen_boxed(a, None));
                     }
-                    if vals.is_empty() {
-                        return "lm_print(0, NULL)".to_string();
-                    }
-                    return format!("lm_print({}, (lm_val[]){{ {} }})", vals.len(), vals.join(", "));
+                    return format!("{}({})", cname, vals.join(", "));
                 }
-                let mut vals = Vec::new();
-                for a in args {
-                    vals.push(self.gen_boxed(a, None));
-                }
-                return format!("{}({})", cname, vals.join(", "));
             }
             // 用户函数 / extern
-            let is_extern = self
-                .prog
-                .items
-                .iter()
-                .any(|i| matches!(i, Item::Extern(e) if &e.name == n));
-            let is_func = self
-                .prog
-                .items
-                .iter()
-                .any(|i| matches!(i, Item::Func(f) if &f.name == n));
             if is_func || is_extern {
                 let mut vals = Vec::new();
                 for a in args {

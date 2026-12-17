@@ -1,0 +1,127 @@
+-- std/json.lm —— 最小 JSON 序列化原语（只做序列化，不做解析）
+-- 边界：本语言没有泛型，数组按元素类型分函数（int[] / string[]）；
+-- 不提供通用对象嵌套构造，值由调用方序列化成片段后传入 json_obj。
+
+module json
+  -- 私有：0..15 转单个十六进制小写字符。
+  function hex_digit(n: int): string
+    local digits = "0123456789abcdef";
+    return chr(char_at(digits, n))
+  end
+
+  -- 转义字符串内容（不含外层引号）：
+  -- `"` → \"，`\` → \\，换行 / 回车 / 制表 → \n \r \t，
+  -- 其余 ASCII 控制字符（< 32）→ \u00XX；其余字节（含 UTF-8 多字节序列）原样透传。
+  export function json_escape(s: string): string
+    local out = "";
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local c = char_at(s, i);
+      if c == 34 then
+        out = out .. "\\\""
+      elseif c == 92 then
+        out = out .. "\\\\"
+      elseif c == 10 then
+        out = out .. "\\n"
+      elseif c == 13 then
+        out = out .. "\\r"
+      elseif c == 9 then
+        out = out .. "\\t"
+      elseif c < 32 then
+        local hi = c / 16;
+        local lo = c % 16;
+        out = out .. "\\u00" .. hex_digit(hi) .. hex_digit(lo)
+      else
+        out = out .. chr(c)
+      end;
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 整数序列化为 JSON 数字片段。
+  export function json_int(v: int): string
+    return to_string(v)
+  end
+
+  -- 浮点序列化为最短可读形式（与运行时浮点格式一致，14 位有效数字去尾零）；
+  -- 不保证科学计数法以外的任何精度补全。
+  export function json_float(v: float): string
+    return to_string(v)
+  end
+
+  -- 布尔序列化为 "true" / "false"。
+  export function json_bool(v: bool): string
+    if v then
+      return "true"
+    end;
+    return "false"
+  end
+
+  -- null 字面量片段。
+  export function json_null(): string
+    return "null"
+  end
+
+  -- 带外层引号的转义字符串。
+  export function json_str(s: string): string
+    return "\"" .. json_escape(s) .. "\""
+  end
+
+  -- 整数数组序列化为 JSON 数组；空数组为 []。
+  export function json_arr_int(a: int[]): string
+    local out = "[";
+    local n = #a;
+    local i = 0;
+    while i < n do
+      if i > 0 then
+        out = out .. ","
+      end;
+      out = out .. json_int(a[i]);
+      i = i + 1
+    end;
+    out = out .. "]";
+    return out
+  end
+
+  -- 字符串数组序列化为 JSON 数组；空数组为 []。
+  export function json_arr_str(a: string[]): string
+    local out = "[";
+    local n = #a;
+    local i = 0;
+    while i < n do
+      if i > 0 then
+        out = out .. ","
+      end;
+      out = out .. json_str(a[i]);
+      i = i + 1
+    end;
+    out = out .. "]";
+    return out
+  end
+
+  -- 对象序列化。pairs 为扁平键值对：["k1","v1","k2","v2"]，
+  -- 值是调用方已经序列化好的片段；键经 json_str 转义后输出。
+  -- 校验：元素个数必须为偶数；奇数时写错误槽并返回 "{}"。
+  export function json_obj(pairs: string[]): string
+    local n = #pairs;
+    if n % 2 != 0 then
+      set_error("json_obj: 键值对个数必须为偶数");
+      return "{}"
+    end;
+    local out = "{";
+    local i = 0;
+    while i < n do
+      local k = pairs[i];
+      local v = pairs[i + 1];
+      if i > 0 then
+        out = out .. ","
+      end;
+      out = out .. json_str(k) .. ":" .. v;
+      i = i + 2
+    end;
+    out = out .. "}";
+    return out
+  end
+end

@@ -1035,10 +1035,7 @@ impl<'a> Ck<'a> {
 
     fn check_call(&mut self, callee: &Exp, args: &[Exp]) -> R<Type> {
         if let Exp::Name(n) = callee {
-            // 内建
-            if let Some(r) = self.check_builtin(n, args)? {
-                return Ok(r);
-            }
+            // 用户函数 / 外部声明优先于内建：用户定义可遮蔽内建，与解释档、C 后端口径一致。
             if let Some(sig) = self.funcs.get(n).cloned() {
                 self.check_args(n, &sig.0, args)?;
                 return Ok(sig.1);
@@ -1064,6 +1061,10 @@ impl<'a> Ck<'a> {
                     }
                 }
                 return Ok(*r);
+            }
+            // 内建：仅当没有同名用户定义时才参与签名判定
+            if let Some(r) = self.check_builtin(n, args)? {
+                return Ok(r);
             }
             if self.lookup(n).is_some() {
                 return err("E3005", format!("{} 不是函数", n));

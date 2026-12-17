@@ -1,0 +1,216 @@
+-- std/map.lm —— string → int 开放寻址哈希表（线性探测）
+-- 边界：本语言没有泛型，键类型固定为 string、值类型固定为 int；
+-- 不支持任意值类型的键。冲突策略：线性探测（linear probing），
+-- 哈希为 32 位乘法哈希（djb2 风格）；装载因子超过 0.7 时 rehash 到 2 倍容量。
+--
+-- 值语义注意：结构体按值拷贝，数组字段共享缓冲；标量字段（cap / len）
+-- 在被调函数里的修改不会回写调用方。因此所有写操作返回更新后的表，
+-- 调用方必须重新接回：`m = map_put(m, k, v)`。
+--
+-- 实现备注：used 槽位以 int[] 的 0/1 标志实现（而非 bool[]）。
+-- 原因：C 后端经结构体字段对 bool[] 做元素赋值存在运行时缺口（见 std.md 撞墙点），
+-- int[] / string[] 槽位读写两档均正常。
+
+module hashmap
+  -- 结构体字段顺序即 ABI，后续加字段只能追加在末尾。
+  type StrIntMap = struct keys: string[], vals: int[], used: int[], cap: int, len: int end
+
+  -- 私有：32 位乘法字符串哈希（h = h*33 + byte）。
+  -- 语言没有位运算（无 XOR / AND / 移位），每步对素数 2^32-59 取模；
+  -- int 是 64 位，乘法回绕后可能为负，取模后再归一到非负区间，对外取模防负数。
+  function hash_str(s: string): int
+    local h = 5381;
+    local n = #s;
+    local i = 0;
+    while i < n do
+      h = (h * 33 + char_at(s, i)) % 4294967291;
+      if h < 0 then
+        h = h + 4294967291
+      end;
+      i = i + 1
+    end;
+    return h
+  end
+
+  -- 私有：返回键所在槽位；不存在返回 -1。
+  -- 探测到空槽即终止；本模块不使用墓碑，删除时做向后压缩（Knuth）。
+  function slot_of(m: StrIntMap, k: string): int
+    local cap = m.cap;
+    local start = hash_str(k) % cap;
+    local i = start;
+    local steps = 0;
+    while steps < cap do
+      if m.used[i] != 0 then
+        if m.keys[i] == k then
+          return i
+        end
+      else
+        return -1
+      end;
+      i = (i + 1) % cap;
+      steps = steps + 1
+    end;
+    return -1
+  end
+
+  -- 私有：删除压缩时判断槽 j 的记录是否需要前移到槽 i。
+  -- k 是该记录的自然哈希槽。k 落在环绕区间 (i, j] 内则记录应留在原位，否则前移。
+  function should_move(i: int, j: int, k: int): bool
+    if i < j then
+      return not (k > i and k <= j)
+    end;
+    return not (k > i or k <= j)
+  end
+
+  -- 私有：扩容 rehash。旧槽位全部重哈希到 2 倍容量的新数组。
+  function map_grow(m: StrIntMap): StrIntMap
+    local old_cap = m.cap;
+    local new_cap = old_cap * 2;
+    local new_keys: string[] = [];
+    local new_vals: int[] = [];
+    local new_used: int[] = [];
+    local i = 0;
+    while i < new_cap do
+      push(new_keys, "");
+      push(new_vals, 0);
+      push(new_used, 0);
+      i = i + 1
+    end;
+    i = 0;
+    while i < old_cap do
+      if m.used[i] != 0 then
+        local k = m.keys[i];
+        local v = m.vals[i];
+        local start = hash_str(k) % new_cap;
+        local j = start;
+        local steps = 0;
+        while steps < new_cap do
+          if new_used[j] == 0 then
+            new_keys[j] = k;
+            new_vals[j] = v;
+            new_used[j] = 1;
+            break
+          end;
+          j = (j + 1) % new_cap;
+          steps = steps + 1
+        end
+      end;
+      i = i + 1
+    end;
+    m.keys = new_keys;
+    m.vals = new_vals;
+    m.used = new_used;
+    m.cap = new_cap;
+    return m
+  end
+
+  -- 新建空表；cap <= 0 时回退到默认容量 16。
+  export function map_new(cap: int): StrIntMap
+    local c = cap;
+    if c < 1 then
+      c = 16
+    end;
+    local keys: string[] = [];
+    local vals: int[] = [];
+    local used: int[] = [];
+    local i = 0;
+    while i < c do
+      push(keys, "");
+      push(vals, 0);
+      push(used, 0);
+      i = i + 1
+    end;
+    return StrIntMap { keys = keys, vals = vals, used = used, cap = c, len = 0 }
+  end
+
+  -- 写入：键已存在则覆盖原值；不存在则插入。装载因子 > 0.7 时先扩容。
+  -- 返回更新后的表，调用方重新接回。
+  export function map_put(m: StrIntMap, k: string, v: int): StrIntMap
+    local i = slot_of(m, k);
+    if i >= 0 then
+      m.vals[i] = v;
+      return m
+    end;
+    if m.len * 10 > m.cap * 7 then
+      m = map_grow(m)
+    end;
+    local cap = m.cap;
+    local start = hash_str(k) % cap;
+    local j = start;
+    local steps = 0;
+    while steps < cap do
+      if m.used[j] == 0 then
+        m.keys[j] = k;
+        m.vals[j] = v;
+        m.used[j] = 1;
+        m.len = m.len + 1;
+        return m
+      end;
+      j = (j + 1) % cap;
+      steps = steps + 1
+    end;
+    return m
+  end
+
+  -- 读取；键不存在时写错误槽并返回 0。
+  export function map_get(m: StrIntMap, k: string): int
+    local i = slot_of(m, k);
+    if i < 0 then
+      set_error("map_get: 键不存在");
+      return 0
+    end;
+    return m.vals[i]
+  end
+
+  -- 是否包含键。
+  export function map_has(m: StrIntMap, k: string): bool
+    return slot_of(m, k) >= 0
+  end
+
+  -- 删除键；键不存在时静默无操作，不写错误槽。返回更新后的表。
+  export function map_del(m: StrIntMap, k: string): StrIntMap
+    local i = slot_of(m, k);
+    if i < 0 then
+      return m
+    end;
+    m.used[i] = 0;
+    m.len = m.len - 1;
+    local j = i;
+    local cap = m.cap;
+    while true do
+      j = (j + 1) % cap;
+      if m.used[j] == 0 then
+        break
+      end;
+      local k2 = m.keys[j];
+      local kslot = hash_str(k2) % cap;
+      if should_move(i, j, kslot) then
+        m.keys[i] = k2;
+        m.vals[i] = m.vals[j];
+        m.used[i] = 1;
+        m.used[j] = 0;
+        i = j
+      end
+    end;
+    return m
+  end
+
+  -- 已用键值对个数。
+  export function map_len(m: StrIntMap): int
+    return m.len
+  end
+
+  -- 返回全部已用键；顺序为槽位下标顺序（稳定可测，不保证与插入顺序一致）。
+  export function map_keys(m: StrIntMap): string[]
+    local out: string[] = [];
+    local i = 0;
+    local cap = m.cap;
+    while i < cap do
+      if m.used[i] != 0 then
+        push(out, m.keys[i])
+      end;
+      i = i + 1
+    end;
+    return out
+  end
+end

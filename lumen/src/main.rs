@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-const VERSION: &str = "0.3.1";
+const VERSION: &str = "0.5.0";
 
 fn usage() {
     eprintln!("Lumen 编译器 {}\n", VERSION);
@@ -51,10 +51,20 @@ fn main() -> ExitCode {
             let mut inputs = collect_inputs(&argv);
             // 没有文件名时尝试 lumen.toml（build / run / fmt 三个命令受益）
             let mut manifest: Option<lumen::toml::Manifest> = None;
+            let mut dep_roots: Vec<std::path::PathBuf> = Vec::new();
             if inputs.is_empty() {
                 if let Some(mf) = lumen::toml::find(".") {
                     match lumen::toml::load(&mf) {
                         Ok(m) => {
+                            match m.resolved_deps() {
+                                Ok(deps) => {
+                                    dep_roots = deps.into_iter().map(|(_, p)| p).collect();
+                                }
+                                Err(e) => {
+                                    eprintln!("{}", e);
+                                    return ExitCode::from(1);
+                                }
+                            }
                             if let Some(e) = &m.entry {
                                 inputs.push(e.clone());
                             }
@@ -121,7 +131,7 @@ fn main() -> ExitCode {
                 return ExitCode::SUCCESS;
             }
 
-            let prog = match load_program(&inputs) {
+            let prog = match load_program(&inputs, &dep_roots) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("{}", e);
@@ -391,8 +401,11 @@ fn collect_inputs(argv: &[String]) -> Vec<String> {
 }
 
 /// 读入所有输入文件，递归展开 import，合并成一个编译单元。
-fn load_program(files: &[String]) -> Result<lumen::Program, String> {
-    lumen::loader::load(files)
+fn load_program(
+    files: &[String],
+    dep_roots: &[std::path::PathBuf],
+) -> Result<lumen::Program, String> {
+    lumen::loader::load_with_deps(files, dep_roots)
 }
 
 /// 找出可用的 C 编译器
@@ -562,11 +575,21 @@ fn build(
         }
         objects.push(obj);
     } else {
-        // 分模块：每个源文件一份 .c/.o，内容不变就跳过
+        // 分模块：每个源文件一份 .c/.o，manifest 内容哈希命中就跳过 cc
         if prog.segments.is_empty() {
             eprintln!("{}: 内部错误：没有源文件分段信息", path);
             return ExitCode::from(1);
         }
+        let manifest_path = dir.join("manifest.json");
+        let mut cache = lumen::manifest::load(&manifest_path).unwrap_or_default();
+        let by_file: std::collections::HashMap<String, lumen::manifest::ModuleEntry> = cache
+            .modules
+            .iter()
+            .cloned()
+            .map(|e| (e.file.clone(), e))
+            .collect();
+        let mut rebuilt: Vec<lumen::manifest::ModuleEntry> = Vec::new();
+
         let mut built = 0;
         let mut skipped = 0;
         for (idx, seg) in prog.segments.iter().enumerate() {
@@ -585,20 +608,38 @@ fn build(
             };
             let base = format!("m{:02}", idx);
             let cfile = dir.join(format!("{}.c", base));
-            let obj = dir.join(format!("{}.o", base));
+            let obj_name = format!("{}.o", base);
+            let obj = dir.join(&obj_name);
             if let Err(e) = write_if_changed(&cfile, &csrc) {
                 eprintln!("{}", e);
                 return ExitCode::from(1);
             }
-            if single_fresh(&cfile, &obj, force) {
+            let hash = lumen::manifest::content_hash(&seg.source);
+            let mut cargs: Vec<&str> = vec![
+                "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
+            ];
+            if !safe {
+                cargs.push("-DLM_NO_BOUNDS");
+            }
+            let cargs_s = cargs.join(" ");
+            // 命中条件：--force 未置位、.o 存在、源码哈希/目标名/cc 参数/cc 名全一致。
+            // 拿不到源码内容（source 为空）时保守判未命中，宁可多编不许错编。
+            let hit = !force
+                && !seg.source.is_empty()
+                && obj.exists()
+                && match by_file.get(&seg.file) {
+                    Some(e) => {
+                        e.hash == hash
+                            && e.obj == obj_name
+                            && e.cargs == cargs_s
+                            && cache.cc == cc
+                    }
+                    None => false,
+                };
+            if hit {
                 skipped += 1;
             } else {
-                let mut args: Vec<&str> = vec![
-                    "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
-                ];
-                if !safe {
-                    args.push("-DLM_NO_BOUNDS");
-                }
+                let mut args: Vec<&str> = cargs.clone();
                 args.push("-c");
                 let cs = cfile.to_string_lossy().to_string();
                 let os = obj.to_string_lossy().to_string();
@@ -615,8 +656,20 @@ fn build(
                     }
                 }
             }
+            rebuilt.push(lumen::manifest::ModuleEntry {
+                file: seg.file.clone(),
+                hash,
+                obj: obj_name,
+                cargs: cargs_s,
+            });
             objects.push(obj);
             cfiles.push(cfile);
+        }
+        cache.cc = cc.clone();
+        cache.modules = rebuilt;
+        if let Err(e) = lumen::manifest::save(&manifest_path, &cache) {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
         }
         if verbose {
             eprintln!("  模块 {} 个：重编 {}，命中缓存 {}", prog.segments.len(), built, skipped);

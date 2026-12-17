@@ -866,16 +866,6 @@ impl<'a> Interp<'a> {
             }
             Exp::Binary(op, a, b) => self.eval_binary(*op, a, b),
             Exp::Call(callee, args) => {
-                // 内建函数优先：print/len/... 以 @name 形式存在于 Value::Func
-                if let Exp::Name(n) = &**callee {
-                    if is_builtin(n) {
-                        let mut vs = Vec::new();
-                        for a in args {
-                            vs.push(self.eval(a)?);
-                        }
-                        return self.call_builtin(n, vs);
-                    }
-                }
                 // 方法调用：chan/future/shared 的成员
                 if let Exp::Field(base, m) = &**callee {
                     if let Exp::Name(bn) = &**base {
@@ -917,6 +907,15 @@ impl<'a> Interp<'a> {
                     let ed = match self.externs.get(n) {
                         Some(e) => *e,
                         None => {
+                            // 内建：仅当没有同名用户定义（函数/闭包/外部声明）时才落到内建。
+                            // 用户函数可遮蔽内建，两档口径一致。
+                            if is_builtin(n) {
+                                let mut vs = Vec::new();
+                                for a in args {
+                                    vs.push(self.eval(a)?);
+                                }
+                                return self.call_builtin(n, vs);
+                            }
                             let c = self.eval(callee)?;
                             let mut vs = Vec::new();
                             for a in args {

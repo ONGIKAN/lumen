@@ -1,7 +1,7 @@
-# Lumen v0.4.0
+# Lumen v0.5.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.4.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.5.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -41,6 +41,18 @@ cd ../demo
 ../lumen/target/release/lumen build   # 读 [build] entry，产物名取 out
 ./demo
 ```
+
+## v0.5.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| 用户定义可遮蔽内建函数（两档口径统一，`std/string.lm` 的 `len`/`substr` 因此一致） | 自定义 `function substr(...)` 后 `run` / `build` 两档输出一致 |
+| 标准库第二批：`std/map.lm`（string→int 哈希表）、`std/set.lm`、`std/json.lm` | `std/examples/map_demo.lm`、`set_demo.lm`、`json_demo.lm` |
+| `lumen lsp` 重命名与范围格式化 | LSP 客户端里 `F2` 改名、选中几行格式化 |
+| `lumen.toml` 的 `[deps]` 路径依赖 + 落盘增量 manifest | 工程里写 `[deps]` / 看 `.lumen-build/<out>/manifest.json` |
+| 性能护栏 `bench/guard.sh`（超阈值 exit 1） | `./bench/guard.sh`、`./bench/guard.sh --update` |
+
+验收基线：`cargo test` 全绿（83 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
 
 ## v0.4.0 新增了什么
 
@@ -95,10 +107,10 @@ lumen/            编译器（Rust）：src/ 是全部实现
   src/lsp.rs      lumen lsp
 selfhost/         用 Lumen 写的编译器 + 自举脚本
 examples/         21 个示例程序（verify.sh 双档比对的对象）
-std/              标准库第一批：math / string / list（Lumen 自举，见 docs/std.md）
+std/              标准库：math / string / list（第一批）+ map / set / json（第二批，Lumen 自举，见 docs/std.md）
 grammar-tests/    语法用例：valid 32 / invalid 27
 tests/cases/      编译版端到端用例
-bench/            基准（BENCH.md 是数据说明）
+bench/            基准（BENCH.md 数据说明；guard.sh 是带基线的性能护栏，baseline.json 为实测基线）
 docs/             使用手册、路线图与实施记录
 demo/             lumen.toml 演示工程
 verify.sh         一键验收
@@ -128,7 +140,7 @@ FAST=1 ./verify.sh          # 21 个示例双档比对
 - 导出函数名仍全局唯一，命名空间只隔离私有实现。
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
-- `lumen fmt` 只做缩进与空行，不重排行内空格。
-- `lumen lsp` 只有实时诊断，没有补全/跳转。
+- `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。
