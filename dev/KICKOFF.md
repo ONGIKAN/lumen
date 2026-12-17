@@ -38,6 +38,6 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | 轮次 | 版本 | 内容 | 状态 |
 |---|---|---|---|
 | Wave 1 | v0.4.0 | `?` 运算符、fmt 行内规范化、LSP 补全/跳转、`std/` 第一批、CI 与打包、`lumen new` | 已合并并推送 |
-| Wave 2 | v0.5.0 | 内建遮蔽统一、`std/` 第二批（map/set/json）、LSP rename + rangeFormatting、`[deps]` 与 manifest、性能护栏与官网同步 | 进行中 |
+| Wave 2 | v0.5.0 | 内建遮蔽统一、`std/` 第二批（map/set/json）、LSP rename + rangeFormatting、`[deps]` 与 manifest、性能护栏与官网同步 | 已合并并推送 |
 
-排队区（Wave 3 起）见 `dev/BACKLOG.md`。
+排队区（Wave 3 起）见 `dev/BACKLOG.md`，下一轮首选 S1「C 后端 `bool[]` 元素赋值」与 S2「LSP 内建名单单一来源化」。
