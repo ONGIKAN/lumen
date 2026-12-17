@@ -35,3 +35,6 @@ stress/data/*.out
 /stress/tbox
 /demo/demo
 /stress/**/tbox
+
+# 工具运行时的临时输出
+.tmp-tool-results/

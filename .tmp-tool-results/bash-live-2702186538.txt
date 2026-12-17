@@ -1,3 +1,0 @@
-cold 1 {'sec': 81.232, 'mods': 139, 'rebuild': 139, 'hit': 0, 'rc': 0, 'err': ''}
-cold 2 {'sec': 80.902, 'mods': 139, 'rebuild': 139, 'hit': 0, 'rc': 0, 'err': ''}
-written /home/user/Doubao/chats/38459291799475202/stress/bench.json

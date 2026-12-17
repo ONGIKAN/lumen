@@ -1,3 +1,0 @@
-types 1 {'sec': 80.044, 'mods': 139, 'rebuild': 139, 'hit': 0, 'rc': 0, 'err': ''}
-types 2 {'sec': 80.616, 'mods': 139, 'rebuild': 139, 'hit': 0, 'rc': 0, 'err': ''}
-written /home/user/Doubao/chats/38459291799475202/stress/bench.json

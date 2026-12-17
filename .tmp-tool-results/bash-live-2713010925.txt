@@ -1,9 +1,0 @@
-cold 1 {'sec': 76.616, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
-cold 2 {'sec': 76.624, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
-written /home/user/Doubao/chats/38459291799475202/stress/bench.json
-  File "/opt/python3.12/lib/python3.12/pathlib.py", line 1013, in open
-    return io.open(self, mode, buffering, encoding, errors, newline)
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-FileNotFoundError: [Errno 2] No such file or directory: '/home/user/Doubao/chats/38459291799475202/stress/src/gen130.lm'
-types 1 {'sec': 76.742, 'mods': 130, 'rebuild': 130, 'hit': 0, 'rc': 0, 'err': ''}
-written /home/user/Doubao/chats/38459291799475202/stress/bench.json
