@@ -788,6 +788,44 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.5.0 新增 ===== -->
+<section class="sec alt" id="v050">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.5.0</span>
+      <h2>这一轮修的是"两档不一致"</h2>
+      <p>五个工作包并行、刻薄审查逐份复核后合并。所有数字都能在仓库里跑出来：<code>dev/waves/wave-2.md</code> 有验收记录，<code>dev/reviews/wave-2-review.md</code> 是审查原文。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">语义修正</span>
+        <h4>用户定义可以遮蔽内建</h4>
+        <p>查找顺序统一为「局部 → 顶层用户函数 → extern → 内建兜底」。此前解释档内建优先、C 后端用户函数优先，同名函数两档行为分叉，<code>std/string.lm</code> 的 <code>substr</code> 越界就是被这条坑到的。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">std/ 第二批</span>
+        <h4>map / set / json</h4>
+        <p>string→int 开放寻址哈希表（负载因子超 0.7 双倍 rehash）、int 集合（排序数组 + 二分）、JSON 转义与序列化原语。三个示例在解释档、编译档、黄金输出三向逐字节一致。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen lsp</span>
+        <h4>重命名与范围格式化</h4>
+        <p><code>textDocument/rename</code> 支持函数、类型、局部与形参，跨 import 文件返回多 uri 编辑，遇到关键字、内建、<code>main</code>、非法名直接拒绝；<code>rangeFormatting</code> 只改请求范围内的整行，范围外字节零改动。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen.toml</span>
+        <h4>路径依赖与增量 manifest</h4>
+        <p><code>[deps]</code> 让 <code>import "math.lm"</code> 在依赖根目录里找；<code>.lumen-build/&lt;产物&gt;/manifest.json</code> 按源码内容哈希命中缓存，manifest 损坏或版本不符一律全量重建。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">bench/guard.sh</span>
+        <h4>性能护栏</h4>
+        <p>九个内核多轮取中位数，对照 <code>bench/baseline.json</code>，超阈值（默认 25%）或校验和漂移直接 exit 1。CI 上以 60% 容差只做趋势观察，不拦构建。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
