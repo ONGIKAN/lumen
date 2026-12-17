@@ -66,13 +66,14 @@ P1 增加 `import`（35 个），P3 增加 `module`、`export`（37 个）。
 ### 1.3 符号 token
 
 ```
-(  )  {  }  [  ]  ,  ;  :  .  ..  ->  #
+(  )  {  }  [  ]  ,  ;  :  .  ..  ->  #  ?
 =  ==  !=  ~=  <  <=  >  >=  +  -  *  /  %
 ```
 
 **最长匹配**，优先级：`->` → `..` → `==` `!=` `~=` `<=` `>=` → 单字符。
 
 - `!` 或 `~` 单独出现 → E1005（取反用 `not`）。
+- `?` 是错误传播后缀运算符（见 §3.4.1），不是问号表达式。
 - 注释 `--`、`--[[` 在符号匹配**之前**判定。
 
 ### 1.4 数字字面量
@@ -261,7 +262,7 @@ addexp      = mulexp { ("+" | "-") mulexp } ;
 mulexp      = unary { ("*" | "/" | "%") unary } ;
 unary       = ("not" | "-" | "#") unary | postfix ;
 
-postfix     = primary { "(" [ args ] ")" | "[" exp "]" | "." NAME } ;
+postfix     = primary { "(" [ args ] ")" | "[" exp "]" | "." NAME | "?" } ;
 
 primary     = INT | FLOAT | STR | "true" | "false"
             | NAME
@@ -288,6 +289,31 @@ args        = exp { "," exp } [ "," ] ;
 - `[` 在 primary 位置是数组字面量，在 postfix 位置是索引，位置即区分。
 - **闭包字面量**（P5）：`function (x: int): int ... end` 出现在表达式位置。语义是按值捕获——自由变量在创建这一刻快照（结构体深拷贝，数组/映射只拷句柄）；捕获后闭包内不可再写回外层。类型写作 `fn(int) -> int`，可以放变量、当参数、当返回值、进数组。
 - 闭包不支持自引用递归（拿不到自己的名字）；递归请用具名函数。
+
+### 3.4.1 错误传播运算符 `?`
+
+表达式后缀 `?`：`local v = read_num()?;`，也可写成语句 `f()?;`。它与调用、索引、字段访问同属 postfix 后缀链，写在后缀链最后：`f()?`、`a[i]?`、`x.f?`。
+
+**语义**：
+
+1. 先求值内层表达式；若此时错误槽（`has_error()`）有值，立即从所在函数返回，返回值为该函数声明返回类型的自然零值：
+
+   | 返回类型 | 零值 |
+   |---|---|
+   | `int` / `int32` / `int64` | `0` |
+   | `float` | `0.0` |
+   | `bool` | `false` |
+   | `string` | `""` |
+   | `T[]` | 空数组 |
+
+   错误槽**保持原样不清空**，调用方仍可用 `last_error()` 读到。
+2. 所在函数未声明返回类型（过程）时，`?` 等价于提前 `return;`；内层表达式必须是无返回值调用（E3021）。
+3. 无错时，整个 `?` 表达式的值就是内层值。
+4. 编译期拒绝：
+   - 出现在函数体外（顶层、module 体、type 体）→ **E2008**；
+   - 函数返回类型为结构体或其他无自然零值类型（`map` / `chan` / `future` / `shared` / 指针 / `fn`）→ **E3020**，不生成垃圾零值；
+   - 过程函数中 `?` 作用于非 void 表达式 → **E3021**。
+5. 解释档、C 编译档、JIT 三档行为逐字节一致；含 `?` 的函数不进 JIT，整只退回解释执行。
 
 ### 3.5 字面量
 
@@ -450,7 +476,7 @@ arraylit maplit entry structlit sfield
 
 ### 6.2 检查器错误（E3xxx）
 
-名字未定义/重复/与内建冲突、类型不匹配、`break`/`continue` 位置、`parfor` 内 `break`/`return`/外部写入、`main` 签名、`extern` 类型限制、指针收敛、`[]`/`{}` 无法推断类型、`fn` 作元素类型、赋值可写性、`.NAME` 成员归属、`local` 绑定数与初值数不符。
+名字未定义/重复/与内建冲突、类型不匹配、`break`/`continue` 位置、`parfor` 内 `break`/`return`/外部写入、`main` 签名、`extern` 类型限制、指针收敛、`[]`/`{}` 无法推断类型、`fn` 作元素类型、赋值可写性、`.NAME` 成员归属、`local` 绑定数与初值数不符；`?` 用于无自然零值的返回类型（E3020）、过程函数里 `?` 作用于非 void 表达式（E3021）。
 
 ---
 
@@ -504,6 +530,7 @@ arraylit maplit entry structlit sfield
 | `StructLit` | `tyname, fields: Vec<(String, Exp)>` |
 | `Spawn` | `func: String, args` |
 | `ChanCtor` / `SharedCtor` | `ty: Type, arg: Exp` |
+| `Question` | `inner: Exp, pos: Pos` |
 
 （`EmptyLit` 已随 P-01 删除。）
 
@@ -525,6 +552,7 @@ arraylit maplit entry structlit sfield
 | E2004 | 块未闭合 | 缺 `end` / `then` / `do`，直至 EOF |
 | E2005 | 表达式语句非调用 | `a + 1;`、`a, b = b, a;` |
 | E2006 | 非法赋值目标 | `f(x) = 1;`、`1 = x;`、`[1,2] = x;` |
+| E2008 | `?` 用于函数体外 | 顶层 / module 体 / type 体里写 `f()?` |
 
 ### 8.2 示例
 

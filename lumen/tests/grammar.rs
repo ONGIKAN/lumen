@@ -69,17 +69,37 @@ fn invalid_cases_reject_with_expected_code() {
             .unwrap_or_else(|| panic!("{} 缺少 `-- expect: reject(EXXXX)` 头", f.display()))
             .to_string();
 
-        match lumen::parse_program(&src) {
-            Ok(_) => fails.push(format!("  {}: 期望 {}，实际解析成功", f.display(), expect)),
-            Err(e) => {
-                if e.code != expect {
-                    fails.push(format!(
-                        "  {}: 期望 {}，实际 {} —— {}",
-                        f.display(),
-                        expect,
-                        e.code,
-                        e.msg
-                    ));
+        if expect.starts_with("E3") {
+            // 检查器层错误：先必须能解析，再跑类型检查，命中对应错误码即通过
+            let prog = match lumen::parse_program(&src) {
+                Ok(p) => p,
+                Err(e) => {
+                    fails.push(format!("  {}: 期望 {}，但解析失败: {}", f.display(), expect, e));
+                    continue;
+                }
+            };
+            let errs = lumen::checker::check(&prog);
+            if !errs.iter().any(|e| e.code == expect) {
+                fails.push(format!(
+                    "  {}: 期望 {}，实际错误: {:?}",
+                    f.display(),
+                    expect,
+                    errs.iter().map(|e| e.code).collect::<Vec<_>>()
+                ));
+            }
+        } else {
+            match lumen::parse_program(&src) {
+                Ok(_) => fails.push(format!("  {}: 期望 {}，实际解析成功", f.display(), expect)),
+                Err(e) => {
+                    if e.code != expect {
+                        fails.push(format!(
+                            "  {}: 期望 {}，实际 {} —— {}",
+                            f.display(),
+                            expect,
+                            e.code,
+                            e.msg
+                        ));
+                    }
                 }
             }
         }

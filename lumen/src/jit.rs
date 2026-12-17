@@ -353,6 +353,8 @@ impl<'a> Scan<'a> {
             }
             Exp::ArrayLit(v) => v.is_empty(),
             Exp::MapLit(v) => v.is_empty(),
+            // `?` 短路语义暂不进机器码：含 `?` 的函数整只退回解释执行，保证三档一致
+            Exp::Question(..) => false,
             Exp::Call(c, args) => {
                 let Exp::Name(n) = c.as_ref() else { return false };
                 if n == "print" {

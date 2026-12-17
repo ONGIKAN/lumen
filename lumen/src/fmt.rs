@@ -1,25 +1,36 @@
 //! `lumen fmt` —— 只做"不改变语义"的规范化排版。
 //!
-//! 明确的能力边界（写进文档，不假装是 gofmt）：
+//! 能力边界（同步写进 docs/Lumen-使用手册.md §14.3）：
 //!   - 按块深度重排行首缩进（2 空格一格）
 //!   - 去掉行尾空白
-//!   - 连续空行最多留 1 行
-//!   - 文件末尾恰好一个换行
+//!   - 连续空行最多留 1 行；文件末尾恰好一个换行
+//!   - 行内空格规范化（保守集合）：
+//!       * 二元/赋值运算符两侧各一个空格：`+ - * / % == != < <= > >= .. =`，以及 `and` / `or`
+//!       * 逗号后一个空格、逗号前无空格；分号后同行另一条语句时一个空格，行尾无空格
+//!       * 函数调用 `f(` 之间不留空格；`if` / `while` / `for` / `parfor` 后一个空格
+//!       * `[` `]` 内侧不留空格（数组字面量与下标）
+//!       * 成员访问 `.`、`->` 两侧不留空格；类型标注 `:` 前无空格、后一个空格
+//!       * 前缀一元 `-`、`#` 后不留空格；`not` 后保留一个空格（避免贴成标识符）
+//!       * 行尾注释 `--` 前至少两个空格，注释内容原样保留
 //!
-//! 不做的事：不重排行内的空格、不拆合行、不调整 `;`。原因是
-//! 行内改写必须区分"字符串里的逗号"和语法逗号，收益不足以承担风险。
+//! 安全策略：行内改写基于 lexer 给出的 token 位置（行/列）还原每个 token 的原始
+//! 文本区间；任何一行出现下列情况之一，整行原样跳过，不做任何行内改动：
+//!   - 词法或语法解析失败；
+//!   - 行位于块注释 `--[[ ... ]]` 内部，或本行含有块注释；
+//!   - 字符串未闭合，或源码里存在 token 区间覆盖不到的非空白字符；
+//!   - token 起始位置 / 文本与源码对不上。
+//! 宁可不改，不许改错。被跳过的行保持原样，`--check` 也不计为差异。
 //!
-//! 缩进基于**词法层**统计，不用 AST：AST 拿不到"这一行是不是 end 开头"的原始位置，
-//! 而格式化恰恰最需要行位置。
+//! 注意：词法层不保留 `--` 注释 token，注释位置由与 lexer 同构的逐行扫描识别；
+//! 缩进同样基于词法层统计，不用 AST（AST 拿不到"这一行是不是 end 开头"的原始位置）。
 
-use crate::token::{Kw, Tok};
+use crate::token::{Kw, Sym, Tok, Token};
 
 /// 统计每一行的"打开块"与"关闭块"次数
-fn scan(src: &str) -> Option<Vec<(usize, usize)>> {
-    let toks = crate::lexer::lex(src).ok()?;
+fn scan(src: &str, toks: &[Token]) -> Vec<(usize, usize)> {
     let last_line = src.lines().count().max(1);
     let mut per: Vec<(usize, usize)> = vec![(0, 0); last_line + 1];
-    for t in &toks {
+    for t in toks {
         let ln = t.pos.line as usize;
         if ln == 0 || ln > last_line {
             continue;
@@ -33,7 +44,7 @@ fn scan(src: &str) -> Option<Vec<(usize, usize)>> {
             _ => {}
         }
     }
-    Some(per)
+    per
 }
 
 /// 行首是否以 `end` 开头（用于把 end 对齐到上一层）
@@ -46,12 +57,399 @@ fn line_starts_with_end(src: &str, line_no: usize) -> bool {
     }
 }
 
-pub fn format_src(src: &str) -> String {
-    let per = match scan(src) {
-        Some(p) => p,
-        // 词法都过不了就没有"格式"可言，原样返回，交给 check 报错
-        None => return src.to_string(),
+/// 逐行扫描得到的行级信息
+struct LineScan {
+    /// 行尾行注释 `--` 的起始字节下标（含）；没有则为整行长度
+    line_comment: usize,
+    /// 本行必须整行原样跳过（块注释、未闭合字符串、无法判定）
+    skip: bool,
+}
+
+/// 与 lexer 同构的逐行扫描：定位行注释、识别块注释与未闭合字符串。
+/// 只用于决定"这一行能不能安全做行内改写"，不产出语法结论。
+fn scan_lines(src: &str) -> Vec<LineScan> {
+    let mut out = Vec::new();
+    let mut block_open = false;
+    for raw in src.lines() {
+        let b = raw.as_bytes();
+        let mut i = 0usize;
+        let mut line_comment = b.len();
+        let mut skip = block_open;
+
+        if block_open {
+            match find_bytes(b, b"]]") {
+                Some(j) => {
+                    block_open = false;
+                    i = j + 2;
+                }
+                None => {
+                    out.push(LineScan {
+                        line_comment: 0,
+                        skip: true,
+                    });
+                    continue;
+                }
+            }
+        }
+
+        while i < b.len() {
+            match b[i] {
+                b'"' | b'\'' => {
+                    let q = b[i];
+                    let mut j = i + 1;
+                    let mut closed = false;
+                    while j < b.len() {
+                        match b[j] {
+                            b'\\' => j += 2,
+                            x if x == q => {
+                                j += 1;
+                                closed = true;
+                                break;
+                            }
+                            _ => j += 1,
+                        }
+                    }
+                    if !closed {
+                        skip = true;
+                        break;
+                    }
+                    i = j;
+                }
+                b'-' if i + 1 < b.len() && b[i + 1] == b'-' => {
+                    // 块注释：保守起见，整行跳过（含同一行内闭合的情况）
+                    if i + 3 < b.len() && b[i + 2] == b'[' && b[i + 3] == b'[' {
+                        block_open = true;
+                        skip = true;
+                        break;
+                    }
+                    line_comment = i;
+                    break;
+                }
+                _ => i += 1,
+            }
+        }
+
+        out.push(LineScan {
+            line_comment,
+            skip,
+        });
+    }
+    out
+}
+
+fn find_bytes(b: &[u8], pat: &[u8]) -> Option<usize> {
+    b.windows(pat.len()).position(|w| w == pat)
+}
+
+/// 按 lexer 的数字文法扫描数字字面量终点（与 lexer.rs::number 同构）
+fn scan_number(b: &[u8], s: usize) -> Option<usize> {
+    let mut e = s;
+    if e + 1 < b.len() && b[e] == b'0' && (b[e + 1] == b'x' || b[e + 1] == b'X') {
+        e += 2;
+        let start = e;
+        while e < b.len() && b[e].is_ascii_hexdigit() {
+            e += 1;
+        }
+        return if e == start { None } else { Some(e) };
+    }
+    while e < b.len() && b[e].is_ascii_digit() {
+        e += 1;
+    }
+    if e < b.len() && b[e] == b'.' && e + 1 < b.len() && b[e + 1].is_ascii_digit() {
+        e += 1;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+    }
+    if e < b.len() && (b[e] == b'e' || b[e] == b'E') {
+        let save = e;
+        e += 1;
+        if e < b.len() && (b[e] == b'+' || b[e] == b'-') {
+            e += 1;
+        }
+        let start = e;
+        while e < b.len() && b[e].is_ascii_digit() {
+            e += 1;
+        }
+        if e == start {
+            e = save;
+        }
+    }
+    if e == s {
+        None
+    } else {
+        Some(e)
+    }
+}
+
+/// 计算 token 在本行源码中的原始字节区间 [start, end)；对不上则返回 None。
+/// 字符串/数字解码后无法从 token 完全还原，因此直接在源码里按引号 / 数字边界扫描。
+fn token_span(line: &str, t: &Token) -> Option<(usize, usize)> {
+    let b = line.as_bytes();
+    let s = t.pos.col as usize - 1;
+    if s >= b.len() {
+        return None;
+    }
+    let end = match &t.tok {
+        Tok::Sym(sym) => {
+            let e = s + sym.text().len();
+            if &b[s..e] != sym.text().as_bytes() {
+                return None;
+            }
+            e
+        }
+        Tok::Kw(kw) => {
+            let e = s + kw.text().len();
+            if &b[s..e] != kw.text().as_bytes() {
+                return None;
+            }
+            e
+        }
+        Tok::Name(n) => {
+            let e = s + n.len();
+            if &b[s..e] != n.as_bytes() {
+                return None;
+            }
+            e
+        }
+        Tok::Int(_) | Tok::Float(_) => return scan_number(b, s).map(|e| (s, e)),
+        Tok::Str(_) => {
+            let q = b[s];
+            if q != b'"' && q != b'\'' {
+                return None;
+            }
+            let mut e = s + 1;
+            let mut closed = false;
+            while e < b.len() {
+                match b[e] {
+                    b'\\' => e += 2,
+                    x if x == q => {
+                        e += 1;
+                        closed = true;
+                        break;
+                    }
+                    _ => e += 1,
+                }
+            }
+            if !closed {
+                return None;
+            }
+            e
+        }
+        Tok::Eof => return None,
     };
+    Some((s, end))
+}
+
+fn sym(t: &Token) -> Option<Sym> {
+    match &t.tok {
+        Tok::Sym(s) => Some(*s),
+        _ => None,
+    }
+}
+
+fn kw(t: &Token) -> Option<Kw> {
+    match &t.tok {
+        Tok::Kw(k) => Some(*k),
+        _ => None,
+    }
+}
+
+/// 二元 / 赋值运算符（不含一元 `-`，单独判定）
+fn is_binop(t: &Token) -> bool {
+    match sym(t) {
+        Some(Sym::Plus | Sym::Star | Sym::Slash | Sym::Percent | Sym::Eq | Sym::Ne) => true,
+        Some(Sym::Lt | Sym::Le | Sym::Gt | Sym::Ge | Sym::DotDot | Sym::Assign) => true,
+        _ => matches!(kw(t), Some(Kw::And | Kw::Or)),
+    }
+}
+
+/// 能否作为一个表达式的结尾（用于区分一元 `-` 与二元 `-`）
+fn ends_expr(t: &Token) -> bool {
+    match &t.tok {
+        Tok::Name(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) => true,
+        Tok::Sym(s) => matches!(s, Sym::RParen | Sym::RBracket | Sym::RBrace),
+        Tok::Kw(k) => matches!(k, Kw::True | Kw::False),
+        _ => false,
+    }
+}
+
+/// 右括号类闭合之后，与下一个 token 之间的分隔符
+fn after_close_sep(next: &Token) -> &'static str {
+    match sym(next) {
+        Some(Sym::Comma | Sym::Semi | Sym::RParen | Sym::RBracket | Sym::RBrace) => "",
+        Some(Sym::Dot | Sym::Arrow) => "",
+        _ => " ",
+    }
+}
+
+/// 相邻两个 token 之间的分隔符；`None` 表示规则未覆盖，保留原始空白。
+/// `prev_unary` 仅在前一个 token 是 `-` 时有效：该 `-` 是否为一元负号。
+fn gap_between(
+    prev: Option<&Token>,
+    next: &Token,
+    prev_unary: bool,
+) -> Option<&'static str> {
+    let ns = sym(next);
+    let ps = prev.and_then(sym);
+
+    // 前缀 `#` 后不留空格。必须放在 `(` 分支之前，否则 `#([1, 2])` 会被插成 `# ([1, 2])`，
+    // 与"前缀一元 `#` 后不留空格"的规则冲突（Wave-1 审查发现）。
+    if ps == Some(Sym::Hash) {
+        return Some("");
+    }
+
+    // 下一个 token 前的间隙
+    match ns {
+        Some(Sym::Comma) | Some(Sym::Semi) => return Some(""),
+        Some(Sym::RParen | Sym::RBracket | Sym::RBrace) => return Some(""),
+        Some(Sym::Dot | Sym::Arrow) => return Some(""),
+        Some(Sym::Colon) => return Some(""),
+        Some(Sym::LParen) => {
+            // 调用 `f(` 不留空格；其余（如 `if (`）保守留一个空格
+            return match prev {
+                Some(p) if matches!(p.tok, Tok::Name(_)) => Some(""),
+                _ => Some(" "),
+            };
+        }
+        Some(Sym::LBracket | Sym::LBrace) => {
+            // 下标 / 访问链前不留空格；其余情形（赋值、逗号后）交回前侧规则
+            return match prev {
+                Some(p) if matches!(
+                    p.tok,
+                    Tok::Name(_) | Tok::Sym(Sym::RParen | Sym::RBracket | Sym::RBrace)
+                ) =>
+                {
+                    Some("")
+                }
+                _ => None,
+            };
+        }
+        _ => {}
+    }
+    // 前一个 token 后的间隙
+    match ps {
+        Some(Sym::Comma) => return Some(" "),
+        Some(Sym::Semi) => return Some(" "),
+        Some(Sym::LParen | Sym::LBracket | Sym::LBrace) => return Some(""),
+        Some(Sym::Dot | Sym::Arrow) => return Some(""),
+        Some(Sym::Colon) => return Some(" "),
+        Some(Sym::RParen | Sym::RBracket | Sym::RBrace) => return Some(after_close_sep(next)),
+        _ => {}
+    }
+    // 前缀关键字后留一个空格（先于一元 `-` 判定，保证 `return -7` 不贴住）
+    if matches!(kw(next), Some(Kw::If | Kw::While | Kw::For | Kw::Parfor)) {
+        return Some(" ");
+    }
+    if matches!(
+        prev.and_then(kw),
+        Some(Kw::If | Kw::While | Kw::For | Kw::Parfor | Kw::Return | Kw::Local)
+    ) {
+        return Some(" ");
+    }
+    // 二元 / 赋值运算符（含 and/or、=）
+    if is_binop(next) || prev.map(is_binop).unwrap_or(false) {
+        return Some(" ");
+    }
+    // 一元前缀：`not` 后留一个空格（否则 `not false` 会贴成标识符）；`#` 后不留
+    if prev.and_then(kw) == Some(Kw::Not) {
+        return Some(" ");
+    }
+    // `-`：区分一元 / 二元；前一个 token 不能作表达式结尾时按一元处理
+    let prev_is_expr_end = prev.map(ends_expr).unwrap_or(false);
+    if ns == Some(Sym::Minus) {
+        return Some(if prev_is_expr_end { " " } else { "" });
+    }
+    if ps == Some(Sym::Minus) {
+        return Some(if prev_unary { "" } else { " " });
+    }
+    None
+}
+
+/// 对单行做行内规范化；无法安全改写时返回 None（调用方整行原样保留）。
+fn normalize_line(raw: &str, toks: &[&Token], scan: &LineScan) -> Option<String> {
+    if scan.skip {
+        return None;
+    }
+    let b = raw.as_bytes();
+    let code_end = scan.line_comment.min(b.len());
+
+    // 1) 还原每个 token 的原始区间，并核对位置 / 文本一致
+    let mut spans: Vec<(usize, usize, &Token)> = Vec::new();
+    for t in toks {
+        let (st, en) = match token_span(raw, t) {
+            Some(v) => v,
+            None => return None,
+        };
+        if en > code_end {
+            // token 落进行注释区域，位置与扫描结果对不上
+            return None;
+        }
+        spans.push((st, en, t));
+    }
+
+    // 2) 覆盖核对：代码区域里每个非空白字节都必须落在某个 token 区间内
+    for idx in 0..code_end {
+        if b[idx].is_ascii_whitespace() {
+            continue;
+        }
+        if !spans.iter().any(|(s, e, _)| *s <= idx && idx < *e) {
+            return None;
+        }
+    }
+
+    // 3) 预判每个 `-` 是一元负号还是二元减号（依据左侧 token 能否作表达式结尾）
+    let mut unary: Vec<bool> = vec![false; spans.len()];
+    for (k, (_, _, t)) in spans.iter().enumerate() {
+        if sym(t) == Some(Sym::Minus) {
+            let left_end = k
+                .checked_sub(1)
+                .map(|p| ends_expr(spans[p].2))
+                .unwrap_or(false);
+            unary[k] = !left_end;
+        }
+    }
+
+    // 4) 按 token 序列重建代码，相邻 token 之间插入规则分隔符
+    let mut out = String::new();
+    for (k, (st, en, t)) in spans.iter().enumerate() {
+        if k > 0 {
+            let prev = spans[k - 1].2;
+            match gap_between(Some(prev), t, unary[k - 1]) {
+                Some(sep) => out.push_str(sep),
+                // 规则未覆盖：保留原始间隙（原间隙本就只有空白）
+                None => {
+                    let gap = &raw[spans[k - 1].1..*st];
+                    out.push_str(gap);
+                }
+            }
+        }
+        out.push_str(&raw[*st..*en]);
+    }
+
+    // 5) 行尾注释原样保留；代码非空时注释前至少两个空格
+    if code_end < b.len() {
+        if !out.trim().is_empty() {
+            out.push_str("  ");
+        }
+        out.push_str(&raw[code_end..]);
+    }
+    Some(out)
+}
+
+pub fn format_src(src: &str) -> String {
+    // 词法过不了：没有"格式"可言，原样返回，交给 check 报错
+    let toks = match crate::lexer::lex(src) {
+        Ok(t) => t,
+        Err(_) => return src.to_string(),
+    };
+    // 语法过不了也原样返回：保守策略，不做部分改写
+    if crate::parser::parse_program(src).is_err() {
+        return src.to_string();
+    }
+
+    let per = scan(src, &toks);
+    let scans = scan_lines(src);
     let mut out = String::new();
     let mut depth: i64 = 0;
     let mut blank_run = 0usize;
@@ -71,8 +469,19 @@ pub fn format_src(src: &str) -> String {
         let starts_end = line_starts_with_end(src, ln);
         let lead_close = if starts_end { 1 } else { 0 };
         let indent = (depth - lead_close).max(0) as usize;
+
+        let line_toks: Vec<&Token> = toks
+            .iter()
+            .filter(|t| t.pos.line == ln as u32 && !matches!(t.tok, Tok::Eof))
+            .collect();
+        let body = match normalize_line(raw, &line_toks, &scans[i]) {
+            Some(n) => n,
+            // 跳过不改：保持原始行内（去掉行首 / 行尾空白即可）
+            None => raw.trim_start().trim_end().to_string(),
+        };
+
         out.push_str(&"  ".repeat(indent));
-        out.push_str(trimmed_end.trim_start());
+        out.push_str(&body);
         out.push('\n');
         depth += opens as i64 - closes as i64;
         if depth < 0 {

@@ -1,0 +1,43 @@
+-- std/examples/boundary.lm —— 边界用例：空串 / 中文串 / 负数 / 越界 / 除零保护
+import "../math.lm"
+import "../string.lm"
+import "../list.lm"
+
+function main(): int
+  -- 空串
+  local e = "";
+  print("empty len", len(e));
+  print("empty is_empty", is_empty(e));
+  print("empty trim", "[" .. trim(e) .. "]");
+
+  -- 中文按字节："中文abc" = 9 字节（不是 6 个字符）
+  local zh = "中文abc";
+  print("zh bytes", len(zh));
+
+  -- 负数
+  print("abs -17", abs_int(-17));
+  print("gcd neg", gcd(-12, -18));
+
+  -- 越界区间：合法区间取值；非法区间的错误槽行为见 docs/std.md 撞墙点说明
+  print("substr ok", substr("abcdef", 2, 5));
+
+  -- 除零保护：gcd(0, 0)、lcm(0, 5) 不应崩溃
+  print("gcd 0 0", gcd(0, 0));
+  print("lcm 0 5", lcm(0, 5));
+
+  -- 空数组最值
+  local empty: int[] = [];
+  print("max empty", max_of_int(empty));
+  if has_error() == 1 then
+    print("max empty err", last_error());
+    clear_error()
+  end;
+
+  -- 整数解析失败
+  print("to_int bad", to_int("12x"));
+  if has_error() == 1 then
+    print("to_int bad err", last_error());
+    clear_error()
+  end;
+  return 0
+end

@@ -20,6 +20,9 @@ target/
 *.tar.gz
 *.7z
 
+# 发行打包产物
+dist/
+
 # 编辑器 / 系统杂物
 .DS_Store
 Thumbs.db
@@ -38,3 +41,6 @@ stress/data/*.out
 
 # 工具运行时的临时输出
 .tmp-tool-results/
+
+# 并行开发工作区（worktree + 补丁，不入库）
+.work/

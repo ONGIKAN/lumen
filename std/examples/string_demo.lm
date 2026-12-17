@@ -1,0 +1,50 @@
+-- std/examples/string_demo.lm —— std/string.lm 功能与字节语义演示
+import "../string.lm"
+
+function main(): int
+  local s = "  hello, 中文 world  ";
+  print(len(s));
+  print(is_empty(""));
+  print(is_empty("x"));
+  local t = trim(s);
+  print(t);
+  print(len(t));
+  print(starts_with("hello", "he"));
+  print(starts_with("hello", "x"));
+  print(ends_with("hello", "lo"));
+  print(ends_with("hello", "x"));
+  print(contains("hello world", "world"));
+  print(contains("hello", "xyz"));
+  print(index_of("hello world", "world"));
+  print(index_of("hello", "xyz"));
+  print(substr("hello", 1, 3));
+
+  -- 中文按字节："中文abc" 共 9 字节
+  local zh = "中文abc";
+  print(len(zh));
+  print(substr(zh, 3, 9));
+
+  local parts = split("a,b,,c", ",");
+  print(#parts);
+  for p in parts do
+    print("[" .. p .. "]")
+  end;
+  print(join(parts, "-"));
+
+  print(repeat("ab", 3));
+  print(repeat("x", 0));
+
+  print(to_int("  -42 "));
+  print(to_int("12"));
+  local bad = to_int("abc");
+  print(bad);
+  if has_error() == 1 then
+    print("to_int err: " .. last_error());
+    clear_error()
+  end;
+
+  print(from_int(2026));
+  print(to_upper_ascii("abc 中文 XYZ"));
+  print(to_lower_ascii("ABC 中文 xyz"));
+  return 0
+end

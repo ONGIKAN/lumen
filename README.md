@@ -1,7 +1,8 @@
-# Lumen v0.3.1
+# Lumen v0.4.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.3.1-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.4.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
 **官网：<https://ongikan.github.io/lumen/>**（性能互动图表、逐内核对照表、源码地图都在里面）
@@ -19,6 +20,14 @@ cargo build --release
 ./target/release/lumen build ../examples/fib.lm -o fib && ./fib
 ```
 
+新建一个最小工程（生成 `lumen.toml`、`src/main.lm`、`.gitignore`）：
+
+```bash
+./target/release/lumen new myapp
+cd myapp
+../target/release/lumen build && ./myapp
+```
+
 多文件：
 
 ```bash
@@ -32,6 +41,19 @@ cd ../demo
 ../lumen/target/release/lumen build   # 读 [build] entry，产物名取 out
 ./demo
 ```
+
+## v0.4.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| `?` 短路错误传播：错误槽非空则按返回类型零值提前返回，错误槽保留给调用方 | `examples/` 之外看 `grammar-tests/valid/v32_question.lm` |
+| `lumen fmt` 行内空格规范化（幂等、`--check` 语义不变） | `./target/release/lumen fmt ../examples/sort.lm --check` |
+| `lumen lsp` 补全 + 跳转定义（关键字/内建/函数/类型/局部，跨 import 文件） | 任意 LSP 客户端接 `lumen lsp` |
+| 标准库 `std/`：math / string / list（字节语义，无泛型所以按类型分函数） | `docs/std.md`、`std/examples/` |
+| `lumen new <name>` 生成可构建工程 | `./target/release/lumen new foo` |
+| CI（Linux 全流程 + Windows 编译冒烟）与发行打包 | `.github/workflows/ci.yml`、`scripts/package.sh` |
+
+验收基线不变：`cargo test` 全绿（52 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题。
 
 ## v0.3.1 修了什么
 
@@ -73,6 +95,7 @@ lumen/            编译器（Rust）：src/ 是全部实现
   src/lsp.rs      lumen lsp
 selfhost/         用 Lumen 写的编译器 + 自举脚本
 examples/         21 个示例程序（verify.sh 双档比对的对象）
+std/              标准库第一批：math / string / list（Lumen 自举，见 docs/std.md）
 grammar-tests/    语法用例：valid 32 / invalid 27
 tests/cases/      编译版端到端用例
 bench/            基准（BENCH.md 是数据说明）
@@ -103,7 +126,7 @@ FAST=1 ./verify.sh          # 21 个示例双档比对
 - 闭包按值捕获，不支持自引用递归；含闭包的函数不进 JIT（自动退回解释，结果一致）。
 - **结构体字段顺序是 ABI**：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。
 - 导出函数名仍全局唯一，命名空间只隔离私有实现。
-- 错误处理是"字符串槽 + 手动判断"，没有 `?`、没有异常。
+- 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
 - `lumen fmt` 只做缩进与空行，不重排行内空格。
 - `lumen lsp` 只有实时诊断，没有补全/跳转。

@@ -335,6 +335,7 @@ impl Lexer {
             '*' => Sym::Star,
             '/' => Sym::Slash,
             '%' => Sym::Percent,
+            '?' => Sym::Question,
             _ => {
                 return Err(SynError::new(
                     "E1005",

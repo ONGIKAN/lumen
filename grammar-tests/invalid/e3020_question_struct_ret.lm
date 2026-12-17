@@ -1,0 +1,16 @@
+-- expect: reject(E3020)
+-- covers: 返回类型为结构体（无自然零值）时禁止使用 `?`
+type T = struct a: int end
+
+function f(): T
+  return T { a = 1 }
+end
+
+function g(): T
+  local x = f()?;
+  return x
+end
+
+function main(): int
+  return 0
+end

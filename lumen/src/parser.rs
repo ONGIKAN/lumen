@@ -8,7 +8,7 @@ use crate::token::{Kw, Pos, Sym, Tok, Token};
 
 pub fn parse_program(src: &str) -> PResult<Program> {
     let toks = lexer::lex(src)?;
-    let mut p = Parser { toks, i: 0 };
+    let mut p = Parser { toks, i: 0, in_fn: 0 };
     p.program()
 }
 
@@ -22,6 +22,8 @@ enum Stop {
 struct Parser {
     toks: Vec<Token>,
     i: usize,
+    /// 函数/闭包嵌套深度：`?` 只允许出现在函数体内，深度为 0 时报 E2008
+    in_fn: usize,
 }
 
 impl Parser {
@@ -160,7 +162,17 @@ impl Parser {
                     }
                     items.push(Item::Func(self.funcdef("", true)?));
                 }
+                Tok::Kw(Kw::Local) => {
+                    // 顶层语句本就非法；先把初始化表达式解析掉，以便报出
+                    // `?` 只能用于函数体内这类上下文错误（E2008）。
+                    let _ = self.localstat()?;
+                    return self.err("E2001", "顶层只允许 function / extern / type / import / module");
+                }
                 _ => {
+                    if self.starts_exp() {
+                        // 同上：顶层表达式语句先解析，供 `?` 的上下文检查定位报错
+                        let _ = self.expr_stat()?;
+                    }
                     let msg = format!(
                         "顶层只允许 function / extern / type / import / module，实际得到 {}",
                         self.peek().describe()
@@ -248,8 +260,10 @@ impl Parser {
         } else {
             Type::Void
         };
+        self.in_fn += 1;
         let body = self.block(&[Stop::End])?;
         self.expect_end()?;
+        self.in_fn -= 1;
         Ok(FuncDef {
             module: module.to_string(),
             exported,
@@ -562,10 +576,17 @@ impl Parser {
             let value = self.exp()?;
             return Ok(Stat::Assign { target, value });
         }
-        if matches!(e, Exp::Call(..)) {
-            Ok(Stat::Call(e))
-        } else {
-            self.err("E2005", "表达式语句必须是函数或方法调用")
+        match &e {
+            Exp::Call(..) => Ok(Stat::Call(e)),
+            // `f()?;`：语句形态的错误传播，内层仍必须是调用
+            Exp::Question(inner, _) => {
+                if matches!(**inner, Exp::Call(..)) {
+                    Ok(Stat::Call(e))
+                } else {
+                    self.err("E2005", "表达式语句必须是函数或方法调用")
+                }
+            }
+            _ => self.err("E2005", "表达式语句必须是函数或方法调用"),
         }
     }
 
@@ -800,6 +821,15 @@ impl Parser {
             } else if self.eat_sym(Sym::Dot) {
                 let n = self.expect_name()?;
                 e = Exp::Field(Box::new(e), n);
+            } else if self.eat_sym(Sym::Question) {
+                if self.in_fn == 0 {
+                    return self.err(
+                        "E2008",
+                        "`?` 只能出现在函数体内（顶层、module 体、type 体内禁止使用）",
+                    );
+                }
+                let pos = self.pos();
+                e = Exp::Question(Box::new(e), pos);
             } else {
                 break;
             }
@@ -869,8 +899,10 @@ impl Parser {
         } else {
             Type::Void
         };
+        self.in_fn += 1;
         let body = self.block(&[Stop::End])?;
         self.expect_end()?;
+        self.in_fn -= 1;
         Ok(Exp::Closure { params, ret, body })
     }
 

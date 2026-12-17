@@ -27,7 +27,48 @@ impl std::fmt::Display for CkError {
     }
 }
 
+/// checker 认可的内建函数名单（供 LSP 补全展示；是否为内建的判定逻辑仍只在
+/// `Ck::check_builtin` 里，这里不参与类型检查，只是只读镜像）。
+pub fn builtin_names() -> &'static [&'static str] {
+    &[
+        "print",
+        "to_string",
+        "len",
+        "push",
+        "substr",
+        "find",
+        "char_at",
+        "ord",
+        "chr",
+        "parse_int",
+        "parse_float",
+        "error",
+        "read_file",
+        "write_file",
+        "run",
+        "exec",
+        "get_args",
+        "env",
+        "exit",
+        "cpu_count",
+        "set_error",
+        "clear_error",
+        "last_error",
+        "has_error",
+    ]
+}
+
 type R<T> = Result<T, CkError>;
+
+/// 该类型是否有语言级自然零值：`?` 短路提前返回时，必须能构造出这个零值。
+/// 支持集与规格一致：int / float / bool / string / 数组；结构体、映射、
+/// chan / future / shared / 指针 / fn 类型都没有自然零值。
+fn has_natural_zero(t: &Type) -> bool {
+    matches!(
+        t,
+        Type::Int | Type::Int32 | Type::Int64 | Type::Float | Type::Bool | Type::Str | Type::Array(_)
+    )
+}
 
 /// 跨 FFI 边界受支持的 ABI 类型
 fn ffi_ok(t: &Type) -> bool {
@@ -819,6 +860,55 @@ impl<'a> Ck<'a> {
                     );
                 }
                 Ok(Type::Shared(Box::new(elem.clone())))
+            }
+            Exp::Question(inner, pos) => {
+                // 语法层已挡住函数体外的用法；这里是带位置的防御性二次确认
+                if self.fname.is_empty() {
+                    return Err(CkError {
+                        code: "E3020",
+                        msg: "`?` 只能出现在函数体内".to_string(),
+                        pos: Some(*pos),
+                    });
+                }
+                let t = self.check_exp(inner, want)?;
+                let ret = self.ret.clone();
+                match ret {
+                    Type::Void => {
+                        // 过程函数：`?` 等价于提前 `return;`，内层必须是无返回值调用
+                        if t != Type::Void {
+                            return Err(CkError {
+                                code: "E3021",
+                                msg: "void 函数里的 `?` 只能作用于无返回值的调用（过程中的 `?` 等价于提前 return）"
+                                    .to_string(),
+                                pos: Some(*pos),
+                            });
+                        }
+                    }
+                    _ => {
+                        if !has_natural_zero(&ret) {
+                            return Err(CkError {
+                                code: "E3020",
+                                msg: format!(
+                                    "返回类型 {} 没有自然零值，不能使用 `?`（短路时无法构造零值返回）",
+                                    ty_str(&ret)
+                                ),
+                                pos: Some(*pos),
+                            });
+                        }
+                        if !self.assignable(&ret, &t) {
+                            return Err(CkError {
+                                code: "E3003",
+                                msg: format!(
+                                    "返回类型 {}，`?` 内层表达式是 {}",
+                                    ty_str(&ret),
+                                    ty_str(&t)
+                                ),
+                                pos: Some(*pos),
+                            });
+                        }
+                    }
+                }
+                Ok(t)
             }
         }
     }

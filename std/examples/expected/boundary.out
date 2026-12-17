@@ -1,0 +1,13 @@
+empty len	0
+empty is_empty	true
+empty trim	[]
+zh bytes	9
+abs -17	17
+gcd neg	6
+substr ok	cde
+gcd 0 0	0
+lcm 0 5	0
+max empty	0
+max empty err	max_of_int: 空数组
+to_int bad	0
+to_int bad err	to_int: 不是合法整数

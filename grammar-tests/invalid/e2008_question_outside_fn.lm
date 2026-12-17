@@ -1,0 +1,6 @@
+-- expect: reject(E2008)
+-- covers: `?` 出现在函数体外（顶层）
+function main(): int
+  return 0
+end
+local x = f()?

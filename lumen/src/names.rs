@@ -167,6 +167,7 @@ fn rn_exp(e: &mut Exp, map: &HashMap<String, String>) {
             }
         }
         Exp::ChanCtor(_, a) | Exp::SharedCtor(_, a) => rn_exp(a, map),
+        Exp::Question(x, _) => rn_exp(x, map),
         Exp::Int(_) | Exp::Float(_) | Exp::Str(_) | Exp::Bool(_) => {}
     }
 }

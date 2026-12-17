@@ -122,6 +122,8 @@ pub struct Cg<'a> {
     owned_structs: Option<std::collections::HashSet<String>>,
     /// 当前函数的返回形态
     cur_ret: K,
+    /// 当前函数的声明返回类型：`?` 短路零值按它构造
+    cur_ret_ty: Type,
     /// 最近一次 gen_exp 结果的形态
     kind: K,
     /// 循环内数组头提升：变量名 → (len 局部变量, 数据指针局部变量, 形态)
@@ -206,6 +208,7 @@ impl<'a> Cg<'a> {
             fn_params,
             owned_structs: None,
             cur_ret: K::Box,
+            cur_ret_ty: Type::Void,
             kind: K::Box,
             hoist: HashMap::new(),
             nhoist: 0,
@@ -750,6 +753,7 @@ impl<'a> Cg<'a> {
                 ));
                 self.indent += 1;
                 self.cur_ret = sig.ret;
+                self.cur_ret_ty = f.ret.clone();
                 for (i, p) in f.params.iter().enumerate() {
                     let k = sig.params[i];
                     let cn = self.declare(&p.name);
@@ -771,6 +775,7 @@ impl<'a> Cg<'a> {
             }
             None => {
                 self.cur_ret = K::Box;
+                self.cur_ret_ty = f.ret.clone();
                 self.emit(&format!("lm_val lm_fn_{}(lm_val* a) {{", f.name));
                 self.indent += 1;
                 for (i, p) in f.params.iter().enumerate() {
@@ -2073,6 +2078,20 @@ impl<'a> Cg<'a> {
                 let v = self.gen_boxed(init, None);
                 format!("lm_shared_new({})", v)
             }
+            Exp::Question(inner, _) => {
+                let v = self.gen_exp(inner, want);
+                let vk = self.kind;
+                // 内层求值后检查错误槽：有错则按当前返回类型零值提前返回，错误槽保持原样
+                let zero = if self.cur_ret != K::Box {
+                    czero(self.cur_ret).to_string()
+                } else {
+                    let ty = self.cur_ret_ty.clone();
+                    self.zero_of(&ty)
+                };
+                self.emit(&format!("if (lm_numi(lm_has_error())) {{ return {}; }}", zero));
+                // 无错：取值即内层值
+                self.as_box(&v, vk)
+            }
         }
     }
 
@@ -2454,6 +2473,7 @@ impl<'a> Cg<'a> {
         let saved_kinds = std::mem::take(&mut self.kinds);
         let saved_etypes = std::mem::take(&mut self.etypes);
         let saved_ret = self.cur_ret;
+        let saved_ret_ty = self.cur_ret_ty.clone();
         let saved_vtypes = std::mem::take(&mut self.vtypes);
         let saved_sarrs = std::mem::take(&mut self.sarrs);
         let saved_sarr_ty = std::mem::take(&mut self.sarr_ty);
@@ -2464,6 +2484,7 @@ impl<'a> Cg<'a> {
         self.body = String::new();
         self.indent = 0;
         self.cur_ret = K::Box; // 闭包体内一律走装箱值，先保证正确
+        self.cur_ret_ty = ret.clone();
 
         let mut hdr = String::from("typedef struct {");
         for c in &caps {
@@ -2513,6 +2534,7 @@ impl<'a> Cg<'a> {
         self.kinds = saved_kinds;
         self.etypes = saved_etypes;
         self.cur_ret = saved_ret;
+        self.cur_ret_ty = saved_ret_ty;
         self.vtypes = saved_vtypes;
         self.sarrs = saved_sarrs;
         self.sarr_ty = saved_sarr_ty;

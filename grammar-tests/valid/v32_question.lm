@@ -1,0 +1,24 @@
+-- expect: accept
+-- covers: `?` 错误传播后缀：无错取值；过程里的语句形态 `f()?;`
+function may_fail(): int
+  return 42
+end
+
+function caller(): int
+  local v = may_fail()?;
+  return v
+end
+
+function log()
+  print("log")
+end
+
+function proc()
+  log()?;
+end
+
+function main(): int
+  print(caller());
+  proc();
+  return 0
+end

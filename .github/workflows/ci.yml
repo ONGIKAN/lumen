@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Linux 全流程：release 构建 → 单元/集成测试 → 自举固定点 → 端到端双档比对。
+# Windows 只做 release 编译冒烟（FFI/自举在 Windows 未实现，不跑测试与自举脚本）。
+jobs:
+  linux:
+    name: Linux 全流程（build / test / bootstrap / verify）
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 cargo 注册表与构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lumen/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('lumen/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: 安装 C 编译器（build-essential）
+        run: sudo apt-get update && sudo apt-get install -y build-essential
+
+      - name: cargo build --release（联网拉 Cranelift，不加 --offline）
+        working-directory: lumen
+        run: cargo build --release
+
+      - name: cargo test（单元 + 集成测试）
+        working-directory: lumen
+        run: cargo test
+
+      - name: 自举固定点（selfhost/bootstrap.sh）
+        run: ./selfhost/bootstrap.sh
+
+      - name: 端到端双档比对（FAST=1 ./verify.sh）
+        run: FAST=1 ./verify.sh
+
+  windows:
+    name: Windows 编译冒烟（仅 release 构建）
+    runs-on: windows-latest
+    # 说明：此 job 只验证 release 工程能在 Windows 编译通过；
+    # 不跑 cargo test / 自举 / verify.sh——FFI 与自举链在 Windows 尚未实现。
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: 缓存 cargo 注册表与构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lumen/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('lumen/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: cargo build --release（编译冒烟，不跑测试）
+        working-directory: lumen
+        run: cargo build --release

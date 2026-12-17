@@ -19,6 +19,7 @@ fn usage() {
     eprintln!("  lumen parse <file.lm>              只做词法+语法分析");
     eprintln!("  lumen fmt   [<file.lm>…] [--check]  规范化缩进与空行（不给文件则按 lumen.toml 的源）");
     eprintln!("  lumen lsp                         启动语言服务器（stdio）");
+    eprintln!("  lumen new <name>                  脚手架：新建一个 Lumen 工程目录");
     eprintln!("  lumen version");
     eprintln!("\n有 lumen.toml 时，build/run/fmt 可以省略文件名：");
     eprintln!("  lumen build                       读 [build] entry/sources，产物名取 [build] out");
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "lsp" => return ExitCode::from(lumen::lsp::serve() as u8),
+        "new" => return cmd_new(&argv),
         cmd @ ("run" | "check" | "parse" | "build" | "tokens" | "items" | "fmt") => {
             // fmt / build / run 允许省略文件名（改从 lumen.toml 取）
             if argv.len() < 2 && !matches!(cmd, "fmt" | "build" | "run") {
@@ -255,6 +257,65 @@ fn main() -> ExitCode {
         }
     }
 }
+/// 校验脚手架工程名：非空，且不含路径分隔符与空白字符。
+fn valid_project_name(name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    !name.chars().any(|c| matches!(c, '/' | '\\' | ' ' | '\t' | '\n' | '\r' | '\0'))
+}
+
+/// `lumen new <name>`：在当前目录下生成一个最小 Lumen 工程。
+fn cmd_new(argv: &[String]) -> ExitCode {
+    let name = match argv.get(1) {
+        Some(n) => n.as_str(),
+        None => {
+            eprintln!("new 需要一个工程名：lumen new <name>");
+            return ExitCode::from(2);
+        }
+    };
+    if !valid_project_name(name) {
+        eprintln!("非法工程名 `{}`：不能包含路径分隔符（/、\\）或空白字符", name);
+        return ExitCode::from(2);
+    }
+    let dir = std::path::PathBuf::from(name);
+    if dir.exists() {
+        eprintln!("目录 `{}` 已存在，拒绝覆盖", dir.display());
+        return ExitCode::from(1);
+    }
+    let src = dir.join("src");
+    if let Err(e) = std::fs::create_dir_all(&src) {
+        eprintln!("创建 {} 失败: {}", src.display(), e);
+        return ExitCode::from(1);
+    }
+    let toml = format!(
+        "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n[build]\nentry = \"src/main.lm\"\nout = \"{}\"\n",
+        name, name
+    );
+    let main_lm = format!(
+        "function main(): int\n  print(\"hello from {}\");\n  return 0\nend\n",
+        name
+    );
+    let gitignore = format!("{}\n.lumen-build/\n", name);
+    let targets: [(&std::path::PathBuf, &str); 3] = [
+        (&dir.join("lumen.toml"), &toml),
+        (&src.join("main.lm"), &main_lm),
+        (&dir.join(".gitignore"), &gitignore),
+    ];
+    for (p, content) in targets {
+        if let Err(e) = std::fs::write(p, content) {
+            eprintln!("写 {} 失败: {}", p.display(), e);
+            return ExitCode::from(1);
+        }
+    }
+    println!("已创建工程 `{}`：", name);
+    println!("  {}/lumen.toml", name);
+    println!("  {}/src/main.lm", name);
+    println!("  {}/.gitignore", name);
+    println!("进入目录后运行：lumen build && ./{}", name);
+    ExitCode::SUCCESS
+}
+
 /// 从 argv 里挑出输入文件：跳过选项本身与 `-o` 的取值，`--` 之后是程序参数。
 /// `lumen fmt`：默认原地重写，--check 只报需要改的文件
 fn do_fmt(inputs: &[String], argv: &[String]) -> ExitCode {

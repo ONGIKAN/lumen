@@ -54,6 +54,16 @@ pub enum Kw {
 }
 
 impl Kw {
+    /// 全部关键字。LSP 补全名单从这里生成，不在别处手抄第二份。
+    pub const fn all() -> &'static [Kw] {
+        use Kw::*;
+        &[
+            Local, Function, End, If, Then, Elseif, Else, While, Do, For, In, Parfor, Spawn,
+            Return, Break, Continue, Extern, Type, Struct, True, False, And, Or, Not, Void,
+            Int, Float, Bool, StringT, Map, Chan, Future, Shared, Fn, Import, Module, Export,
+        ]
+    }
+
     pub fn from_str(s: &str) -> Option<Kw> {
         use Kw::*;
         Some(match s {
@@ -169,6 +179,8 @@ pub enum Sym {
     Star,
     Slash,
     Percent,
+    /// 错误传播后缀 `?`
+    Question,
 }
 
 impl Sym {
@@ -200,6 +212,7 @@ impl Sym {
             Star => "*",
             Slash => "/",
             Percent => "%",
+            Question => "?",
         }
     }
 }

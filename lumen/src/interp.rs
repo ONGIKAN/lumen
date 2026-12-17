@@ -14,6 +14,8 @@ use std::rc::Rc;
 #[derive(Debug)]
 pub struct RtError {
     pub msg: String,
+    /// 非空表示 `?` 短路：携带按当前函数返回类型构造的零值，调用方应提前返回它
+    pub short: Option<Value>,
 }
 
 impl fmt::Display for RtError {
@@ -44,7 +46,7 @@ fn val_kind(v: &Value) -> &'static str {
 }
 
 macro_rules! rterr {
-    ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*) }) };
+    ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None }) };
 }
 
 enum Flow {
@@ -68,6 +70,8 @@ pub struct Interp<'a> {
     args: Vec<String>,
     /// 可恢复错误的槽（set_error / last_error / clear_error / has_error）
     errbuf: String,
+    /// 当前函数的返回类型：`?` 短路时按它构造零值
+    ret_ty: Type,
     depth: usize,
     out: Rc<RefCell<Vec<u8>>>,
     /// true 时输出进 captured 而不是 stdout（供测试做黄金对比）
@@ -146,6 +150,7 @@ impl<'a> Interp<'a> {
             }],
             args,
             errbuf: String::new(),
+            ret_ty: Type::Void,
             depth: 0,
             jit: crate::jit::build(prog),
             jit_skip: std::collections::HashSet::new(),
@@ -257,11 +262,14 @@ impl<'a> Interp<'a> {
             };
             self.declare(&p.name, v);
         }
+        let saved_ret = self.ret_ty.clone();
+        self.ret_ty = f.ret.clone();
         let flow = self.exec_block(&f.body);
+        self.ret_ty = saved_ret;
         self.scope.pop();
         self.depth -= 1;
-        match flow? {
-            Flow::Return(v) => {
+        match flow {
+            Ok(Flow::Return(v)) => {
                 let v = if matches!(v, Value::Struct(_)) {
                     v.deep_copy()
                 } else {
@@ -269,7 +277,15 @@ impl<'a> Interp<'a> {
                 };
                 Ok(v)
             }
-            _ => Ok(Value::Void),
+            Ok(_) => Ok(Value::Void),
+            // `?` 短路：携带零值提前返回，错误槽保持原样不清空
+            Err(e) => {
+                if let Some(v) = e.short {
+                    Ok(v)
+                } else {
+                    Err(e)
+                }
+            }
         }
     }
 
@@ -419,11 +435,14 @@ impl<'a> Interp<'a> {
             };
             self.declare(&p.name, v);
         }
+        let saved_ret = self.ret_ty.clone();
+        self.ret_ty = cv.ret.clone();
         let flow = self.exec_block(&cv.body);
+        self.ret_ty = saved_ret;
         self.scope.pop();
         self.depth -= 1;
-        match flow? {
-            Flow::Return(v) => {
+        match flow {
+            Ok(Flow::Return(v)) => {
                 let v = if matches!(v, Value::Struct(_)) {
                     v.deep_copy()
                 } else {
@@ -431,7 +450,14 @@ impl<'a> Interp<'a> {
                 };
                 Ok(v)
             }
-            _ => Ok(Value::Void),
+            Ok(_) => Ok(Value::Void),
+            Err(e) => {
+                if let Some(v) = e.short {
+                    Ok(v)
+                } else {
+                    Err(e)
+                }
+            }
         }
     }
 
@@ -1022,6 +1048,18 @@ impl<'a> Interp<'a> {
                     v: RefCell::new(v),
                 })))
             }
+            Exp::Question(x, _) => {
+                // 先求值内层（调用可能写错误槽）；槽里有值就按当前返回类型零值短路返回
+                let v = self.eval(x)?;
+                if !self.errbuf.is_empty() {
+                    let z = Value::zero_of(&self.ret_ty, &self.structs);
+                    return Err(RtError {
+                        msg: String::new(),
+                        short: Some(z),
+                    });
+                }
+                Ok(v)
+            }
         }
     }
 
@@ -1310,6 +1348,7 @@ fn arg<'v>(args: &'v [Value], i: usize) -> RResult<&'v Value> {
         Some(v) => Ok(v),
         None => Err(RtError {
             msg: format!("内建函数缺少第 {} 个参数", i + 1),
+            short: None,
         }),
     }
 }
@@ -1351,6 +1390,7 @@ impl Value {
             Value::Float(f) => Ok(*f as i64),
             other => Err(RtError {
                 msg: format!("期望 int，实际 {}", other),
+                short: None,
             }),
         }
     }
@@ -1364,6 +1404,7 @@ fn value_to_key(v: &Value) -> RResult<Key> {
         Value::Str(s) => Ok(Key::Str((**s).clone())),
         other => Err(RtError {
             msg: format!("不能作为映射键的类型：{}", other),
+            short: None,
         }),
     }
 }
@@ -1427,6 +1468,7 @@ fn arith(op: BinOp, l: Value, r: Value) -> RResult<Value> {
                     if b == 0 {
                         return Err(RtError {
                             msg: "整数除以零".into(),
+                            short: None,
                         });
                     }
                     a.wrapping_div(b)
@@ -1435,6 +1477,7 @@ fn arith(op: BinOp, l: Value, r: Value) -> RResult<Value> {
                     if b == 0 {
                         return Err(RtError {
                             msg: "整数取模零".into(),
+                            short: None,
                         });
                     }
                     a.wrapping_rem(b)
@@ -1463,6 +1506,7 @@ fn num_as_f64(v: &Value) -> RResult<f64> {
         Value::Float(f) => Ok(*f),
         other => Err(RtError {
             msg: format!("期望数值，实际 {}", other),
+            short: None,
         }),
     }
 }

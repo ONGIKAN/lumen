@@ -1,0 +1,31 @@
+23
+true
+false
+hello, 中文 world
+19
+true
+false
+true
+false
+true
+false
+6
+-1
+el
+9
+文abc
+4
+[a]
+[b]
+[]
+[c]
+a-b--c
+ababab
+
+-42
+12
+0
+to_int err: to_int: 不是合法整数
+2026
+ABC 中文 XYZ
+abc 中文 xyz

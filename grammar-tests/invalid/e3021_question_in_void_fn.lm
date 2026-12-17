@@ -1,0 +1,13 @@
+-- expect: reject(E3021)
+-- covers: 过程（void 函数）里 `?` 作用于非 void 表达式
+function f(): int
+  return 1
+end
+
+function proc()
+  local x = f()?;
+end
+
+function main(): int
+  return 0
+end

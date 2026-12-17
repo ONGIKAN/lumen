@@ -1,0 +1,42 @@
+-- std/examples/math_demo.lm —— std/math.lm 功能与边界演示
+import "../math.lm"
+
+function main(): int
+  print(abs_int(-42));
+  print(abs_int(42));
+  print(abs_float(-3.5));
+  print(min_int(7, 3));
+  print(max_int(7, 3));
+  print(clamp_int(15, 0, 10));
+  print(clamp_int(-5, 0, 10));
+  print(clamp_int(5, 0, 10));
+  print(gcd(12, 18));
+  print(gcd(-12, -18));
+  print(lcm(4, 6));
+  print(pow_int(2, 10));
+  print(pow_int(3, 0));
+  print(isqrt(100));
+  print(isqrt(99));
+  print(isqrt(0));
+  print(is_prime(2));
+  print(is_prime(97));
+  print(is_prime(91));
+  print(is_prime(1));
+
+  -- 边界：负指数（错误槽）
+  local pe = pow_int(2, -3);
+  print(pe);
+  if has_error() == 1 then
+    print("pow err: " .. last_error());
+    clear_error()
+  end;
+
+  -- 边界：负平方根（错误槽）
+  local sq = isqrt(-4);
+  print(sq);
+  if has_error() == 1 then
+    print("isqrt err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

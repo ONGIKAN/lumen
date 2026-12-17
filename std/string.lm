@@ -1,0 +1,212 @@
+-- std/string.lm —— 字符串按字节处理的工具函数
+-- 重要边界：所有下标、长度、区间都是【字节】，不是 Unicode 字符；
+-- 多字节字符（如中文 UTF-8 序列）被当作原始字节透传，本模块不提供按字符切割、
+-- 也不做 UTF-8 边界检测。例如 "中文abc" 的字节长度是 9。
+
+module str
+  -- 私有：判断字节是否为 ASCII 空白（空格 / tab / CR / LF）
+  function is_ws(c: int): bool
+    if c == 32 or c == 9 or c == 13 or c == 10 then
+      return true
+    end;
+    return false
+  end
+
+  function is_digit(c: int): bool
+    return c >= 48 and c <= 57
+  end
+
+  -- 私有：按字节区间 [lo, hi) 取子串（逐字节重建，不调用内建 substr，避免同名遮蔽）
+  function bytes_substr(s: string, lo: int, hi: int): string
+    local out = "";
+    local i = lo;
+    while i < hi do
+      out = out .. chr(char_at(s, i));
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 字节长度（与 #s 等价）
+  export function len(s: string): int
+    return #s
+  end
+
+  export function is_empty(s: string): bool
+    return #s == 0
+  end
+
+  -- 去掉首尾 ASCII 空白（空格 / tab / CR / LF）；字符串中间的空白保留。
+  export function trim(s: string): string
+    local n = #s;
+    local lo = 0;
+    local hi = n;
+    while lo < n and is_ws(char_at(s, lo)) do
+      lo = lo + 1
+    end;
+    while hi > lo and is_ws(char_at(s, hi - 1)) do
+      hi = hi - 1
+    end;
+    return bytes_substr(s, lo, hi)
+  end
+
+  export function starts_with(s: string, prefix: string): bool
+    local p = #prefix;
+    if p > #s then
+      return false
+    end;
+    return bytes_substr(s, 0, p) == prefix
+  end
+
+  export function ends_with(s: string, suffix: string): bool
+    local q = #suffix;
+    local n = #s;
+    if q > n then
+      return false
+    end;
+    return bytes_substr(s, n - q, n) == suffix
+  end
+
+  export function contains(s: string, sub: string): bool
+    return find(s, sub) != -1
+  end
+
+  -- 子串首字节下标；找不到返回 -1。
+  export function index_of(s: string, sub: string): int
+    return find(s, sub)
+  end
+
+  -- 按字节区间 [lo, hi) 取子串；越界或区间非法（lo < 0 / hi > 长度 / lo > hi）
+  -- 时写错误槽并返回空串。
+  export function substr(s: string, lo: int, hi: int): string
+    local n = #s;
+    if lo < 0 or hi > n or lo > hi then
+      set_error("substr: 字节区间越界");
+      return ""
+    end;
+    return bytes_substr(s, lo, hi)
+  end
+
+  -- 按单字节分隔符切分；空字段保留（"a,,b" → ["a", "", "b"]）。
+  -- delim 不是单字节时写错误槽，返回空数组。
+  export function split(s: string, delim: string): string[]
+    local out: string[] = [];
+    if #delim != 1 then
+      set_error("split: 分隔符必须是单字节");
+      return out
+    end;
+    local d = char_at(delim, 0);
+    local n = #s;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(s, i) == d then
+        push(out, bytes_substr(s, start, i));
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    push(out, bytes_substr(s, start, n));
+    return out
+  end
+
+  -- 用 delim 把数组拼成字符串；空数组返回空串；数组只有一个元素时直接返回该元素。
+  export function join(parts: string[], delim: string): string
+    local out = "";
+    local k = #parts;
+    local i = 0;
+    while i < k do
+      if i > 0 then
+        out = out .. delim
+      end;
+      out = out .. parts[i];
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 把 s 重复 n 次；负数或超过上限（1048576 次）写错误槽返回空串，防止内存打爆。
+  -- n == 0 或 s 为空串时返回空串。
+  export function repeat(s: string, n: int): string
+    local MAX = 1048576;
+    if n < 0 or n > MAX then
+      set_error("repeat: 次数非法或超过上限");
+      return ""
+    end;
+    if n == 0 or #s == 0 then
+      return ""
+    end;
+    local out = "";
+    local i = 0;
+    while i < n do
+      out = out .. s;
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 解析十进制整数；允许前导负号与首尾空白；
+  -- 失败（空串、无数字、夹杂非数字）写错误槽返回 0。
+  export function to_int(s: string): int
+    local n = #s;
+    local i = 0;
+    while i < n and is_ws(char_at(s, i)) do
+      i = i + 1
+    end;
+    if i < n and char_at(s, i) == 45 then
+      i = i + 1
+    end;
+    local digits = 0;
+    local j = i;
+    while j < n and is_digit(char_at(s, j)) do
+      digits = digits + 1;
+      j = j + 1
+    end;
+    while j < n and is_ws(char_at(s, j)) do
+      j = j + 1
+    end;
+    if digits == 0 or j != n then
+      set_error("to_int: 不是合法整数");
+      return 0
+    end;
+    local v = parse_int(s);
+    return v
+  end
+
+  -- 整数转十进制字符串
+  export function from_int(v: int): string
+    return to_string(v)
+  end
+
+  -- 只把 ASCII 小写字母转大写；其余字节（含多字节字符的首 / 尾字节）原样透传，不乱转。
+  export function to_upper_ascii(s: string): string
+    local out = "";
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local c = char_at(s, i);
+      if c >= 97 and c <= 122 then
+        c = c - 32
+      end;
+      out = out .. chr(c);
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 只把 ASCII 大写字母转小写；其余字节原样透传。
+  export function to_lower_ascii(s: string): string
+    local out = "";
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local c = char_at(s, i);
+      if c >= 65 and c <= 90 then
+        c = c + 32
+      end;
+      out = out .. chr(c);
+      i = i + 1
+    end;
+    return out
+  end
+end

@@ -1,0 +1,40 @@
+-- std/examples/list_demo.lm —— std/list.lm 功能与边界演示
+import "../list.lm"
+
+function main(): int
+  local a: int[] = [5, 3, 9, 1, 7, 2, 8];
+  print(sum_int(a));
+  print(max_of_int(a));
+  print(min_of_int(a));
+  print(index_of_int(a, 7));
+  print(index_of_int(a, 99));
+  print(contains_int(a, 3));
+  print(contains_int(a, 99));
+
+  local b: int[] = [1, 2, 3, 4];
+  reverse_int(b);
+  for v in b do
+    print(v)
+  end;
+
+  sort_int(a);
+  for v in a do
+    print(v)
+  end;
+
+  local f: float[] = [1.5, 2.5, 3.0];
+  print(sum_float(f));
+
+  local strs: string[] = ["alpha", "beta", "gamma"];
+  print(contains_string(strs, "beta"));
+  print(contains_string(strs, "omega"));
+  print(join_lines(strs));
+
+  local empty: int[] = [];
+  print(max_of_int(empty));
+  if has_error() == 1 then
+    print("max err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

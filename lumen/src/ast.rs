@@ -303,6 +303,10 @@ pub enum Exp {
     },
     ChanCtor(Type, Box<Exp>),
     SharedCtor(Type, Box<Exp>),
+    /// `inner?`：求值内层表达式；若此时错误槽有值，按当前函数返回类型的
+    /// 零值提前返回（错误槽保持不清空）；无错时取值就是内层值。
+    /// 第二个字段为 `?` 所在源码位置，供检查器报错定位。
+    Question(Box<Exp>, crate::token::Pos),
 }
 // ---------- 闭包的自由变量分析 ----------
 // 只做"保守的候选集"：给出闭包体内引用到、且不是形参/体内局部声明的名字。
@@ -459,6 +463,7 @@ fn exp_names(
             }
         }
         Exp::Closure { body: cb, .. } => collect_names(cb, locals, out, seen),
+        Exp::Question(x, _) => exp_names(x, locals, out, seen),
         Exp::Int(_) | Exp::Float(_) | Exp::Str(_) | Exp::Bool(_) | Exp::ChanCtor(..) => {}
     }
 }

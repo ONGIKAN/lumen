@@ -11,6 +11,7 @@ pub mod jit_rt;
 pub mod lexer;
 pub mod loader;
 pub mod lsp;
+pub mod lsp_index;
 pub mod names;
 pub mod parser;
 pub mod rt;
