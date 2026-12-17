@@ -1,5 +1,11 @@
 # Lumen v0.3.1
 
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
+[![Version](https://img.shields.io/badge/version-v0.3.1-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
+
+**官网：<https://ongikan.github.io/lumen/>**（性能互动图表、逐内核对照表、源码地图都在里面）
+
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
 这个版本的重点不是语言本身好看，而是**能不能建大型项目**——P0 到 P6 六个阶段全部落地。
@@ -73,7 +79,13 @@ bench/            基准（BENCH.md 是数据说明）
 docs/             使用手册、路线图与实施记录
 demo/             lumen.toml 演示工程
 verify.sh         一键验收
+index.html        官网（单文件，字体在 assets/fonts/misans/ 自托管）
 ```
+
+## 开源协议
+
+Apache License 2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。官网自托管的 MiSans 字体来自
+[`misans`](https://www.npmjs.com/package/misans)（同样 Apache-2.0）。
 
 ## 验收
 
