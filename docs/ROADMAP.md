@@ -353,6 +353,18 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 - **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
 - **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
 
+## v0.8.0 · Wave-5（2026-12-19，当日第二轮）
+
+三个代码工作包（S12 / S19 / S14+S16）+ 工程闸门（S18）+ 官网站内搜索并行，Rust 程序员当日 3 名（理由：S15 `time()` 与 S3c 都必须动 `builtins.rs` / `jit.rs`，与 S12 抢同一批文件；真正文件互不重叠的只剩 S12、LSP hover、运行时语义回归三个包）。刻薄项目经理逐包在干净基线 `a4ce05d` 上复跑，五包通过；合并后总管修掉审查发现的预存在缺陷。审查原文 `dev/reviews/2026-12-19-wave5.md`，派单与收工记录 `dev/waves/2026-12-19-wave5.md`。
+
+- **S12 内建名单真正的单一来源**：`BuiltinSig` 增 `c_name`，`codegen::builtin_c_name` 与 `jit::BUILTIN_NAMES` 两张 27 条手抄表删除；`builtins_table` 增加「每个 `c_name` 在 `rt.rs` 真有定义」的断言，并实测改错一条会判红。
+- **S19 LSP hover**：`hoverProvider: true`；变量 / 形参 / 函数 / 内建 / 结构体类型 / 结构体字段六类符号，空白处 `null`；复用 `LineMap` 的 UTF-16 换算；`lumen/tests/lsp_hover.rs` 8 用例。
+- **S14 结构体数组写回回归**：`lumen/tests/struct_array.rs` 覆盖 8 种形状（元素字段赋值、整元素重赋值、传参共享缓冲、嵌套结构体数组、`for..in`、扩容后写回、空字面量起步、结构体字段里的空数组），三档逐字节比对。
+- **S20 `--legacy` 结构体数组段错误（本轮发现并修复）**：紧凑 SARR 登记改为只在 `fast` 后端生效，legacy 退回通用装箱数组；`local a: Point[] = []; push(a, …)` 从 exit 139 变为三档一致。
+- **S16 错误文案三档统一**：`read_file_ok` / `write_file_ok` 的 `last_error()` 去掉解释档的 `(os error N)` 尾缀，与 C 侧 `strerror` 逐字节一致；`lumen/tests/fs_error_text.rs` 锁死。
+- **S18 `package.sh` 闸门**：平台 / 离线 / 缺 `gh` / 工作树脏 / 标签不一致各有专用诊断与退出码，`--force-platform` 显式覆盖并告警。
+- **官网与 README**：纯前端站内搜索（DOM 现算索引、`/` 聚焦、键盘导航、焦点回填）、skip-link 与 `aria-current`；README 章节顺序对齐官网导航。
+
 ## v0.7.0 · Wave-4（2026-12-19）
 
 三个代码工作包（S11 / S7 / S3b）+ 系统优化（S13）+ 官网收口并行，Rust 程序员当日 3 名（理由：S11 一次占住 `rt.rs`/`interp.rs`/`checker.rs`/`codegen.rs`/`builtins.rs`/`selfhost` 六处，把 S4/S12/S14/S15 全挡住，真正互不重叠的只剩三个包）。刻薄项目经理逐包在干净基线复跑，无打回项。审查原文 `dev/reviews/2026-12-19-wave4.md`，派单与收工记录 `dev/waves/2026-12-19.md`。

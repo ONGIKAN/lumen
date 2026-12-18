@@ -23,6 +23,7 @@
 |---|---|---|---|
 | 2026-12-18 | v0.6.0 | **5** | S1/S2/S5/S8/S3 五个包文件互不重叠 |
 | 2026-12-19 | v0.7.0 | **3** | S11 一次占住 `rt.rs`/`interp.rs`/`checker.rs`/`codegen.rs`/`builtins.rs`/`selfhost`，把 S4/S12/S14/S15 全挡住；真正互不重叠的只剩 S11（运行时+编译器）、S7（`lsp.rs`）、S3b（`jit.rs`/`jit_rt.rs`）三个包 |
+| 2026-12-19（第二轮） | v0.8.0 | **3** | S15 与 S3c 都必须动 `builtins.rs`/`jit.rs`，与排第一的 S12 抢同一批文件；文件互不重叠的只剩 S12（`builtins.rs`/`codegen.rs`/`jit.rs`）、S19（`lsp.rs`）、S14+S16（`interp.rs`）三个包。硬拆第 4 个只能拆出抢文件的活，故仍开 3 名——理由与第一轮不同，不是沿用 |
 
 ## 一轮（Wave）的固定流程
 
@@ -52,6 +53,8 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 - **补丁必须排除作者报告**（`git add -A -- . ':(exclude).work-report-*'`），报告只留在 worktree 里，不许进仓库根目录
 - 任何"实测数据"必须来自本轮真跑，禁止编造；跑不出来就写"未测"
 - 结构体字段顺序是 ABI：只能在末尾追加字段
+- **加/改内建只改 `lumen/src/builtins.rs` 一张表**（含 `c_name` 里的 C 符号名）；`codegen.rs` / `jit.rs` 不许再出现第二份内建名单，`tests/builtins_table.rs` 会核对每个 C 符号在 `rt.rs` 真有定义
+- **紧凑结构体数组（SARR 槽位布局）只在 `fast`（默认多段）后端成立**：`--legacy` 的 `P[]` 声明是通用装箱 `T_ARR`，`gen_func` 里不许给 legacy 登记 sarr 候选，否则 `push` 会在 `T_ARR` 上错解 `u.sa`（v0.8.0 已修过的那次 SIGSEGV 就是它）
 
 ## 关于"不停"
 

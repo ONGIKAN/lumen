@@ -49,6 +49,19 @@ macro_rules! rterr {
     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None }) };
 }
 
+/// 取 `io::Error` 的原因文案，去掉 Rust Display 自带的 ` (os error N)` 尾缀，
+/// 与 C 侧 `strerror(errno)` 逐字节对齐（非致命文件内建的错误槽文案三档一致）。
+fn fs_io_reason(e: &std::io::Error) -> String {
+    let msg = e.to_string();
+    if let Some(os) = e.raw_os_error() {
+        let suffix = format!(" (os error {})", os);
+        if let Some(rest) = msg.strip_suffix(&suffix) {
+            return rest.to_string();
+        }
+    }
+    msg
+}
+
 enum Flow {
     Normal,
     Break,
@@ -1301,7 +1314,7 @@ impl<'a> Interp<'a> {
                 match std::fs::read(&path) {
                     Ok(d) => Ok(Value::str(d)),
                     Err(e) => {
-                        self.errbuf = format!("read_file_ok: {path}: {e}");
+                        self.errbuf = format!("read_file_ok: {path}: {}", fs_io_reason(&e));
                         Ok(Value::str(Vec::new()))
                     }
                 }
@@ -1313,7 +1326,7 @@ impl<'a> Interp<'a> {
                 match std::fs::write(&path, &data) {
                     Ok(_) => Ok(Value::Bool(true)),
                     Err(e) => {
-                        self.errbuf = format!("write_file_ok: {path}: {e}");
+                        self.errbuf = format!("write_file_ok: {path}: {}", fs_io_reason(&e));
                         Ok(Value::Bool(false))
                     }
                 }

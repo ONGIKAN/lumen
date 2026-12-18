@@ -728,7 +728,14 @@ impl<'a> Cg<'a> {
         collect_mutated_block(&f.body, &mut self.mutated);
         let mut sar = std::collections::HashSet::new();
         let mut sty = HashMap::new();
-        collect_sarr_candidates(&f.body, &self.structs, &mut sar, &mut sty);
+        // 紧凑结构体数组（SARR 槽位布局）只在 fast 后端成立：legacy 单 TU 的
+        // `P[]` 声明走 `zero_of(Type::Array(_))` → 通用装箱 `T_ARR`，若这里还把
+        // 它登记成 sarr，push 就会路由到 `lm_sarr_push_slot` 并在 `T_ARR` 上错解
+        // `u.sa`（v0.8.0 前 `local a: Point[] = []; push(a, ...)` 段错误的根因）。
+        // 所以 legacy 一律不登记 sarr，全部退回通用装箱数组路径。
+        if self.fast {
+            collect_sarr_candidates(&f.body, &self.structs, &mut sar, &mut sty);
+        }
         self.sarrs = sar;
         self.sarr_ty = sty;
         self.strefs.clear();
@@ -2695,7 +2702,8 @@ impl<'a> Cg<'a> {
             }
             // 内建：仅当没有同名用户定义时才生成内建调用
             if !declared {
-                if let Some(cname) = builtin_c_name(n) {
+                if let Some(sig) = crate::builtins::find(n) {
+                    let cname = sig.c_name;
                     if n == "print" {
                         let mut vals = Vec::new();
                         for a in args {
@@ -2769,39 +2777,6 @@ impl<'a> Cg<'a> {
         }
         "Vvoid()".to_string()
     }
-}
-
-fn builtin_c_name(n: &str) -> Option<&'static str> {
-    Some(match n {
-        "print" => "lm_print",
-        "to_string" => "lm_to_string",
-        "len" => "lm_len",
-        "push" => "lm_push",
-        "substr" => "lm_substr",
-        "find" => "lm_find",
-        "char_at" => "lm_char_at",
-        "ord" => "lm_ord",
-        "chr" => "lm_chr",
-        "parse_int" => "lm_parse_int",
-        "parse_float" => "lm_parse_float",
-        "error" => "lm_error",
-        "read_file" => "lm_read_file",
-        "write_file" => "lm_write_file",
-        "read_file_ok" => "lm_read_file_ok",
-        "write_file_ok" => "lm_write_file_ok",
-        "file_exists" => "lm_file_exists",
-        "run" => "lm_run",
-        "exec" => "lm_exec",
-        "get_args" => "lm_get_args",
-        "env" => "lm_env",
-        "exit" => "lm_exit",
-        "cpu_count" => "lm_cpu_count",
-        "set_error" => "lm_set_error",
-        "last_error" => "lm_last_error",
-        "clear_error" => "lm_clear_error",
-        "has_error" => "lm_has_error",
-        _ => return None,
-    })
 }
 
 /// 字节串 → C 字符串字面量（八进制转义，避免 \x 贪婪）

@@ -5,11 +5,14 @@
 //!   认得出（不报「未定义的名字 / 未知内建函数」）；
 //! - 反向：从 checker.rs / interp.rs 源码里枚举被引用过的候选标识符，凡是
 //!   checker 或解释器认得出、却没进表的，测试失败（不手抄第二份名单）；
-//! - 表内完整性：名字非空、唯一、字典序稳定，元数与参数个数自洽。
+//! - 表内完整性：名字非空、唯一、字典序稳定，元数与参数个数自洽；
+//! - C 符号一致性：每条登记的 `c_name` 非空、唯一、`lm_` 前缀，且能在
+//!   `src/rt.rs` 里找到同名 C 函数定义（允许 `static` / `static inline` 前缀）。
 //!
 //! 判红场景：有人往 `builtins::BUILTINS` 加了一个名字却没在 `call_builtin` /
 //! `check_builtin` 补实现 → 正向用例在解释器侧报「未知内建函数」而失败；
-//! 反过来，实现了却没进表 → 反向枚举命中而失败。
+//! 反过来，实现了却没进表 → 反向枚举命中而失败；只在表里登记 `c_name` 却
+//! 没在 `rt.rs` 落地对应 C 函数 → 一致性测试判红。
 
 use lumen::builtins::{BuiltinSig, BuiltinTy, BUILTINS};
 
@@ -90,6 +93,63 @@ fn table_entries_well_formed() {
     let mut by_name: Vec<&str> = BUILTINS.iter().map(|s| s.name).collect();
     by_name.sort();
     assert_eq!(by_name, names, "表内名字未按字典序排列");
+}
+
+/// C 符号名：非空、唯一、`lm_` 前缀，且每个 `c_name` 都能在 `src/rt.rs`
+/// 源码里找到同名 C 函数定义（原型声明 `static lm_val f(v);` 不算定义；
+/// `static inline` / `static` 前缀都允许）。
+#[test]
+fn c_names_well_formed_and_implemented_in_rt() {
+    let rt = include_str!("../src/rt.rs");
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for sig in BUILTINS {
+        let cn = sig.c_name;
+        assert!(!cn.is_empty(), "内建 {} 缺 C 符号名", sig.name);
+        assert!(
+            cn.starts_with("lm_"),
+            "内建 {} 的 C 符号名 {} 不以 lm_ 开头",
+            sig.name,
+            cn
+        );
+        assert!(seen.insert(cn), "C 符号名 {} 重复登记", cn);
+        assert!(
+            has_c_function_definition(rt, cn),
+            "内建 {} 的 C 符号名 {} 在 rt.rs 里找不到函数定义",
+            sig.name,
+            cn
+        );
+    }
+}
+
+/// 在 `rt.rs` 源码文本里判断是否存在 `name(...) { ... }` 形态的 C 函数定义。
+///
+/// 判定口径：名字后参数表闭合的 `)` 之后，先出现 `{`（函数体）而不是 `;`
+///（原型声明 / 调用语句）。一行内联定义 `{ ... }` 同样算定义；跨多行的函数
+/// 体其左花括号与签名同行。
+fn has_c_function_definition(rt: &str, name: &str) -> bool {
+    let needle = format!("{name}(");
+    for line in rt.lines() {
+        let Some(pos) = line.find(&needle) else {
+            continue;
+        };
+        let after_open = &line[pos + needle.len()..];
+        let Some(close) = after_open.find(')') else {
+            continue;
+        };
+        let after = &after_open[close + 1..];
+        let semi = after.find(';');
+        let brace = after.find('{');
+        let is_def = match (semi, brace) {
+            (Some(s), Some(b)) => b < s,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (None, None) => false,
+        };
+        if is_def {
+            return true;
+        }
+    }
+    false
 }
 
 /// 正向：表里每个内建，checker 都必须认得出（不出现 E3002 未定义函数）。

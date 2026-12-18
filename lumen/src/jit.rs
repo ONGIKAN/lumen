@@ -196,36 +196,8 @@ const EXT_OK: &[&str] = &["clock"];
 
 // ---------------------------------------------------------------- 扫描
 
-/// 内建名（与解释器 `is_builtin` 对齐；仅用于自由变量分类，不代表 JIT 支持该内建）
-const BUILTIN_NAMES: &[&str] = &[
-    "print",
-    "to_string",
-    "len",
-    "push",
-    "substr",
-    "find",
-    "char_at",
-    "ord",
-    "chr",
-    "parse_int",
-    "parse_float",
-    "error",
-    "read_file",
-    "write_file",
-    "read_file_ok",
-    "write_file_ok",
-    "file_exists",
-    "run",
-    "exec",
-    "get_args",
-    "env",
-    "exit",
-    "cpu_count",
-    "set_error",
-    "last_error",
-    "clear_error",
-    "has_error",
-];
+/// 内建名名单由 `crate::builtins` 单一来源表派生（仅用于自由变量分类，
+/// 不代表 JIT 支持该内建），不在此手抄第二份。
 
 /// 收集一个闭包作用域内绑定的全部名字：形参、体内局部、以及嵌套闭包的形参/局部。
 /// `free_vars` 是保守候选集，会把嵌套闭包自己的形参/局部也报出来，
@@ -1931,7 +1903,7 @@ pub fn build(prog: &Program) -> Option<Jit> {
             Item::Struct(_) => {}
         }
     }
-    for b in BUILTIN_NAMES {
+    for b in crate::builtins::names() {
         top.insert((*b).to_string());
     }
 

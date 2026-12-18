@@ -2,6 +2,33 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.8.0] - 2026-12-19（Wave-5，当日第二轮）
+
+Wave-5：3 个代码工作包（S12 / S19 / S14+S16）+ 工程闸门（S18）+ 官网站内搜索并行开发，刻薄项目经理在干净基线 `a4ce05d` 上逐包独立复跑（五包全部通过，其中 w5p3 附带一条预存在缺陷的复现证据），总管合并后自己修掉该缺陷并补回归。派单与收工记录见 `dev/waves/2026-12-19-wave5.md`，审查原文见 `dev/reviews/2026-12-19-wave5.md`。
+
+### 新增
+
+- **LSP `textDocument/hover`**：`initialize` 声明 `hoverProvider: true`；变量与形参显示类型，用户函数显示签名（含 `->` 返回类型），内建名显示签名与 `builtins.rs` 的文档，`struct` 类型名显示字段摘要，结构体字段访问显示字段类型。位置换算沿用 `LineMap` 的 UTF-16 口径（中文、emoji 行正确）；非符号位置返回 `{"result": null}`，不 panic、服务继续。新增 `lumen/tests/lsp_hover.rs`（8 个用例，真实 JSON-RPC 管道会话）。
+- **官网站内搜索**：`index.html` 增加纯前端搜索浮层——索引在加载时从 DOM 现算（78 条标题与关键段落），中文子串匹配，`/` 聚焦、↑↓ 选择、Enter 跳转（带 sticky 导航偏移补偿）、Esc 关闭并回填焦点；`role="dialog"`、`aria-expanded`、`aria-current` 与 skip-link 一并补上。零外链、零第三方脚本、零网络请求。
+- **`scripts/package.sh` 真闸门**：非 Linux / 非 `x86_64` 默认拒绝（打印实际 `uname` 值，`--force-platform` 可显式覆盖并告警）；缺 `gh` 或离线时专用报错（exit 5）；`--tag` 校验标签存在且与 HEAD 一致、工作树干净，不一致分别 exit 4 / exit 6。所有闸门都有构造式负向实测记录。
+
+### 修复
+
+- **`--legacy` 结构体数组段错误（本轮审查发现的预存在缺陷）**：`local a: Point[] = []; push(a, …)` 在 `--legacy` 下运行时 SIGSEGV（exit 139），解释档与默认 C 后端正常。根因：legacy 把 `P[]` 声明初始化为通用装箱 `T_ARR`，而 `push` 仍被路由到紧凑结构体数组的槽位路径 `lm_sarr_push_slot`，在 `T_ARR` 值上错解 `u.sa`。修法：紧凑 SARR 布局只在 `fast`（默认多段）后端登记，legacy 一律退回通用装箱数组；`lumen/tests/struct_array.rs` 增加「空字面量起步 + 扩容 + 结构体字段里的空数组」三档回归（共 8 种形状）。
+- **三个非致命文件内建的错误文案三档统一**：解释档此前会带 Rust `io::Error` 的 ` (os error N)` 尾缀，C 侧 `strerror(errno)` 不带。现在统一为 C 侧口径，`read_file_ok` / `write_file_ok` 的 `last_error()` 文本在解释 / 默认 C / `--legacy` 三档逐字节一致；既有 fatal `read_file` / `write_file` 的文案与退出码零变化。新增 `lumen/tests/fs_error_text.rs`。
+
+### 重构
+
+- **内建名单收敛为唯一真源**：`BuiltinSig` 增加 `c_name` 字段，`BUILTINS` 27 条逐条补齐；`codegen::builtin_c_name` 的 27 条 `match` 与 `jit::BUILTIN_NAMES` 的 27 条常量一并删除，改查 `builtins::find` / `builtins::names`。`tests/builtins_table.rs` 新增断言：`c_name` 非空、唯一、以 `lm_` 开头，且每个 C 符号都能在 `rt.rs` 里找到同名定义（扫描源码，原型声明不算）。改错一条 `c_name` 已实测判红。
+
+### 已知限制（本轮新增/仍存在）
+
+- hover 只做词法层推断：`f().x` / `arr[i].x` 的 base 类型、数组与映射字面量的元素类型、闭包嵌套与块级遮蔽的精确类型都不猜；跨文件结构体字段不展开。
+- 紧凑结构体数组布局只在默认后端启用，`--legacy` 一律通用装箱数组（语义一致、更慢）。
+- `package.sh` 的真实联网 `gh release upload` 路径未实测；macOS / Windows 只有静态源码清单，未编译运行；净构建 / 增量构建 / `mm.lm` 峰值 RSS 的实测数字在 3 个并行 cargo 的负载下采集，绝对值不可直接与独占环境对比。
+- 官网站内搜索为纯前端子串匹配，无分词 / 拼音 / 纠错 / 命中高亮；动态渲染的性能榜单元格文本未入索引；未在真实移动浏览器点验。
+- 闭包 JIT 与 `bench/baseline.json` 的遗留项沿用 v0.7.0 记录（死入口剔除、env 回收、嵌套句柄调用、安静机器 A/B 重录）。
+
 ## [0.7.0] - 2026-12-19
 
 Wave-4 三个代码工作包 + 系统健康 + 官网收口并行开发，刻薄项目经理在干净基线上逐包复跑（P1/P2/P5 通过，P3 闭环条件通过，P4 有条件通过，无打回项）。派单与收工记录见 `dev/waves/2026-12-19.md`，审查原文见 `dev/reviews/2026-12-19-wave4.md`。

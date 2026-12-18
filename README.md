@@ -1,7 +1,7 @@
-# Lumen v0.7.0
+# Lumen v0.8.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.7.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.8.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -42,17 +42,18 @@ cd ../demo
 ./demo
 ```
 
-## v0.5.0 新增了什么
+## v0.8.0 新增了什么
 
 | 能力 | 试一下 |
 |---|---|
-| 用户定义可遮蔽内建函数（两档口径统一，`std/string.lm` 的 `len`/`substr` 因此一致） | 自定义 `function substr(...)` 后 `run` / `build` 两档输出一致 |
-| 标准库第二批：`std/map.lm`（string→int 哈希表）、`std/set.lm`、`std/json.lm` | `std/examples/map_demo.lm`、`set_demo.lm`、`json_demo.lm` |
-| `lumen lsp` 重命名与范围格式化 | LSP 客户端里 `F2` 改名、选中几行格式化 |
-| `lumen.toml` 的 `[deps]` 路径依赖 + 落盘增量 manifest | 工程里写 `[deps]` / 看 `.lumen-build/<out>/manifest.json` |
-| 性能护栏 `bench/guard.sh`（超阈值 exit 1） | `./bench/guard.sh`、`./bench/guard.sh --update` |
+| `lumen lsp` 支持 `textDocument/hover`：变量 / 形参显示类型，函数显示签名与返回类型，内建显示文档，结构体类型显示字段摘要，`p.x` 这样的字段访问显示字段类型；空白处返回 `null` | LSP 客户端里悬停 `builtins.rs` 里的任何一个内建名或自己写的结构体字段 |
+| 内建名单**真正**只剩一张表：`BuiltinSig` 带上 C 符号名，`codegen` 与 `jit` 不再各手抄一份 27 条名单，`builtins_table` 还会核对每个 C 符号在 `rt.rs` 里真有定义 | `grep -rn "BUILTIN_NAMES\|builtin_c_name" lumen/src`，再跑 `cargo test builtins_table` |
+| 修掉 `--legacy` 结构体数组的真缺陷：`local a: Point[] = []; push(a, …)` 之前运行时 SIGSEGV（退出码 139），现在三档一致；compact 结构体数组布局只留给 `--legacy` 之外的默认后端 | `lumen/tests/struct_array.rs`（8 种形状，含空字面量起步与结构体字段里的空数组） |
+| 三个非致命文件内建的错误文案三档逐字节一致（去掉解释档的 `(os error N)` 尾缀），`last_error()` 拿去日志不再因后端不同而变 | `lumen/tests/fs_error_text.rs` |
+| `scripts/package.sh` 有真闸门：非 Linux / 非 x86_64 / 无网 / 缺 `gh` / 工作树脏 / `--tag` 与 HEAD 不一致，各自专用诊断并退出非 0，不静默跳过 | `bash scripts/package.sh --help`，再试试 `--tag v9.9.9` |
+| 官网站内搜索（纯前端、零外链、`/` 聚焦、↑↓ 选择、Enter 跳转、Esc 关闭）+ skip-link / `aria-current` 无障碍收口 | 打开官网按 `/` 搜「自举」 |
 
-验收基线：`cargo test` 全绿（83 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
+验收基线：`cargo test` 全绿（121 项）、自举固定点成立、`verify.sh` 21/21、对拍 55 个零问题、护栏九内核不超阈值。
 
 ## v0.7.0 新增了什么
 
@@ -80,6 +81,18 @@ cd ../demo
 | 全量验收接入性能护栏（`SKIP_GUARD=1` 可跳过但会明写跳过） | `./dev/verify-all.sh` |
 
 验收基线：`cargo test` 全绿（98 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
+
+## v0.5.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| 用户定义可遮蔽内建函数（两档口径统一，`std/string.lm` 的 `len`/`substr` 因此一致） | 自定义 `function substr(...)` 后 `run` / `build` 两档输出一致 |
+| 标准库第二批：`std/map.lm`（string→int 哈希表）、`std/set.lm`、`std/json.lm` | `std/examples/map_demo.lm`、`set_demo.lm`、`json_demo.lm` |
+| `lumen lsp` 重命名与范围格式化 | LSP 客户端里 `F2` 改名、选中几行格式化 |
+| `lumen.toml` 的 `[deps]` 路径依赖 + 落盘增量 manifest | 工程里写 `[deps]` / 看 `.lumen-build/<out>/manifest.json` |
+| 性能护栏 `bench/guard.sh`（超阈值 exit 1） | `./bench/guard.sh`、`./bench/guard.sh --update` |
+
+验收基线：`cargo test` 全绿（83 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
 
 ## v0.4.0 新增了什么
 
@@ -134,7 +147,7 @@ lumen/            编译器（Rust）：src/ 是全部实现
   src/lsp.rs      lumen lsp
 selfhost/         用 Lumen 写的编译器 + 自举脚本
 examples/         21 个示例程序（verify.sh 双档比对的对象）
-std/              标准库：math / string / list（第一批）+ map / set / json（第二批，Lumen 自举，见 docs/std.md）
+std/              标准库：math / string / list（第一批）、map / set / json（第二批）、fs / time（第三批，见 docs/std.md）
 grammar-tests/    语法用例：valid 32 / invalid 27
 tests/cases/      编译版端到端用例
 bench/            基准（BENCH.md 数据说明；guard.sh 是带基线的性能护栏，baseline.json 为实测基线）
@@ -143,11 +156,6 @@ demo/             lumen.toml 演示工程
 verify.sh         一键验收
 index.html        官网（单文件，字体在 assets/fonts/misans/ 自托管）
 ```
-
-## 开源协议
-
-Apache License 2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。官网自托管的 MiSans 字体来自
-[`misans`](https://www.npmjs.com/package/misans)（同样 Apache-2.0）。
 
 ## 验收
 
@@ -158,7 +166,7 @@ cd lumen && cargo test      # 单元 + 集成
 FAST=1 ./verify.sh          # 21 个示例双档比对
 ```
 
-本版本实测（2026-12-19，4 核云主机）：cargo test 109 项全绿、自举固定点一致、对拍 55 个零问题、verify 21/21、护栏九内核不超阈值。
+本版本实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自举固定点一致、对拍 55 个零问题、verify 21/21、护栏九内核不超阈值。
 
 ## 已知边界
 
@@ -168,6 +176,12 @@ FAST=1 ./verify.sh          # 21 个示例双档比对
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
 - `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
-- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x` 这类 base 为调用/下标的成员访问、数组与映射字面量的元素类型、闭包嵌套与块级遮蔽的精确类型都不猜，直接写「未知类型」。
+- 紧凑结构体数组（SARR 槽位布局）只在默认 C 后端启用；`--legacy` 单 TU 一律走通用装箱数组，所以同样的结构体数组程序在 `--legacy` 下能跑但更慢——这是 v0.8.0 修掉 `--legacy` 段错误的代价，换来的是两侧语义一致。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。
+
+## 开源协议
+
+Apache License 2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。官网自托管的 MiSans 字体来自
+[`misans`](https://www.npmjs.com/package/misans)（同样 Apache-2.0）。

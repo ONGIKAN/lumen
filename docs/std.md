@@ -199,6 +199,7 @@ type IntSet = struct elems: int[] end
 ### 第三批（`fs` / `time`）已知边界
 
 - **文件 I/O 失败不再 fatal（本轮收口）**：新增非致命内建 `read_file_ok` / `write_file_ok` / `file_exists`——读失败返回 `""`、写失败返回 `false`、存在性判定失败返回 `false`，原因经全局错误槽（`set_error` / `last_error()`）暴露，进程继续运行；`fs.read` / `fs.write` / `fs.append` / `fs.exists` 全部走这一套。保留的旧内建 `read_file` / `write_file` 在打不开 / 写不进时仍走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住；标准库模块已不再调用它们。
+- **非致命内建失败文案三档一致**：`read_file_ok` / `write_file_ok` 把失败原因写进错误槽时，解释档、默认 C 后端、`--legacy` 三档文案逐字节一致；解释档不再拼接 Rust `io::Error` Display 自带的 ` (os error N)` 尾缀，原因与 C 侧 `strerror(errno)` 对齐。`file_exists` 走 `stat(2)`，本身不写错误槽。回归用例见 `lumen/tests/fs_error_text.rs`；结构体数组槽位写回的三档回归用例见 `lumen/tests/struct_array.rs`。
 - **`exists` 不再依赖 shell**：改为 `stat(2)` 判定，路径可含单引号等 shell 元字符，不区分文件 / 目录。
 - **`time` 是 CPU 时钟，不是墙钟**：时间源为 libc `clock()` 的 tick，受调度与 CPU 占用影响；纯解释档（`run_capture`）尚未接入时钟源，extern `clock` 在该档被明确拒绝，计时用例仅在 JIT / C 原生后端可运行。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。

@@ -98,6 +98,42 @@ button:focus-visible,a:focus-visible,th:focus-visible{outline:2px solid var(--re
 .nav-gh:hover{background:var(--paper-2);border-color:var(--ink);text-decoration:none}
 .burger{display:none;margin-left:auto;background:none;border:1px solid var(--line-2);color:var(--ink);border-radius:8px;padding:5px 9px;font-size:16px;cursor:pointer}
 
+/* ---------- 站内搜索浮层 ---------- */
+.search-btn{
+  display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line-2);
+  color:var(--mute);border-radius:8px;padding:6px 11px;font-size:13.5px;font-family:var(--sans);cursor:pointer;
+}
+.search-btn:hover{color:var(--ink);background:var(--paper-2);border-color:var(--ink)}
+.search-btn .kbd{font-family:var(--mono);font-size:11px;color:var(--mute-2);border:1px solid var(--line);border-radius:5px;padding:0 5px}
+.search-overlay{
+  position:fixed;inset:0;z-index:80;display:flex;justify-content:center;padding:12vh 20px 0;
+  background:rgba(23,18,15,.42);backdrop-filter:blur(3px);
+}
+.search-overlay[hidden]{display:none}
+.search-panel{
+  width:100%;max-width:640px;background:var(--paper);border:1px solid var(--line-2);border-radius:14px;
+  box-shadow:0 30px 60px -20px rgba(23,18,15,.5);overflow:hidden;display:flex;flex-direction:column;max-height:68vh;
+}
+.search-box{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.search-box svg{flex:none;color:var(--mute)}
+.search-input{
+  flex:1;border:0;background:transparent;font-family:var(--sans);font-size:16px;color:var(--ink);
+}
+.search-input::placeholder{color:var(--mute-2)}
+.search-results{list-style:none;margin:0;padding:8px;overflow-y:auto;flex:1}
+.search-item{
+  display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:10px;cursor:pointer;
+}
+.search-item.sel,.search-item:hover{background:var(--red-soft)}
+.search-item .t{font-size:15px;font-weight:600;color:var(--ink)}
+.search-item.sel .t,.search-item:hover .t{color:var(--red-deep)}
+.search-item .s{font-size:12.5px;color:var(--mute)}
+.search-empty{padding:22px 16px;color:var(--mute);font-size:14px;text-align:center;list-style:none}
+.search-hint{padding:10px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--mute-2);display:flex;gap:14px;flex-wrap:wrap}
+.search-hint kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:5px;padding:0 5px;color:var(--ink-2)}
+/* sticky 导航跳转偏移补偿 */
+section{scroll-margin-top:72px}
+
 /* ---------- 首屏 ---------- */
 .hero{
   position:relative;overflow:hidden;
@@ -516,7 +552,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 </style>
 </head>
 <body>
-<a class="skip-link" href="#main">跳到主要内容</a>
+<a class="skip-link" href="#main">跳到正文</a>
 
 <!-- ===== 导航 ===== -->
 <header class="nav">
@@ -526,7 +562,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.7.0</span>
+      <span class="nav-ver">v0.8.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
@@ -535,6 +571,10 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
       <a href="#limits">边界</a>
+      <button class="search-btn" id="searchBtn" type="button" aria-label="打开站内搜索" aria-expanded="false" aria-controls="searchOverlay">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>搜索</span><span class="kbd">/</span>
+      </button>
       <a class="nav-gh" href="https://github.com/ONGIKAN/lumen" target="_blank" rel="noopener">
         <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38l-.01-1.49c-2.23.49-2.7-1.07-2.7-1.07-.36-.93-.89-1.18-.89-1.18-.73-.5.05-.49.05-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.87 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.96 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.03 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.28.82 2.15 0 3.08-1.88 3.76-3.67 3.95.29.25.54.73.54 1.48l-.01 2.2c0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
         <span>GitHub</span>
@@ -548,7 +588,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.7.0 · 自举通过 · Apache-2.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.8.0 · 自举通过 · Apache-2.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -943,6 +983,54 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.8.0 新增 ===== -->
+<section class="sec release" id="v080">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.8.0</span>
+      <h2>把"欠了三个轮次的账"一次还清</h2>
+      <p>同日第二轮：三个代码工作包 + 工程闸门 + 官网站内搜索并行，刻薄项目经理在干净基线上逐包复跑，五包通过；合并后把审查里那条预存在缺陷一并修掉。原文在 <code>dev/waves/2026-12-19-wave5.md</code> 与 <code>dev/reviews/2026-12-19-wave5.md</code>。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">LSP</span>
+        <h4>悬停出类型</h4>
+        <p><code>textDocument/hover</code> 补齐：变量与形参给类型，函数给签名与返回类型，内建给文档，结构体给字段摘要，<code>p.x</code> 给字段类型。位置按 UTF-16 码元换算，中文与 emoji 行不会错位；指到空白处返回 <code>null</code>，服务照常响应。词法层推不出的类型一律写"未知类型"，不猜。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">可维护性</span>
+        <h4>内建名单只剩一张</h4>
+        <p>上一版把 checker / 解释器 / LSP 收敛到一张表，但 <code>codegen</code> 的 27 条 C 符号映射和 <code>jit</code> 的 27 条名字常量还是手抄。这一版把 C 符号名并进 <code>BuiltinSig</code>，两处手抄表删除；测试还会核对每个 C 符号在 <code>rt.rs</code> 里真有定义——改错一条当场判红。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">正确性</span>
+        <h4>那个 <code>--legacy</code> 段错误</h4>
+        <p><code>local a: Point[] = []; push(a, …)</code> 在 <code>--legacy</code> 下直接 SIGSEGV（退出码 139），解释档和默认后端却好好的——审查在复核时把它钉了出来。根因是空字面量被声明成通用装箱数组，而 <code>push</code> 走了紧凑结构体数组的槽位路径。修法是紧凑布局只留给默认后端，legacy 一律退回通用数组。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">运行时</span>
+        <h4>错误文案三档一模一样</h4>
+        <p><code>read_file_ok</code> / <code>write_file_ok</code> 的失败原因此前解释档带 <code>(os error N)</code>、C 侧不带。现在统一成 C 侧口径，<code>last_error()</code> 拿去写日志不会因为换了后端就变形；老的 fatal <code>read_file</code> / <code>write_file</code> 一个字没动。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">闸门</span>
+        <h4>打包不再"看起来成功"</h4>
+        <p><code>package.sh</code> 现在会拒绝非 Linux / 非 x86_64（除非显式 <code>--force-platform</code> 并接受告警）、缺 <code>gh</code> 或没网时专用报错、<code>--tag</code> 与 HEAD 不一致或工作树脏直接失败。每条闸门都有构造式负向实测：exit 3 / 4 / 5 / 6，不静默跳过。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">官网</span>
+        <h4>站内搜索与键盘路径</h4>
+        <p>按 <code>/</code> 打开搜索，索引从页面 DOM 现算（78 条标题与关键段落），中文子串即时过滤，↑↓ 选择、Enter 跳转、Esc 关闭并把焦点还给按钮；跳转目标有 sticky 导航的偏移补偿。纯前端、零外链、零请求；顺带补了 skip-link 与 <code>aria-current</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">验收</span>
+        <h4>这一版跑了什么</h4>
+        <p><code>cargo test</code> 121 项全绿、自举固定点 <code>C1 == C2</code>、<code>verify.sh</code> 21/21 双档、对拍 55 个零问题、九内核护栏全过（25% 门槛未动）。结构体数组回归 8 种形状三档逐字节一致，含这次修掉的崩溃形状。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -1178,6 +1266,22 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
 
 </main>
 
+<!-- ===== 站内搜索浮层 ===== -->
+<div class="search-overlay" id="searchOverlay" role="dialog" aria-modal="true" aria-labelledby="searchInput" hidden>
+  <div class="search-panel" role="document">
+    <div class="search-box">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input class="search-input" id="searchInput" type="search" placeholder="搜索章节、小节、关键词…" aria-label="站内搜索" autocomplete="off" spellcheck="false">
+    </div>
+    <ul class="search-results" id="searchResults" role="listbox" aria-label="搜索结果"></ul>
+    <div class="search-hint">
+      <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+      <span><kbd>Enter</kbd> 跳转</span>
+      <span><kbd>Esc</kbd> 关闭</span>
+    </div>
+  </div>
+</div>
+
 <!-- ===== 页脚 ===== -->
 <footer>
   <div class="wrap">
@@ -1211,7 +1315,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.7.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.8.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1587,7 +1691,167 @@ if ("IntersectionObserver" in window){
   }, {threshold:0}).observe(document.querySelector(".stats-in"));
 }
 
+/* ============ 站内搜索：DOM 现算索引 + 键盘交互 ============ */
+var searchOverlay = document.getElementById("searchOverlay");
+var searchInput = document.getElementById("searchInput");
+var searchResults = document.getElementById("searchResults");
+var searchBtn = document.getElementById("searchBtn");
+var searchIndex = [];
+var currentList = [];
+var searchActive = -1;
+var lastFocused = null;
+
+function sectionLabel(sec){
+  var kicker = sec.querySelector(".kicker");
+  if (kicker && kicker.textContent.trim()) return kicker.textContent.trim();
+  var h2 = sec.querySelector("h2");
+  return h2 ? h2.textContent.trim() : "页面";
+}
+
+// 页面加载时从 DOM 现算索引：章节/小节标题 + 关键段落，不发网络请求、不读数据文件
+function buildSearchIndex(){
+  searchIndex = [];
+  var secs = document.querySelectorAll("main section");
+  secs.forEach(function(sec){
+    var label = sectionLabel(sec);
+    // 标题：h2 / h3 / h4
+    var heads = sec.querySelectorAll("h2,h3,h4");
+    heads.forEach(function(h){
+      var title = h.textContent.replace(/\s+/g," ").trim();
+      if (!title) return;
+      var para = h.closest("div") ? h.closest("div").innerText : "";
+      var hay = (title + " " + label + " " + para).toLowerCase();
+      searchIndex.push({title:title, section:label, el:h, hay:hay});
+    });
+    // 关键段落：卡片 / 分栏 / 说明段
+    var paras = sec.querySelectorAll(".card p,.split p,.sec-head p,.lead,.big p,.q p");
+    paras.forEach(function(p){
+      var t = p.textContent.replace(/\s+/g," ").trim();
+      if (!t) return;
+      var shown = t.length > 42 ? t.slice(0,42) + "…" : t;
+      var hay = (shown + " " + label).toLowerCase();
+      searchIndex.push({title:shown, section:label, el:p, hay:hay});
+    });
+  });
+}
+
+function renderSearch(list){
+  currentList = list;
+  searchActive = -1;
+  searchResults.innerHTML = "";
+  if (!list.length){
+    var empty = document.createElement("li");
+    empty.className = "search-empty";
+    empty.setAttribute("role","option");
+    empty.textContent = "没有匹配的结果";
+    searchResults.appendChild(empty);
+    return;
+  }
+  list.forEach(function(item){
+    var li = document.createElement("li");
+    li.className = "search-item";
+    li.setAttribute("role","option");
+    li.setAttribute("tabindex","-1");
+    var t = document.createElement("span");
+    t.className = "t";
+    t.textContent = item.title;
+    var s = document.createElement("span");
+    s.className = "s";
+    s.textContent = item.section;
+    li.appendChild(t);
+    li.appendChild(s);
+    li.addEventListener("click", function(){ jumpTo(item); });
+    searchResults.appendChild(li);
+  });
+  setSearchActive(0);
+}
+
+function setSearchActive(i){
+  var items = searchResults.querySelectorAll(".search-item");
+  if (!items.length) return;
+  searchActive = (i + items.length) % items.length;
+  items.forEach(function(el, idx){ el.classList.toggle("sel", idx === searchActive); });
+  var sel = items[searchActive];
+  if (sel) sel.scrollIntoView({block:"nearest"});
+}
+
+function runSearch(){
+  var q = searchInput.value.trim().toLowerCase();
+  if (!q){ renderSearch([]); return; }
+  renderSearch(searchIndex.filter(function(it){ return it.hay.indexOf(q) !== -1; }));
+}
+
+function trapTab(e){
+  if (e.key !== "Tab") return;
+  var focusables = [searchInput].concat(
+    Array.prototype.slice.call(searchResults.querySelectorAll(".search-item"))
+  );
+  if (!focusables.length) return;
+  e.preventDefault();
+  var idx = focusables.indexOf(document.activeElement);
+  if (e.shiftKey){ idx = idx <= 0 ? focusables.length - 1 : idx - 1; }
+  else { idx = idx >= focusables.length - 1 ? 0 : idx + 1; }
+  focusables[idx].focus();
+}
+
+function openSearch(){
+  lastFocused = document.activeElement;
+  if (typeof closeMenu === "function") closeMenu();
+  searchOverlay.hidden = false;
+  searchBtn.setAttribute("aria-expanded","true");
+  searchInput.value = "";
+  renderSearch([]);
+  searchInput.focus();
+  document.addEventListener("keydown", trapTab);
+}
+
+function closeSearch(){
+  searchOverlay.hidden = true;
+  searchBtn.setAttribute("aria-expanded","false");
+  document.removeEventListener("keydown", trapTab);
+  if (lastFocused && typeof lastFocused.focus === "function") lastFocused.focus();
+}
+
+function jumpTo(item){
+  var el = item.el;
+  closeSearch();
+  if (!el.id) el.id = "sx-" + Math.random().toString(36).slice(2,8);
+  el.setAttribute("tabindex","-1");
+  // sticky 导航偏移由 CSS scroll-margin-top 补偿；reduced-motion 下不平滑滚动
+  el.scrollIntoView({behavior: reduceMotion ? "auto" : "smooth", block:"start"});
+  history.replaceState(null, "", "#" + el.id);
+  el.focus({preventScroll:true});
+}
+
+searchBtn.addEventListener("click", openSearch);
+
+searchInput.addEventListener("input", runSearch);
+
+// 浮层级键盘：焦点在输入框或结果项上都能响应 ↑↓ / Enter / Esc
+searchOverlay.addEventListener("keydown", function(e){
+  if (e.key === "ArrowDown"){ e.preventDefault(); setSearchActive(searchActive + 1); }
+  else if (e.key === "ArrowUp"){ e.preventDefault(); setSearchActive(searchActive - 1); }
+  else if (e.key === "Enter"){
+    e.preventDefault();
+    if (searchActive >= 0 && currentList[searchActive]) jumpTo(currentList[searchActive]);
+  }
+  else if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+});
+searchOverlay.addEventListener("pointerdown", function(e){
+  if (e.target === searchOverlay) closeSearch();
+});
+
+// "/" 快捷键：输入框外、非可编辑区且浮层未打开时聚焦搜索框
+document.addEventListener("keydown", function(e){
+  var ae = document.activeElement;
+  var tag = ae && ae.tagName;
+  var editing = ae && (ae.isContentEditable || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT");
+  if (editing) return;
+  if (e.key === "/" && searchOverlay.hidden){ e.preventDefault(); openSearch(); }
+});
+
 // 初始化
+buildSearchIndex();
 renderAll();
 maybeCount();
 setTimeout(maybeCount, 400);

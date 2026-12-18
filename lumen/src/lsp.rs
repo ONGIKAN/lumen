@@ -7,8 +7,9 @@
 //!   textDocument/definition   → 函数 / 类型 / 局部（含 import 进来的模块）
 //!   textDocument/rename      → 函数 / 类型 / 局部（含形参），WorkspaceEdit
 //!   textDocument/rangeFormatting → 按整行格式化请求 range 覆盖的行
+//!   textDocument/hover       → 局部 / 形参 / 函数 / 内建 / 结构体 / 结构体字段
 //!
-//! 不做（明确写在文档里，别让人期待）：hover、签名帮助、全文档格式化（无 range）。
+//! 不做（明确写在文档里，别让人期待）：签名帮助、全文档格式化（无 range）。
 //! 诊断来源就是编译器自己：先跑语法，语法通过再跑 checker ——
 //! 保证编辑器里看到的错和 `lumen check` 一字不差。
 //!
@@ -19,8 +20,10 @@ use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
+use crate::ast::{Block, Exp, FuncDef, Item, Program, Stat, StructDef, Type};
+use crate::builtins::{BuiltinSig, BuiltinTy};
 use crate::lsp_index::{self, DefKind, Index, LineMap};
-use crate::token::{Kw, Tok};
+use crate::token::{Kw, Sym, Tok};
 
 // ---------------- 迷你 JSON ----------------
 
@@ -509,6 +512,340 @@ fn definition(
     J::Null
 }
 
+// ---------------- 悬浮 textDocument/hover ----------------
+
+/// 把 AST 静态类型渲染成展示字符串；拿不到具体类型时由调用方写「未知类型」。
+fn ty_name(t: &Type) -> String {
+    match t {
+        Type::Int => "int".into(),
+        Type::Int32 => "int32".into(),
+        Type::Int64 => "int64".into(),
+        Type::Float => "float".into(),
+        Type::Bool => "bool".into(),
+        Type::Str => "string".into(),
+        Type::Void => "void".into(),
+        Type::Ptr(x) => format!("ptr<{}>", ty_name(x)),
+        Type::Array(x) => format!("{}[]", ty_name(x)),
+        Type::Map(k, v) => format!("map[{}, {}]", ty_name(k), ty_name(v)),
+        Type::Chan(x) => format!("chan<{}>", ty_name(x)),
+        Type::Future(x) => format!("future<{}>", ty_name(x)),
+        Type::Shared(x) => format!("shared<{}>", ty_name(x)),
+        Type::Fn(ps, r) => format!(
+            "fn({}) -> {}",
+            ps.iter().map(ty_name).collect::<Vec<_>>().join(", "),
+            ty_name(r)
+        ),
+        Type::Named(s) => s.clone(),
+    }
+}
+
+/// 内建表登记的静态类型约束 → 展示名。
+fn builtin_ty_name(t: BuiltinTy) -> &'static str {
+    match t {
+        BuiltinTy::Any => "any",
+        BuiltinTy::Int => "int",
+        BuiltinTy::Float => "float",
+        BuiltinTy::Bool => "bool",
+        BuiltinTy::Str => "string",
+        BuiltinTy::ArrayStr => "string[]",
+        BuiltinTy::Void => "void",
+    }
+}
+
+/// 收集函数形参与体内局部绑定：名字 → (显式注解类型, 初始化表达式)。
+/// 类型拿不到精确注解就留 None，由展示层写「未知类型」，不假装推断。
+fn collect_scope(prog: &Program) -> HashMap<String, (Option<Type>, Option<Exp>)> {
+    let mut out: HashMap<String, (Option<Type>, Option<Exp>)> = HashMap::new();
+    for it in &prog.items {
+        match it {
+            Item::Func(f) => {
+                for p in &f.params {
+                    out.insert(p.name.clone(), (Some(p.ty.clone()), None));
+                }
+                collect_block(&f.body, &mut out);
+            }
+            Item::Extern(e) => {
+                for p in &e.params {
+                    out.insert(p.name.clone(), (Some(p.ty.clone()), None));
+                }
+            }
+            Item::Struct(_) => {}
+        }
+    }
+    out
+}
+
+fn collect_block(b: &Block, out: &mut HashMap<String, (Option<Type>, Option<Exp>)>) {
+    for s in &b.stats {
+        match s {
+            Stat::Local { binds, init } => {
+                for (i, bd) in binds.iter().enumerate() {
+                    out.insert(bd.name.clone(), (bd.ty.clone(), init.get(i).cloned()));
+                }
+            }
+            Stat::If { arms, els } => {
+                for (_, blk) in arms {
+                    collect_block(blk, out);
+                }
+                if let Some(blk) = els {
+                    collect_block(blk, out);
+                }
+            }
+            Stat::While { body, .. } => collect_block(body, out),
+            Stat::ForNum { body, .. } => collect_block(body, out),
+            Stat::ForIn { body, .. } => collect_block(body, out),
+            Stat::Assign { .. } | Stat::Call(_) | Stat::Return(_) | Stat::Break | Stat::Continue => {}
+        }
+    }
+}
+
+/// 从初始化字面量保守推断类型；推不出来返回 None（展示层写未知类型）。
+/// 数组 / 映射字面量的元素类型不在词法层推断，不写臆测的元素类型。
+fn infer_from_init(e: &Exp) -> Option<String> {
+    match e {
+        Exp::Int(_) => Some("int".into()),
+        Exp::Float(_) => Some("float".into()),
+        Exp::Str(_) => Some("string".into()),
+        Exp::Bool(_) => Some("bool".into()),
+        Exp::StructLit(n, _) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+fn local_content(name: &str, info: &(Option<Type>, Option<Exp>)) -> String {
+    match &info.0 {
+        Some(ty) => format!("{name}: {}", ty_name(ty)),
+        None => match &info.1 {
+            Some(e) => match infer_from_init(e) {
+                Some(t) => format!("{name}: {t}（由初始化字面量推断）"),
+                None => format!("{name}: 未知类型"),
+            },
+            None => format!("{name}: 未知类型"),
+        },
+    }
+}
+
+fn func_content(f: &FuncDef) -> String {
+    let ps: Vec<String> = f
+        .params
+        .iter()
+        .map(|p| format!("{}: {}", p.name, ty_name(&p.ty)))
+        .collect();
+    format!("function {}({}) -> {}", f.name, ps.join(", "), ty_name(&f.ret))
+}
+
+fn builtin_content(sig: &BuiltinSig) -> String {
+    let ps: Vec<String> = sig.params.iter().map(|t| builtin_ty_name(*t).to_string()).collect();
+    let sig_line = format!("{}({}) -> {}", sig.name, ps.join(", "), builtin_ty_name(sig.ret));
+    format!("{sig_line}\n\n{}", sig.doc)
+}
+
+fn struct_content(s: &StructDef) -> String {
+    let mut lines = vec![format!("type {}", s.name)];
+    for f in &s.fields {
+        lines.push(format!("{}: {}", f.name, ty_name(&f.ty)));
+    }
+    lines.join("\n")
+}
+
+/// 在定义的结构体里查字段类型；查不到返回 None。
+fn field_type(prog: &Program, struct_name: &str, field: &str) -> Option<Type> {
+    prog.items.iter().find_map(|it| match it {
+        Item::Struct(s) if s.name == struct_name => {
+            s.fields.iter().find(|f| f.name == field).map(|f| f.ty.clone())
+        }
+        _ => None,
+    })
+}
+
+/// 成员访问 `p.x` 与构造字面量 `Point { x = ... }` 里的字段 hover。
+/// 只能定位到定义结构体时给字段类型；定位不到写「未知类型」，不臆测。
+fn field_access_content(prog: &Program, text: &str, ident: &str, start: usize) -> Option<String> {
+    let toks = crate::lexer::lex(text).ok()?;
+    let map = LineMap::new(text);
+    let ti = toks.iter().position(|t| {
+        let s = map.line_start(t.pos.line.saturating_sub(1)).unwrap_or(0)
+            + t.pos.col.saturating_sub(1) as usize;
+        let len = match &t.tok {
+            Tok::Name(n) => n.len(),
+            Tok::Str(b) => b.len(),
+            _ => 0,
+        };
+        s <= start && start < s + len.max(1)
+    })?;
+    let prev = toks.get(ti.saturating_sub(1));
+
+    // 成员访问：`base.field`（base 为带注解的局部 / 形参，结构体或其数组）
+    if let Some(prev_t) = prev {
+        if matches!(prev_t.tok, Tok::Sym(Sym::Dot)) {
+            let base = toks.get(ti.checked_sub(2)?)?;
+            let base_name = match &base.tok {
+                Tok::Name(n) => n.as_str(),
+                _ => return None,
+            };
+            let scope = collect_scope(prog);
+            let base_ty = match scope.get(base_name) {
+                Some((Some(ty), _)) => ty.clone(),
+                _ => return None,
+            };
+            let struct_name = match &base_ty {
+                Type::Named(n) => n.as_str(),
+                Type::Array(inner) => match &**inner {
+                    Type::Named(n) => n.as_str(),
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            return Some(match field_type(prog, struct_name, ident) {
+                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
+                None => format!("{ident}: 未知类型"),
+            });
+        }
+    }
+
+    // 构造字面量：`Ctor { field = ... }`
+    if let Some(prev_t) = prev {
+        if matches!(prev_t.tok, Tok::Sym(Sym::LBrace)) {
+            let ctor = toks.get(ti.checked_sub(2)?)?;
+            let ctor_name = match &ctor.tok {
+                Tok::Name(n) => n.as_str(),
+                _ => return None,
+            };
+            return Some(match field_type(prog, ctor_name, ident) {
+                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
+                None => format!("{ident}: 未知类型"),
+            });
+        }
+    }
+    None
+}
+
+/// `textDocument/hover`：返回 `{ contents: { kind, value }, range }`；
+/// 光标不在可识别符号上时返回 `null`（不是错误、不 panic、不退出）。
+fn hover(
+    imported: &mut HashMap<String, String>,
+    docs: &HashMap<String, String>,
+    uri: &str,
+    line: u32,
+    character: u32,
+) -> J {
+    let text = match docs.get(uri) {
+        Some(t) => t,
+        None => return J::Null,
+    };
+    let map = LineMap::new(text);
+    let off = match map.offset_at(line, character) {
+        Some(o) => o,
+        None => return J::Null,
+    };
+    let (ident, start, end) = match lsp_index::ident_at(text, off) {
+        Some(x) => x,
+        None => return J::Null,
+    };
+
+    let idx = lsp_index::build(text);
+    let prog = crate::parse_program(text).ok();
+
+    let range = {
+        let (sl, sc) = map.lsp_pos(start);
+        let (el, ec) = map.lsp_pos(end);
+        J::Obj(vec![
+            (
+                "start".into(),
+                J::Obj(vec![
+                    ("line".into(), J::Num(sl as f64)),
+                    ("character".into(), J::Num(sc as f64)),
+                ]),
+            ),
+            (
+                "end".into(),
+                J::Obj(vec![
+                    ("line".into(), J::Num(el as f64)),
+                    ("character".into(), J::Num(ec as f64)),
+                ]),
+            ),
+        ])
+    };
+
+    let content: Option<String> = (|| {
+        // 1) 当前作用域内的形参 / local
+        let in_scope = lsp_index::scope_at(&idx, line)
+            .map(|s| {
+                s.params.iter().any(|p| p == &ident) || s.locals.iter().any(|l| l == &ident)
+            })
+            .unwrap_or(false);
+        if in_scope {
+            if let Some(p) = &prog {
+                let scope = collect_scope(p);
+                if let Some(info) = scope.get(&ident) {
+                    return Some(local_content(&ident, info));
+                }
+            }
+            return Some(format!("{ident}: 未知类型"));
+        }
+        // 2) 内建名：签名 + builtins.rs 的 doc 文案
+        if let Some(sig) = crate::builtins::find(&ident) {
+            return Some(builtin_content(sig));
+        }
+        if let Some(p) = &prog {
+            // 3) 用户函数：签名（参数 + -> 返回类型）
+            if let Some(f) = p.items.iter().find_map(|it| match it {
+                Item::Func(f) if f.name == ident => Some(f),
+                _ => None,
+            }) {
+                return Some(func_content(f));
+            }
+            // 4) struct 类型名：类型名 + 字段摘要
+            if let Some(s) = p.items.iter().find_map(|it| match it {
+                Item::Struct(s) if s.name == ident => Some(s),
+                _ => None,
+            }) {
+                return Some(struct_content(s));
+            }
+            // 5) 结构体字段访问 / 构造字面量字段
+            if let Some(c) = field_access_content(p, text, &ident, start) {
+                return Some(c);
+            }
+        }
+        // 6) import 进来的模块里的函数 / 类型（跨文件兜底）
+        for imp in imports_of(text) {
+            if let Some((_, imp_text)) = load_imported(imported, uri, &imp) {
+                let p2 = match crate::parse_program(&imp_text) {
+                    Ok(p) => p,
+                    Err(_) => continue,
+                };
+                if let Some(f) = p2.items.iter().find_map(|it| match it {
+                    Item::Func(f) if f.name == ident => Some(f),
+                    _ => None,
+                }) {
+                    return Some(func_content(f));
+                }
+                if let Some(s) = p2.items.iter().find_map(|it| match it {
+                    Item::Struct(s) if s.name == ident => Some(s),
+                    _ => None,
+                }) {
+                    return Some(struct_content(s));
+                }
+            }
+        }
+        None
+    })();
+
+    match content {
+        Some(value) => J::Obj(vec![
+            (
+                "contents".into(),
+                J::Obj(vec![
+                    ("kind".into(), J::Str("markdown".into())),
+                    ("value".into(), J::Str(value)),
+                ]),
+            ),
+            ("range".into(), range),
+        ]),
+        None => J::Null,
+    }
+}
+
 // ---------------- 重命名 / 范围格式化 ----------------
 
 // ---------------- 增量编辑（UTF-16 码元换算） ----------------
@@ -908,6 +1245,7 @@ pub fn serve() -> i32 {
                             ("textDocumentSync".into(), J::Num(2.0)),
                             ("completionProvider".into(), J::Obj(vec![])),
                             ("definitionProvider".into(), J::Bool(true)),
+                            ("hoverProvider".into(), J::Bool(true)),
                             ("renameProvider".into(), J::Bool(true)),
                             ("documentRangeFormattingProvider".into(), J::Bool(true)),
                             (
@@ -1060,6 +1398,24 @@ pub fn serve() -> i32 {
                     .and_then(|p| p.as_i64())
                     .unwrap_or(0) as u32;
                 respond(&mut out, &id, definition(&mut imported_cache, &docs, &uri, line, character));
+            }
+            "textDocument/hover" => {
+                let doc = params.get("textDocument");
+                let uri = doc
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let pos = params.get("position");
+                let line = pos
+                    .and_then(|p| p.get("line"))
+                    .and_then(|p| p.as_i64())
+                    .unwrap_or(0) as u32;
+                let character = pos
+                    .and_then(|p| p.get("character"))
+                    .and_then(|p| p.as_i64())
+                    .unwrap_or(0) as u32;
+                respond(&mut out, &id, hover(&mut imported_cache, &docs, &uri, line, character));
             }
             "textDocument/rename" => {
                 let doc = params.get("textDocument");
