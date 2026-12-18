@@ -353,6 +353,17 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 - **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
 - **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
 
+## v0.7.0 · Wave-4（2026-12-19）
+
+三个代码工作包（S11 / S7 / S3b）+ 系统优化（S13）+ 官网收口并行，Rust 程序员当日 3 名（理由：S11 一次占住 `rt.rs`/`interp.rs`/`checker.rs`/`codegen.rs`/`builtins.rs`/`selfhost` 六处，把 S4/S12/S14/S15 全挡住，真正互不重叠的只剩三个包）。刻薄项目经理逐包在干净基线复跑，无打回项。审查原文 `dev/reviews/2026-12-19-wave4.md`，派单与收工记录 `dev/waves/2026-12-19.md`。
+
+- **S11 非致命文件内建**：`read_file_ok` / `write_file_ok` / `file_exists` 进 `builtins.rs` 表、解释档、`codegen::builtin_c_name`、`rt.rs`（`static inline`，经 `sync_rt.py` 同步到 `selfhost/rt.c`）与 `selfhost/compiler.lm`；失败写错误槽返回零值，旧 `read_file`/`write_file` 的 fatal 语义原样保留。`std/fs.lm` 的 `write`/`append`/`exists`/`read` 全部改为可返回失败，`exists` 不再经 shell。回归 `lumen/tests/fs_ok.rs`（三档逐字节）。
+- **S7 LSP 增量同步**：`textDocumentSync = 2`，`didChange` 支持带 range 的增量编辑，位置按 UTF-16 码元换算（复用 `LineMap::offset_at`），越界截断/忽略不 panic。回归 `lumen/tests/lsp_incremental.rs`：4 次增量编辑后的补全帧体与一次性全量替换逐字节一致；含中文、emoji、CRLF、越界、全量替换五类用例。
+- **S3b 闭包 JIT 阶段二**：捕获标量（int/bool/float）的闭包升格为带隐藏 `env` 首参的合成函数，捕获值按声明时快照打包（`jit_rt::lumen_jit_env_new` 分配）；调用点直接调用。容器捕获 / 进容器 / 跨函数传递仍退回解释。回归 `lumen/tests/jit_closure2.rs`；21 个示例 `LUMEN_JIT_DEBUG` 集合前后逐字节一致。
+- **S13 护栏稳健口径**：`bench/guard.sh` 改为「5 子轮 × 3 次、子轮取最小、再取中位数」，新增 `--repeats`、`--help`、方差标注（CV% / 上抬带 / 高方差标签）；25% 门槛不动。误报与检出两组实验（噪声满载、人为 +30% 拖慢）写在 `bench/BENCH.md` 与本轮 wave 记录里。
+- **官网/README 收口**：移动端菜单 `Esc` 关闭与外部点击关闭、复制失败降级提示（Clipboard API → `execCommand` → 文案提示）；外链集合零新增、内联 JS `node --check` 通过。
+- **仓库清理**：删除误提交的 `lumen/src/lib.rs.orig`。
+
 ## v0.6.0 · Wave-3（2026-12-18）
 
 七个工作包并行（5 个 Rust 包 + 系统优化 + 官网版式），刻薄项目经理逐包在干净基线上复跑。一个包被当场打回（`std/time.lm`，卡在编译器侧重复符号），由总管修完编译器后重新放行。审查原文见 `dev/reviews/2026-12-18-wave3.md`，派单见 `dev/waves/2026-12-18.md`。

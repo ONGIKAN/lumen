@@ -9,6 +9,22 @@
 
 use std::alloc::{alloc, dealloc, Layout};
 
+/// 带标量捕获闭包的 env 缓冲区：`nslots` 个 8 字节槽，按声明顺序存放捕获值
+/// （int/bool 存位模式，float 存 f64 位模式）。由合成闭包函数的隐藏首参带入。
+/// 与数组/映射一样，JIT 运行期不回收（进程结束随释放）。
+extern "C" fn jit_env_new(nslots: i64) -> *mut u8 {
+    let n = (nslots.max(1) as usize) * 8;
+    let layout = Layout::from_size_align(n, 16).expect("env layout");
+    unsafe {
+        let p = alloc(layout);
+        if p.is_null() {
+            oom();
+        }
+        std::ptr::write_bytes(p, 0, n);
+        p
+    }
+}
+
 /// 数组头。`d` 指向 `cap * esz` 字节的缓冲；`esz` 只用 8（int/float）和 1（bool）。
 #[repr(C)]
 pub struct JArr {
@@ -272,6 +288,7 @@ extern "C" fn jit_nl() {
 
 /// 注册表：`jit.rs::build` 遍历这里注册符号名与地址
 pub const SYMS: &[(&str, *const u8)] = &[
+    ("lumen_jit_env_new", jit_env_new as *const u8),
     ("lumen_jit_arr_new", jit_arr_new as *const u8),
     ("lumen_jit_arr_push8", jit_arr_push8 as *const u8),
     ("lumen_jit_arr_push1", jit_arr_push1 as *const u8),

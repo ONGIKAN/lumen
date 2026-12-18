@@ -275,8 +275,8 @@ impl Lsp {
         String::from_utf8(buf).expect("帧体是合法 UTF-8")
     }
 
-    /// 发一个请求并等对应响应；跳过服务器主动推的诊断通知。
-    pub fn request(&mut self, method: &str, params: &Json) -> Json {
+    /// 发一个请求，返回原始响应帧体；跳过服务器主动推的诊断通知。
+    pub fn request_raw(&mut self, method: &str, params: &Json) -> String {
         let id = self.next_id;
         self.next_id += 1;
         let body = format!(
@@ -293,8 +293,31 @@ impl Lsp {
                 // 通知（如 publishDiagnostics），继续等响应
                 continue;
             }
-            return msg;
+            return raw;
         }
+    }
+
+    /// 发一个请求并等对应响应；跳过服务器主动推的诊断通知。
+    pub fn request(&mut self, method: &str, params: &Json) -> Json {
+        let raw = self.request_raw(method, params);
+        parse_json(&raw).expect("响应是合法 JSON")
+    }
+
+    /// 发 `textDocument/didChange`（通知）：changes 为 contentChanges 数组元素。
+    /// 元素带 `range` 即增量编辑，不带即全量替换，由服务端按 LSP 规范解释。
+    pub fn did_change(&mut self, uri: &str, changes: &[Json]) {
+        let params = Json::Obj(vec![
+            (
+                "textDocument".into(),
+                Json::Obj(vec![("uri".into(), Json::Str(uri.into()))]),
+            ),
+            ("contentChanges".into(), Json::Arr(changes.to_vec())),
+        ]);
+        let body = format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{}}}",
+            json_fmt(&params)
+        );
+        self.raw_send(&body);
     }
 
     /// 发 didOpen（通知，不等响应；服务器推回的诊断通知留给下一个 request 循环跳过）。

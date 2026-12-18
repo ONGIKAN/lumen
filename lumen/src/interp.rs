@@ -1295,6 +1295,34 @@ impl<'a> Interp<'a> {
                     Err(e) => rterr!("write_file 失败 {}: {}", path, e),
                 }
             }
+            "read_file_ok" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                match std::fs::read(&path) {
+                    Ok(d) => Ok(Value::str(d)),
+                    Err(e) => {
+                        self.errbuf = format!("read_file_ok: {path}: {e}");
+                        Ok(Value::str(Vec::new()))
+                    }
+                }
+            }
+            "write_file_ok" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                let data = arg(&args, 1)?.as_bytes();
+                match std::fs::write(&path, &data) {
+                    Ok(_) => Ok(Value::Bool(true)),
+                    Err(e) => {
+                        self.errbuf = format!("write_file_ok: {path}: {e}");
+                        Ok(Value::Bool(false))
+                    }
+                }
+            }
+            "file_exists" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                Ok(Value::Bool(std::fs::metadata(&path).is_ok()))
+            }
             "run" => {
                 let cmd = prim_to_string(arg(&args, 0)?);
                 match std::process::Command::new("sh").arg("-c").arg(&cmd).status() {

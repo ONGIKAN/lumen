@@ -117,6 +117,14 @@ pub const BUILTINS: &[BuiltinSig] = &[
         doc: "以给定退出码终止进程",
     },
     BuiltinSig {
+        name: "file_exists",
+        min_args: 1,
+        max_args: 1,
+        params: &[BuiltinTy::Str],
+        ret: BuiltinTy::Bool,
+        doc: "stat 路径成功即返回 true（文件/目录/符号链接目标都算），不经过 shell",
+    },
+    BuiltinSig {
         name: "find",
         min_args: 2,
         max_args: 2,
@@ -205,6 +213,14 @@ pub const BUILTINS: &[BuiltinSig] = &[
         doc: "读取整个文件为字符串",
     },
     BuiltinSig {
+        name: "read_file_ok",
+        min_args: 1,
+        max_args: 1,
+        params: &[BuiltinTy::Str],
+        ret: BuiltinTy::Str,
+        doc: "读取整个文件为字符串；失败返回空串并把原因写入错误槽",
+    },
+    BuiltinSig {
         name: "run",
         min_args: 1,
         max_args: 1,
@@ -243,6 +259,14 @@ pub const BUILTINS: &[BuiltinSig] = &[
         params: &[BuiltinTy::Str, BuiltinTy::Str],
         ret: BuiltinTy::Void,
         doc: "把字符串内容写入文件（覆盖）",
+    },
+    BuiltinSig {
+        name: "write_file_ok",
+        min_args: 2,
+        max_args: 2,
+        params: &[BuiltinTy::Str, BuiltinTy::Str],
+        ret: BuiltinTy::Bool,
+        doc: "把字符串内容写入文件（覆盖）；成功返回 true，失败返回 false 并把原因写入错误槽",
     },
 ];
 

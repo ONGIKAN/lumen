@@ -421,6 +421,12 @@ function builtin_c(n: string): string
     return "lm_read_file"
   elseif n == "write_file" then
     return "lm_write_file"
+  elseif n == "read_file_ok" then
+    return "lm_read_file_ok"
+  elseif n == "write_file_ok" then
+    return "lm_write_file_ok"
+  elseif n == "file_exists" then
+    return "lm_file_exists"
   elseif n == "run" then
     return "lm_run"
   elseif n == "exec" then

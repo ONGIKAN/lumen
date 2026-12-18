@@ -1,7 +1,7 @@
-# Lumen v0.6.0
+# Lumen v0.7.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.6.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.7.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -53,6 +53,19 @@ cd ../demo
 | 性能护栏 `bench/guard.sh`（超阈值 exit 1） | `./bench/guard.sh`、`./bench/guard.sh --update` |
 
 验收基线：`cargo test` 全绿（83 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
+
+## v0.7.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| 三个非致命文件内建：`read_file_ok` / `write_file_ok` / `file_exists`。I/O 失败返回 `""` / `false` 并写 `last_error()`，不再直接把进程带走 | 往不存在的目录 `write_file_ok`，看返回 `false` 与 `last_error()` |
+| `std/fs.lm` 真正返回失败：`write` / `append` 返回 real `bool`，`exists` 改走 `stat`（不再借 `exec("test -e …")`，路径含单引号也能用） | `std/examples/fs_demo.lm`，以及 `lumen/tests/fs_ok.rs` 的三档比对 |
+| `lumen lsp` 增量文档同步（`textDocumentSync = 2`）：带 range 的编辑按 UTF-16 码元换算，中文 / emoji / CRLF 都对，越界 range 不崩 | 在 LSP 客户端里连续编辑中文或 emoji 行，补全结果与全量替换一致 |
+| 闭包进 JIT 第二阶段：捕获 `int` / `bool` / `float` 的闭包（按声明时快照）进机器码；捕获容器、闭包进容器、跨函数传递仍安全退回解释 | `LUMEN_JIT_DEBUG=1` 跑 `lumen/tests/jit_closure2.rs` 的用例，`docs/JIT-CLOSURE.md` 有阶段表 |
+| 性能护栏换稳健口径：每内核 5 子轮 × 3 次、子轮取最小再取中位数；25% 硬门槛不动，高方差内核（`struct` / `arr`）标注上抬带与 CV | `./bench/guard.sh`，口径见 `bench/BENCH.md` |
+| 仓库清理：删掉误提交的旧副本 `lumen/src/lib.rs.orig`（v0.4.0 时代的残留，无任何引用） | `git ls-files lumen/src` |
+
+验收基线：`cargo test` 全绿（109 项）、自举固定点成立、`verify.sh` 21/21、对拍 55 个零问题、护栏九内核不超阈值。
 
 ## v0.6.0 新增了什么
 
@@ -145,16 +158,16 @@ cd lumen && cargo test      # 单元 + 集成
 FAST=1 ./verify.sh          # 21 个示例双档比对
 ```
 
-本版本实测：cargo test 全绿、自举一致、对拍 54 个零问题、verify 21/21。
+本版本实测（2026-12-19，4 核云主机）：cargo test 109 项全绿、自举固定点一致、对拍 55 个零问题、verify 21/21、护栏九内核不超阈值。
 
 ## 已知边界
 
-- 闭包按值捕获，不支持自引用递归；含闭包的函数不进 JIT（自动退回解释，结果一致）。
+- 闭包按值捕获，不支持自引用递归；捕获 `int`/`bool`/`float` 的闭包可进 JIT（按声明时快照），捕获容器、存进容器、跨函数传递的仍自动退回解释（结果一致）。
 - **结构体字段顺序是 ABI**：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。
 - 导出函数名仍全局唯一，命名空间只隔离私有实现。
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
 - `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
-- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。

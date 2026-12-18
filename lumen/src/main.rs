@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-const VERSION: &str = "0.6.0";
+const VERSION: &str = "0.7.0";
 
 fn usage() {
     eprintln!("Lumen 编译器 {}\n", VERSION);

@@ -151,15 +151,16 @@ type IntSet = struct elems: int[] end
 
 ### 2.7 `std/fs.lm`（module `fs`）
 
-> 最小文件与路径工具。运行时只提供 `read_file` / `write_file` 两个文件内建，二者在 I/O 失败时直接 fatal；
-> 本模块在 `.lm` 层没有异常可捕获，只能在能预判的路径上做容错（见 §4 第三批边界）。
+> 最小文件与路径工具。I/O 失败不再直接退出：`read_file_ok` / `write_file_ok` / `file_exists`
+> 把失败写成返回值 + 全局错误槽（`last_error()`）；旧内建 `read_file` / `write_file` 保留原
+> fatal 语义，标准库模块不调用它们。
 
 | 签名 | 行为 | 非法参数行为 / 限制 |
 |---|---|---|
-| `read(path: string): string` | 先查存在性，存在则读回整文件文本 | 文件不存在：`set_error("fs.read: 文件不存在")`，返回 `""`；权限不足 / 读取中途竞态等其余 I/O 错误，运行时 `read_file` 仍 fatal，本层无法转成零值（见 §4） |
-| `write(path: string, text: string): bool` | 覆盖式写整文件；成功返回 `true` | 运行时 `write_file` 在 I/O 失败（目录不存在 / 权限不足）时 fatal；本层无法把失败转成 `false` + `set_error`（运行时缺口，见 §4） |
-| `append(path: string, text: string): bool` | 读旧内容 + 新文本后整体写回；**非原子** | 运行时没有 `O_APPEND` 直写内建，故为读改写；并发写入或中途失败会留下残缺文件；I/O fatal 同上 |
-| `exists(path: string): bool` | 路径是否存在（任意类型文件对象，`test -e`） | 经 shell 判定（`exec` 回显），依赖 `/bin/sh`；路径不能含单引号等 shell 元字符；不区分文件与目录 |
+| `read(path: string): string` | 读回整文件文本 | 打不开 / 其余 I/O 错误：`set_error("fs.read: 文件不存在")`，返回 `""`；具体原因可经 `last_error()` 查看，进程不退出 |
+| `write(path: string, text: string): bool` | 覆盖式写整文件；成功 `true` | I/O 失败（目录不存在 / 权限不足）返回 `false`，原因写入错误槽，进程不退出 |
+| `append(path: string, text: string): bool` | 读旧内容 + 新文本后整体写回；**非原子** | 运行时没有 `O_APPEND` 直写内建，故为读改写；并发写入或中途失败会留下残缺文件；失败返回 `false` |
+| `exists(path: string): bool` | 路径是否存在（文件 / 目录 / 符号链接目标都算） | 走 `stat(2)`，不经 shell，路径可含单引号等字符；不区分文件与目录 |
 | `join(a: string, b: string): string` | 拼两段路径，中间插一个 `/`，去掉 `a` 末尾与 `b` 开头的重复斜杠 | **不做规范化**：不解析 `.` / `..`、不折叠重复斜杠之外的语义、不处理符号链接 |
 | `lines(text: string): string[]` | 按 `\n` 切行；末尾换行不产生空尾行，中间空行保留 | 字节语义，不做 UTF-8 字符边界；空文本返回空数组。边界：`"" → []`；`"a\n" → ["a"]`；`"a\n\nb" → ["a", "", "b"]`；`"a\n\n" → ["a", ""]` |
 
@@ -197,8 +198,8 @@ type IntSet = struct elems: int[] end
 
 ### 第三批（`fs` / `time`）已知边界
 
-- **文件 I/O 失败在运行时 fatal，`.lm` 层无法捕获**：`read_file` / `write_file` 在打不开 / 写不进时走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住。`fs.read` 只对“文件不存在”做了 `exists` 预检并写错误槽兜底；`fs.write` / `fs.append` 的 I/O 失败仍会 fatal，本批无法把它转成 `false`。这是运行时缺口，需编译器 / 运行时补一对“返回错误码而不退出”的文件内建后再收口。
-- **`exists` 依赖 shell**：实现走 `exec("test -e '<path>' && echo y")` 读回显，依赖 `/bin/sh`；路径不能含单引号等 shell 元字符，也不区分文件 / 目录。
+- **文件 I/O 失败不再 fatal（本轮收口）**：新增非致命内建 `read_file_ok` / `write_file_ok` / `file_exists`——读失败返回 `""`、写失败返回 `false`、存在性判定失败返回 `false`，原因经全局错误槽（`set_error` / `last_error()`）暴露，进程继续运行；`fs.read` / `fs.write` / `fs.append` / `fs.exists` 全部走这一套。保留的旧内建 `read_file` / `write_file` 在打不开 / 写不进时仍走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住；标准库模块已不再调用它们。
+- **`exists` 不再依赖 shell**：改为 `stat(2)` 判定，路径可含单引号等 shell 元字符，不区分文件 / 目录。
 - **`time` 是 CPU 时钟，不是墙钟**：时间源为 libc `clock()` 的 tick，受调度与 CPU 占用影响；纯解释档（`run_capture`）尚未接入时钟源，extern `clock` 在该档被明确拒绝，计时用例仅在 JIT / C 原生后端可运行。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。
 - **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化、墙钟时间。

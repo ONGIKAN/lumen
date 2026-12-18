@@ -511,6 +511,42 @@ fn definition(
 
 // ---------------- 重命名 / 范围格式化 ----------------
 
+// ---------------- 增量编辑（UTF-16 码元换算） ----------------
+
+/// 把 LSP 0-based 位置（line, character）换算成文档字节偏移。
+/// 列换算走 [`LineMap`] 的 UTF-16 码元口径；行号越界 / 负数按文档末尾截断，
+/// 列超出行尾由 `LineMap` 夹到行尾。绝不返回 None、绝不 panic。
+fn clamp_position(map: &LineMap, text: &str, line: i64, character: i64) -> usize {
+    let line = line.max(0) as u32;
+    let character = character.max(0) as u32;
+    match map.offset_at(line, character) {
+        Some(off) => off.min(text.len()),
+        None => text.len(),
+    }
+}
+
+/// 对当前文档应用一条带 range 的增量编辑。
+///
+/// - range 内起止位置按 UTF-16 码元换算成字节偏移；start 与 end 可跨多行，
+///   字节区间天然覆盖中间的换行符，删除 / 插入 / 替换都走同一个 splice。
+/// - 越界行号截断到文档末尾；列越界夹到行尾；`start > end` 的非法 range 忽略本次编辑。
+/// - 返回 `true` 表示文档被实际改动；`false` 表示本次编辑被忽略，调用方应保留原文。
+fn apply_ranged_edit(text: &mut String, range: &J, new_text: &str) -> bool {
+    let map = LineMap::new(text);
+    let start = range.get("start");
+    let end = range.get("end");
+    let num = |p: Option<&J>, k: &str| -> i64 {
+        p.and_then(|x| x.get(k)).and_then(|x| x.as_i64()).unwrap_or(0)
+    };
+    let s_off = clamp_position(&map, text, num(start, "line"), num(start, "character"));
+    let e_off = clamp_position(&map, text, num(end, "line"), num(end, "character"));
+    if s_off > e_off {
+        return false;
+    }
+    text.replace_range(s_off..e_off, new_text);
+    true
+}
+
 /// 校验名字是合法标识符：ASCII 字母 / 下划线开头，其余字母数字 / 下划线；且不是关键字。
 fn valid_ident(name: &str) -> bool {
     let mut chars = name.chars();
@@ -824,7 +860,7 @@ pub fn serve() -> i32 {
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
     let mut buf: Vec<u8> = Vec::new();
-    // 会话内已打开文档：uri → 全文（全量同步）
+    // 会话内已打开文档：uri → 全文（增量同步，内部始终保存最新全文）
     let mut docs: HashMap<String, String> = HashMap::new();
     // import 进来的模块文本缓存：uri → 全文
     let mut imported_cache: HashMap<String, String> = HashMap::new();
@@ -869,7 +905,7 @@ pub fn serve() -> i32 {
                     (
                         "capabilities".into(),
                         J::Obj(vec![
-                            ("textDocumentSync".into(), J::Num(1.0)),
+                            ("textDocumentSync".into(), J::Num(2.0)),
                             ("completionProvider".into(), J::Obj(vec![])),
                             ("definitionProvider".into(), J::Bool(true)),
                             ("renameProvider".into(), J::Bool(true)),
@@ -912,28 +948,49 @@ pub fn serve() -> i32 {
                 );
             }
             "textDocument/didChange" => {
-                // 全量同步（textDocumentSync = 1），取最后一版全文
+                // 增量同步（textDocumentSync = 2）：contentChanges 逐条按顺序应用。
+                // 无 range 的条目是全量替换（兼容旧客户端 / 全量同步路径）；
+                // 带 range 的条目按 UTF-16 码元定位做增量编辑。
                 let uri = params
                     .get("textDocument")
                     .and_then(|d| d.get("uri"))
                     .and_then(|u| u.as_str())
                     .unwrap_or("")
                     .to_string();
-                let text = params
-                    .get("contentChanges")
-                    .and_then(|c| match c {
-                        J::Arr(a) => a.last(),
-                        _ => None,
-                    })
-                    .and_then(|c| c.get("text"))
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("")
-                    .to_string();
-                if text.is_empty() {
+                let changes = params.get("contentChanges").and_then(|c| match c {
+                    J::Arr(a) => Some(a.as_slice()),
+                    _ => None,
+                });
+                let mut doc = docs.get(&uri).cloned().unwrap_or_default();
+                let mut applied = false;
+                if let Some(changes) = changes {
+                    for ch in changes {
+                        let new_text = ch
+                            .get("text")
+                            .and_then(|t| t.as_str())
+                            .unwrap_or("");
+                        match ch.get("range") {
+                            // 无 range（含显式 null）：全量替换；保持既有语义——空文本不覆盖原文
+                            None | Some(J::Null) => {
+                                if new_text.is_empty() {
+                                    continue;
+                                }
+                                doc = new_text.to_string();
+                                applied = true;
+                            }
+                            Some(range) => {
+                                if apply_ranged_edit(&mut doc, range, new_text) {
+                                    applied = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !applied {
                     continue;
                 }
-                docs.insert(uri.clone(), text.clone());
-                let ds = diagnose(&uri, &text);
+                docs.insert(uri.clone(), doc.clone());
+                let ds = diagnose(&uri, &doc);
                 notify(
                     &mut out,
                     "textDocument/publishDiagnostics",

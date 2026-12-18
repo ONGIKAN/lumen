@@ -15,14 +15,15 @@
 先读三份文件：dev/ORG.md（组织与流程）、dev/BACKLOG.md（唯一优先级来源）、上一轮 dev/waves/ 里最新的记录。
 
 一轮的固定动作：
-1. 从 dev/BACKLOG.md 排队区取 5 个「改动文件不重叠」的工作包，写成清晰规格（语义不许含糊、验收必须可判定）。
-2. 建 5 个 worktree：git worktree add -f .work/wNpK HEAD；把 lumen/target/release 复制进去复用依赖编译（增量构建约 15 s）。
-3. 并行派 5 个 Rust 程序员（每人一个 worktree，三件产出：代码 / .work-report-pK.md / .work/patches/wNpK.patch）。
-   派单红线：只准改自己 worktree，绝不许写主仓库目录。
-4. 派 1 个刻薄项目经理独立复核（干净基线单独打补丁、自己复跑、只认证据），出 dev/reviews/wave-N-review.md。
-5. 总管合并：git apply -3 --exclude='.work-report-*'；修掉审查点名的必修项；跑 ./dev/verify-all.sh 全绿。
-6. 版本按 dev/ORG.md 的纪律推进（新能力 → 0.5.0 / 0.6.0…，修 bug → PATCH），更新 docs/CHANGELOG.md、README、dev/waves/wave-N.md。
-7. 提交并推送（push 必须带 token 头，见下），然后立刻开始下一轮。
+1. 从 dev/BACKLOG.md 排队区取「改动文件不重叠、彼此不依赖对方产出」的工作包，**包数就是今天的 Rust 程序员人数**（至少 1 名，不设上限，也不许沿用昨天的人数）。写规格时语义不许含糊、验收必须可判定。
+2. 每包一个 worktree：git worktree add -f .work/wNpK HEAD；把 lumen/target 整个复制进去复用依赖编译（增量构建约 3–10 s）。
+3. 并行派 Rust 程序员（每人一个 worktree，三件产出：代码 / .work-report-pK.md / .work/patches/wNpK.patch）。
+   派单红线：只准改自己 worktree，绝不许写主仓库目录；补丁必须 --exclude 掉自己的报告文件。
+4. 另派 1 个系统优化工程师（只动 bench/ scripts/ .github/ dev/verify-all.sh）与 1 个美术 UI 工程师（只动 index.html、README.md），二者与 Rust 包文件不重叠时才开。
+5. 派 1 个刻薄项目经理独立复核（干净基线逐包单独打补丁、自己复跑、只认证据），出 dev/reviews/<日期>-waveN.md。
+6. 总管合并：git apply -3 --exclude='.work-report-*'；解冲突、修掉审查点名的必修项；跑 ./dev/verify-all.sh 全绿（六项：build、test、bootstrap、verify、fastcmp、guard）。
+7. 版本按 dev/ORG.md 的纪律推进（新能力 → 0.7.0 / 0.8.0…，修 bug → PATCH），据实更新 docs/CHANGELOG.md、docs/ROADMAP.md、README、index.html、dev/waves/<日期>.md。
+8. 提交并推送（push 必须带 token 头，见下），然后立刻开始下一轮。
 
 push 命令（直接可执行）：
 TOK=$(sed -n 's/.*oauth_token: *//p' ~/.config/gh/hosts.yml | tr -d ' "')
@@ -40,5 +41,6 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 1 | v0.4.0 | `?` 运算符、fmt 行内规范化、LSP 补全/跳转、`std/` 第一批、CI 与打包、`lumen new` | 已合并并推送 |
 | Wave 2 | v0.5.0 | 内建遮蔽统一、`std/` 第二批（map/set/json）、LSP rename + rangeFormatting、`[deps]` 与 manifest、性能护栏与官网同步 | 已合并并推送 |
 | Wave 3 | v0.6.0 | `bool[]` 三档打通、内建名单单一来源、`[deps]` 传递性、`std/` 第三批（fs/time）、零捕获闭包进 JIT、多段编译 extern 去重、验收接入护栏 | 已合并并推送 |
+| Wave 4 | v0.7.0 | 非致命文件内建（`read_file_ok`/`write_file_ok`/`file_exists`）+ `std/fs` 真返回失败、LSP 增量同步（UTF-16）、闭包 JIT 标量捕获进机器码、护栏 5 子轮×3 次稳健口径、官网交互收口 | 已合并并推送 |
 
-排队区见 `dev/BACKLOG.md`，下一轮首选 S11「运行时非致命文件内建」与 S12「把 codegen/jit 的内建表并入 `builtins.rs`」，其次是 S3b「闭包 JIT 第二阶段」。
+排队区见 `dev/BACKLOG.md`。下一轮首选 **S12**「把 `codegen::builtin_c_name` 与 `jit.rs` 的手抄内建表并入 `builtins.rs`」，其次 **S14**「`T_SARR` 结构体数组槽位写回双档回归」与 **S13b**「安静机器 A/B 后决定是否重录 baseline」。S11 / S7 / S3b（阶段二）/ S13（口径主体）已完成，别再重提。

@@ -1,7 +1,8 @@
 //! P5 第一阶段：零捕获闭包 + 直接调用进 JIT 的端到端测试。
 //!
 //! 支持形状：`local f = function (x: T): U ... end; f(args)`，闭包体不引用任何外层
-//! 变量。带捕获、闭包进数组/结构体/map、闭包跨函数传递的程序一律安全退回解释执行。
+//! 变量。带标量捕获的闭包见 `jit_closure2.rs`；捕获容器、闭包进数组/结构体/map、
+//! 闭包跨函数传递的程序一律安全退回解释执行。
 //!
 //! 校验口径：
 //! - 解释档（`run_capture`，JIT 关闭）作为黄金输出；
@@ -129,9 +130,9 @@ fn zero_capture_direct_call_jits_and_matches_interp() {
 
 const CAPTURE_SRC: &str = r#"
 function main(): int
-  local y = 5;
+  local a: int[] = [1, 2, 3];
   local f = function (x: int): int
-    return x + y;
+    return x + len(a);
   end;
   print(f(3));
   return 0

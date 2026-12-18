@@ -526,7 +526,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.6.0</span>
+      <span class="nav-ver">v0.7.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
@@ -548,7 +548,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.6.0 · 自举通过 · Apache-2.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.7.0 · 自举通过 · Apache-2.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -900,6 +900,49 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.7.0 新增 ===== -->
+<section class="sec release" id="v070">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.7.0</span>
+      <h2>把"只能崩"的地方，改成能判断</h2>
+      <p>三个代码工作包 + 工程健康 + 官网收口并行，刻薄项目经理在干净基线上逐包复跑后合并。原文在 <code>dev/waves/2026-12-19.md</code> 与 <code>dev/reviews/2026-12-19-wave4.md</code>。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">运行时</span>
+        <h4>文件 I/O 失败不再等于进程结束</h4>
+        <p>新增 <code>read_file_ok</code>、<code>write_file_ok</code>、<code>file_exists</code> 三个内建：读失败返回空串、写失败返回 <code>false</code>，原因落进 <code>last_error()</code>。原来那两个 <code>read_file</code> / <code>write_file</code> 保持原样的受控退出语义，既有程序行为一个字节没变。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">std/fs</span>
+        <h4>标准库终于能返回"写入失败"</h4>
+        <p><code>fs.write</code> / <code>fs.append</code> 返回真实的 <code>bool</code>；<code>fs.exists</code> 改走 <code>stat</code>，不再借 <code>exec("test -e …")</code> 绕 <code>/bin/sh</code>，路径里有单引号也能用。<code>append</code> 仍是读改写、非原子，文件头照实写着。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">LSP</span>
+        <h4>增量文档同步</h4>
+        <p><code>textDocumentSync</code> 从 1 升到 2：带 range 的编辑按 <strong>UTF-16 码元</strong>换算，中文、emoji 代理对、CRLF 都落在正确位置；越界 range 截断或忽略，不 panic、服务继续。连续增量编辑后的补全结果与一次性全量替换逐字节一致。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">JIT</span>
+        <h4>带标量捕获的闭包进机器码</h4>
+        <p>闭包升格成带隐藏 env 参数的合成函数，捕获值按声明时快照打包。捕获 <code>int</code>/<code>bool</code>/<code>float</code> 的闭包现在真的走机器码；捕获容器、存进容器、跨函数传递的继续安全退回解释。21 个示例的 JIT 集合改动前后逐字节一致，只增不减。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">闸门</span>
+        <h4>护栏不再被一个抖动内核带跑</h4>
+        <p><code>struct</code> 同机同二进制一天内能从 3.6 ms 抖到 7.2 ms，旧口径的中位数判定对此毫无意义。新口径每内核 5 子轮 × 3 次、子轮取最小再取中位数，<strong>25% 门槛一点没放松</strong>；人为拖慢 30% 仍然亮红，空载噪声不再误报，高方差内核单独标注 CV 与上抬带。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">验收</span>
+        <h4>这一版跑了什么</h4>
+        <p><code>cargo test</code> 109 项全绿、自举固定点 <code>C1 == C2</code>、<code>verify.sh</code> 21/21 双档、对拍 55 个零问题、九内核护栏全过。顺手删掉误提交的旧副本 <code>lumen/src/lib.rs.orig</code>。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -1168,7 +1211,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.6.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.7.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1416,39 +1459,63 @@ document.querySelectorAll(".tabs button").forEach(function(b){
   });
 });
 
-// 复制
+// 复制：优先 Clipboard API，失败降级 execCommand；两种都不可用时给可见提示，不向 console 抛错
 document.querySelectorAll(".copy").forEach(function(btn){
   btn.addEventListener("click", function(){
     var pre = btn.closest(".code").querySelector("pre");
     var txt = pre.innerText;
-    var done = function(){ btn.textContent="已复制"; setTimeout(function(){btn.textContent="复制";},1400); };
+    var reset = function(){ btn.textContent="复制"; };
+    var ok = function(){
+      btn.textContent="已复制"; setTimeout(reset, 1400);
+    };
+    var fail = function(){
+      btn.textContent="复制失败"; setTimeout(reset, 1400);
+    };
+    var fallback = function(){
+      var ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.style.position="fixed"; ta.style.opacity="0";
+      ta.style.top="0"; ta.style.left="0";
+      document.body.appendChild(ta); ta.select();
+      var copied = false;
+      try{ copied = document.execCommand("copy"); }catch(e){ copied = false; }
+      document.body.removeChild(ta);
+      if (copied) ok(); else fail();
+    };
     if (navigator.clipboard && navigator.clipboard.writeText){
-      navigator.clipboard.writeText(txt).then(done).catch(function(){fallback(txt,done);});
-    } else { fallback(txt,done); }
+      navigator.clipboard.writeText(txt).then(ok).catch(fallback);
+    } else { fallback(); }
   });
 });
-function fallback(txt, cb){
-  var ta = document.createElement("textarea");
-  ta.value = txt; ta.style.position="fixed"; ta.style.opacity="0";
-  document.body.appendChild(ta); ta.select();
-  try{ document.execCommand("copy"); cb(); }catch(e){}
-  document.body.removeChild(ta);
-}
 
 // 移动端菜单
 var burger = document.getElementById("burger");
+var navlinks = document.getElementById("navlinks");
+function closeMenu(){
+  navlinks.classList.remove("open");
+  burger.setAttribute("aria-expanded","false");
+  burger.setAttribute("aria-label","打开菜单");
+}
 burger.addEventListener("click", function(){
-  var links = document.getElementById("navlinks");
-  var open = links.classList.toggle("open");
+  var open = navlinks.classList.toggle("open");
   burger.setAttribute("aria-expanded", open ? "true" : "false");
   burger.setAttribute("aria-label", open ? "关闭菜单" : "打开菜单");
 });
 document.querySelectorAll("#navlinks a").forEach(function(a){
-  a.addEventListener("click", function(){
-    document.getElementById("navlinks").classList.remove("open");
-    burger.setAttribute("aria-expanded","false");
-    burger.setAttribute("aria-label","打开菜单");
-  });
+  a.addEventListener("click", closeMenu);
+});
+// Esc 关闭菜单并把焦点还给按钮；点击菜单外区域同样关闭
+document.addEventListener("keydown", function(e){
+  if (e.key === "Escape" && navlinks.classList.contains("open")){
+    closeMenu();
+    burger.focus();
+  }
+});
+document.addEventListener("pointerdown", function(e){
+  if (navlinks.classList.contains("open") &&
+      !navlinks.contains(e.target) && !burger.contains(e.target)){
+    closeMenu();
+  }
 });
 
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）

@@ -24,7 +24,10 @@ fn arg_fixture(name: &str, ty: BuiltinTy, idx: usize) -> String {
         "len" => return "\"abc\"".to_string(),
         // 写文件探针落到 /dev/null，避免在测试 cwd 留下临时文件
         "write_file" => return (if idx == 0 { "\"/dev/null\"" } else { "\"x\"" }).to_string(),
+        "write_file_ok" => return (if idx == 0 { "\"/dev/null\"" } else { "\"x\"" }).to_string(),
         "read_file" => return "\"/dev/null\"".to_string(),
+        "read_file_ok" => return "\"/dev/null\"".to_string(),
+        "file_exists" => return "\"/dev/null\"".to_string(),
         "run" | "exec" => return "\"true\"".to_string(),
         _ => {}
     }

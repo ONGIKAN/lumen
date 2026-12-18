@@ -8,6 +8,8 @@
 #include <stdint.h>
 #include <math.h>
 #include <pthread.h>
+#include <errno.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -1291,6 +1293,58 @@ static lm_val lm_write_file(lm_val p, lm_val d) {
   fclose(f);
   free(path);
   return Vvoid();
+}
+
+/* 非致命文件内建：失败不退出，把 "tag: path: 原因" 写进错误槽。 */
+static inline void lm_fs_set_error(const char* tag, const char* path, int errn) {
+  char b[512];
+  snprintf(b, sizeof b, "%s: %s: %s", tag, path, strerror(errn));
+  lm_set_error(Vstrn(b, (i64)strlen(b)));
+}
+static inline lm_val lm_read_file_ok(lm_val p) {
+  lm_val ps = lm_to_string(p);
+  char* path = (char*)malloc((size_t)ps.u.s->len + 1);
+  memcpy(path, ps.u.s->data, (size_t)ps.u.s->len);
+  path[ps.u.s->len] = 0;
+  errno = 0;
+  i64 n = 0;
+  char* d = read_entire(path, &n);
+  if (!d) {
+    lm_fs_set_error("read_file_ok", path, errno);
+    free(path);
+    return Vstrn("", 0);
+  }
+  lm_val v = Vstrn(d, n);
+  free(d); free(path);
+  return v;
+}
+static inline lm_val lm_write_file_ok(lm_val p, lm_val d) {
+  lm_val ps = lm_to_string(p);
+  char* path = (char*)malloc((size_t)ps.u.s->len + 1);
+  memcpy(path, ps.u.s->data, (size_t)ps.u.s->len);
+  path[ps.u.s->len] = 0;
+  lm_val ds = lm_to_string(d);
+  errno = 0;
+  FILE* f = fopen(path, "wb");
+  if (!f) {
+    lm_fs_set_error("write_file_ok", path, errno);
+    free(path);
+    return Vbool(0);
+  }
+  fwrite(ds.u.s->data, 1, (size_t)ds.u.s->len, f);
+  fclose(f);
+  free(path);
+  return Vbool(1);
+}
+static inline lm_val lm_file_exists(lm_val p) {
+  lm_val ps = lm_to_string(p);
+  char* path = (char*)malloc((size_t)ps.u.s->len + 1);
+  memcpy(path, ps.u.s->data, (size_t)ps.u.s->len);
+  path[ps.u.s->len] = 0;
+  struct stat st;
+  int ok = stat(path, &st) == 0;
+  free(path);
+  return Vbool(ok);
 }
 static lm_val lm_run(lm_val c) {
   lm_val cs = lm_to_string(c);

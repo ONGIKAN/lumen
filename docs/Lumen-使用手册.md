@@ -849,7 +849,7 @@ lumen fmt src/main.lm  # 指定文件
 lumen lsp          # stdio + JSON-RPC 2.0
 ```
 
-支持 `initialize`、`textDocument/didOpen|didChange|didSave|didClose`，每次变更后把语法/类型诊断 `publishDiagnostics` 推回去，诊断内容与 `lumen check` 完全同源。全量同步（`textDocumentSync: 1`）。
+支持 `initialize`、`textDocument/didOpen|didChange|didSave|didClose`，每次变更后把语法/类型诊断 `publishDiagnostics` 推回去，诊断内容与 `lumen check` 完全同源。**增量同步**（`textDocumentSync: 2`）：`didChange` 既接受无 `range` 的全量替换，也接受带 `range` 的增量编辑；位置按 LSP 规范以 UTF-16 码元换算（中文 1 码元、emoji 代理对 2 码元，CRLF 换行也正确处理），越界 range 会被截断或忽略而不会让服务退出。增量编辑后的语义与「一次性全量替换同一最终文本」逐字节一致；编辑器仍会整文档重解析，暂无增量 AST。
 
 已支持的语言能力：
 

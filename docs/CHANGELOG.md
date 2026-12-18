@@ -2,6 +2,30 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.7.0] - 2026-12-19
+
+Wave-4 三个代码工作包 + 系统健康 + 官网收口并行开发，刻薄项目经理在干净基线上逐包复跑（P1/P2/P5 通过，P3 闭环条件通过，P4 有条件通过，无打回项）。派单与收工记录见 `dev/waves/2026-12-19.md`，审查原文见 `dev/reviews/2026-12-19-wave4.md`。
+
+### 新增
+
+- **非致命文件内建**：运行时新增 `read_file_ok(path) -> string`、`write_file_ok(path, data) -> bool`、`file_exists(path) -> bool`。读失败返回 `""`、写失败返回 `false`，原因写进既有错误槽（`last_error()`），进程继续跑；`file_exists` 走 `stat`，不经过 shell。解释档、默认 C 多段编译、`--legacy` 单 TU、自举编译器四条路径同时认得这三个名字，`builtins.rs` 表与 `jit.rs` 的自由变量分类表同步。
+- **`std/fs.lm` 真正返回失败**：`write` / `append` 返回真实 `bool`；`exists` 改走 `file_exists`（路径含单引号不再失效）；`read` 直接用 `read_file_ok`。`append` 仍是读改写、非原子，文件头与 `docs/std.md` 照实写明。旧的 `read_file` / `write_file` 保持原受控退出语义，既有程序行为零变化。
+- **LSP 增量文档同步**：`textDocumentSync` 由 1 升为 2；`didChange` 同时接受全量替换与带 `range` 的增量编辑，位置按 LSP 规范以 UTF-16 码元换算（中文、emoji 代理对、CRLF 均覆盖）。越界 range 截断或忽略，不 panic、服务继续。新增 `lumen/tests/lsp_incremental.rs`：真实 JSON-RPC 会话下，连续 4 次增量编辑后的补全帧体与一次性全量替换逐字节一致。
+- **闭包进 JIT 第二阶段（标量捕获）**：闭包体只引用标量（`int` / `bool` / `float`）外层变量、且只在声明它的函数体内被直接调用时，闭包升格为带隐藏 `env` 参数的合成函数，捕获值按声明时快照打包进 env 缓冲区，调用点直接调用。捕获容器、闭包进容器、跨函数传递仍安全退回解释。新增 `lumen/tests/jit_closure2.rs`；21 个示例的 `LUMEN_JIT_DEBUG` 集合改动前后逐字节一致，只增不减。
+- **性能护栏稳健口径**：`bench/guard.sh` 改为每内核跑 5 个子轮（`--rounds`）× 每子轮 3 次（新参数 `--repeats`），子轮取最小值、再对子轮最小值取中位数作为读数；25% 硬门槛不变，`--tolerance` 未放松。新增方差标注（`CV%`、上抬带 `band%`、`[高方差]` 标签，分类阈值写进 `bench/BENCH.md`），`--update` 会把 `repeats` / 方差字段一并写进基线；新增 `--help`。
+
+### 修复 / 清理
+
+- **删掉误提交的旧副本 `lumen/src/lib.rs.orig`**：v0.4.0 时代的残留文件（版本号还停在 0.4.0，且缺少 `builtins` / `manifest` 两个模块声明），仓库内无任何引用，Wave-3 审查已点名建议单独删除。
+
+### 已知限制（本轮新增/仍存在）
+
+- 三个新内建的错误原因文案三档不完全一致：解释档尾部带 Rust 的 `(os error N)`，C 侧 `strerror` 不带；探针只断言错误槽非空，不锁原因全文（既有 fatal 内建同口径，非本轮引入）。
+- `fs.read` 对「文件不存在」以外的 I/O 失败仍沿用 `fs.read: 文件不存在` 文案，原因原文被覆盖。
+- 闭包 JIT 仍有四类缺口：无引用合成入口未剔除、env 缓冲区不回收、闭包体内再调闭包（嵌套句柄）仍退回解释、解释器 ↔ JIT 的闭包值封送未扩。
+- `bench/baseline.json` 本轮**未**重录：审查指出存量基线偏乐观（人为 +30% 的 `map` 对存量基线只有 +12.7%，未越 25%）。按 `dev/ORG.md` 纪律，需安静机器上干净树 / 合并树各 ≥5 次 A/B 后再决定是否 `--update`，禁止用 `--tolerance` 放水。
+- `scripts/package.sh` 仍无显式离线 / 非 x86 闸门与专用诊断；跨平台问题只有静态源码证据，未在 macOS / Windows 实编译。
+
 ## [0.6.0] - 2026-12-18
 
 Wave-3 七个工作包并行开发，刻薄项目经理逐包独立复核（P4 的 `std/time.lm` 被打回、由总管修掉编译器侧阻塞项后重新放行）。审查记录见 `dev/reviews/2026-12-18-wave3.md`。
