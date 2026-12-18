@@ -1,0 +1,43 @@
+-- std/time.lm —— 单调计时最小工具（标准库第三批）
+-- 边界（务必阅读）：
+-- 1. 唯一时间源是 libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 CLOCKS_PER_SEC 计），
+--    不是墙钟时间；在 Linux glibc 上 CLOCKS_PER_SEC = 1,000,000。tick 受调度 / CPU 占用影响，
+--    不适合做墙钟截止时间。
+-- 2. 纯解释档（run_capture）运行时还没有时钟源，extern `clock` 在该档会被明确拒绝；
+--    本模块在 JIT / C 原生后端可运行。该运行时缺口已记入 docs/std.md §2.8。
+-- 3. 本模块不提供：sleep、本地日期 / 星期 / 时区格式化、墙钟时间——运行时没有对应能力，不硬造。
+-- 4. 毫秒换算沿用仓库 bench 口径：毫秒 = (t1 - t0) / 1000；tick 差为负（回绕 / 异常）时钳为 0，
+--    不做负溢出。
+
+extern fn clock(): int64
+
+module time
+  -- 当前时钟读数（tick，非墙钟秒）。调用方把它作为 t0 传给 ms_since / elapsed_str。
+  export function now_sec(): int
+    return clock()
+  end
+
+  -- 距 t0 的毫秒数；当前读数早于 t0 时返回 0，不产生负值。
+  export function ms_since(t0: int): int
+    local diff = clock() - t0;
+    if diff < 0 then
+      return 0
+    end;
+    return diff / 1000
+  end
+
+  -- 距 t0 的耗时，格式定死为 `S.MMMs`：秒的整数部分 + 三位毫秒小数 + 后缀 `s`。
+  -- 全程整数运算，不依赖浮点格式化；例：0ms → "0.000s"，5ms → "0.005s"，1234ms → "1.234s"。
+  export function elapsed_str(t0: int): string
+    local ms = ms_since(t0);
+    local sec = ms / 1000;
+    local rem = ms % 1000;
+    local pad = "";
+    if rem < 10 then
+      pad = "00"
+    elseif rem < 100 then
+      pad = "0"
+    end;
+    return to_string(sec) .. "." .. pad .. to_string(rem) .. "s"
+  end
+end

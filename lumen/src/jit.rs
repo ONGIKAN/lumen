@@ -94,36 +94,39 @@ impl KKind {
 }
 
 /// 变量的机器层类型：标量走寄存器，容器走指针（i64）
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum VTy {
     Reg(Ty),
     K(KKind),
     /// 结构体元素指针（`local p = ps[i]` 之后的 p）
     Elem(u32),
+    /// 零捕获闭包句柄：编译期对应一个提升出来的合成顶层函数（名字存在这里）。
+    /// 句柄不进寄存器、不进机器码；只在调用点按名字解析成直接调用。
+    FnHandle(String),
 }
 
 impl VTy {
-    fn reg(self) -> Ty {
+    fn reg(&self) -> Ty {
         match self {
-            VTy::Reg(t) => t,
+            VTy::Reg(t) => *t,
             _ => Ty::I,
         }
     }
-    fn kind(self) -> Option<KKind> {
+    fn kind(&self) -> Option<KKind> {
         match self {
-            VTy::K(k) => Some(k),
+            VTy::K(k) => Some(*k),
             _ => None,
         }
     }
-    fn elem_sid(self) -> Option<u32> {
+    fn elem_sid(&self) -> Option<u32> {
         match self {
-            VTy::Elem(s) => Some(s),
+            VTy::Elem(s) => Some(*s),
             _ => None,
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Var {
     v: Variable,
     t: VTy,
@@ -192,13 +195,302 @@ const EXT_OK: &[&str] = &["clock"];
 
 // ---------------------------------------------------------------- 扫描
 
+/// 内建名（与解释器 `is_builtin` 对齐；仅用于自由变量分类，不代表 JIT 支持该内建）
+const BUILTIN_NAMES: &[&str] = &[
+    "print",
+    "to_string",
+    "len",
+    "push",
+    "substr",
+    "find",
+    "char_at",
+    "ord",
+    "chr",
+    "parse_int",
+    "parse_float",
+    "error",
+    "read_file",
+    "write_file",
+    "run",
+    "exec",
+    "get_args",
+    "env",
+    "exit",
+    "cpu_count",
+    "set_error",
+    "last_error",
+    "clear_error",
+    "has_error",
+];
+
+/// 收集一个闭包作用域内绑定的全部名字：形参、体内局部、以及嵌套闭包的形参/局部。
+/// `free_vars` 是保守候选集，会把嵌套闭包自己的形参/局部也报出来，
+/// 用这张表把它们从「外层捕获」里剔除。
+fn bound_set(params: &[Param], body: &Block) -> HashSet<String> {
+    let mut s: HashSet<String> = HashSet::new();
+    for p in params {
+        s.insert(p.name.clone());
+    }
+    bound_block(body, &mut s);
+    s
+}
+
+fn bound_block(b: &Block, s: &mut HashSet<String>) {
+    for st in &b.stats {
+        match st {
+            Stat::Local { binds, init } => {
+                for bd in binds {
+                    s.insert(bd.name.clone());
+                }
+                for e in init {
+                    bound_exp(e, s);
+                }
+            }
+            Stat::Assign { target, value } => {
+                bound_exp(value, s);
+                for seg in &target.path {
+                    if let PathSeg::Index(e) = seg {
+                        bound_exp(e, s);
+                    }
+                }
+            }
+            Stat::If { arms, els } => {
+                for (c, bl) in arms {
+                    bound_exp(c, s);
+                    bound_block(bl, s);
+                }
+                if let Some(e) = els {
+                    bound_block(e, s);
+                }
+            }
+            Stat::While { cond, body } => {
+                bound_exp(cond, s);
+                bound_block(body, s);
+            }
+            Stat::ForNum { var, lo, hi, step, body, .. } => {
+                s.insert(var.clone());
+                bound_exp(lo, s);
+                bound_exp(hi, s);
+                if let Some(x) = step {
+                    bound_exp(x, s);
+                }
+                bound_block(body, s);
+            }
+            Stat::ForIn { vars, iter, body } => {
+                for v in vars {
+                    s.insert(v.clone());
+                }
+                bound_exp(iter, s);
+                bound_block(body, s);
+            }
+            Stat::Return(Some(e)) => bound_exp(e, s),
+            _ => {}
+        }
+    }
+}
+
+fn bound_exp(e: &Exp, s: &mut HashSet<String>) {
+    match e {
+        Exp::Closure { params, ret: _, body } => {
+            for p in params {
+                s.insert(p.name.clone());
+            }
+            bound_block(body, s);
+        }
+        Exp::Unary(_, a) => bound_exp(a, s),
+        Exp::Binary(_, a, c) => {
+            bound_exp(a, s);
+            bound_exp(c, s);
+        }
+        Exp::Index(a, i) => {
+            bound_exp(a, s);
+            bound_exp(i, s);
+        }
+        Exp::Field(a, _) => bound_exp(a, s),
+        Exp::ArrayLit(v) => {
+            for x in v {
+                bound_exp(x, s);
+            }
+        }
+        Exp::MapLit(v) => {
+            for en in v {
+                if let MapKey::Expr(k) = &en.key {
+                    bound_exp(k, s);
+                }
+                bound_exp(&en.val, s);
+            }
+        }
+        Exp::StructLit(_, fields) => {
+            for (_, v) in fields {
+                bound_exp(v, s);
+            }
+        }
+        Exp::Call(c, args) => {
+            bound_exp(c, s);
+            for a in args {
+                bound_exp(a, s);
+            }
+        }
+        Exp::Question(x, _) => bound_exp(x, s),
+        _ => {}
+    }
+}
+
+/// 预扫描：把「零捕获」闭包提升为合成顶层函数。
+///
+/// 自由变量候选里，凡不属于顶层函数 / 本程序 extern / 内建名的，一律按捕获处理
+/// （保守退回解释执行），本包不碰带捕获闭包、闭包进容器、闭包跨函数传递。
+fn hoist_closures(
+    body: &Block,
+    top: &HashSet<String>,
+    synth: &mut HashMap<String, FuncDef>,
+    clo_map: &mut HashMap<usize, String>,
+    seq: &mut u32,
+) {
+    walk_block(body, top, synth, clo_map, seq);
+}
+
+fn walk_block(
+    b: &Block,
+    top: &HashSet<String>,
+    synth: &mut HashMap<String, FuncDef>,
+    clo_map: &mut HashMap<usize, String>,
+    seq: &mut u32,
+) {
+    for s in &b.stats {
+        walk_stat(s, top, synth, clo_map, seq);
+    }
+}
+
+fn walk_stat(
+    s: &Stat,
+    top: &HashSet<String>,
+    synth: &mut HashMap<String, FuncDef>,
+    clo_map: &mut HashMap<usize, String>,
+    seq: &mut u32,
+) {
+    match s {
+        Stat::Local { init, .. } => {
+            for e in init {
+                walk_exp(e, top, synth, clo_map, seq);
+            }
+        }
+        Stat::Assign { value, target } => {
+            walk_exp(value, top, synth, clo_map, seq);
+            for seg in &target.path {
+                if let PathSeg::Index(e) = seg {
+                    walk_exp(e, top, synth, clo_map, seq);
+                }
+            }
+        }
+        Stat::If { arms, els } => {
+            for (c, b) in arms {
+                walk_exp(c, top, synth, clo_map, seq);
+                walk_block(b, top, synth, clo_map, seq);
+            }
+            if let Some(b) = els {
+                walk_block(b, top, synth, clo_map, seq);
+            }
+        }
+        Stat::While { cond, body } => {
+            walk_exp(cond, top, synth, clo_map, seq);
+            walk_block(body, top, synth, clo_map, seq);
+        }
+        Stat::ForNum { lo, hi, step, body, .. } => {
+            walk_exp(lo, top, synth, clo_map, seq);
+            walk_exp(hi, top, synth, clo_map, seq);
+            if let Some(s) = step {
+                walk_exp(s, top, synth, clo_map, seq);
+            }
+            walk_block(body, top, synth, clo_map, seq);
+        }
+        Stat::Call(e) => walk_exp(e, top, synth, clo_map, seq),
+        _ => {}
+    }
+}
+
+fn walk_exp(
+    e: &Exp,
+    top: &HashSet<String>,
+    synth: &mut HashMap<String, FuncDef>,
+    clo_map: &mut HashMap<usize, String>,
+    seq: &mut u32,
+) {
+    match e {
+        Exp::Closure { params, ret, body } => {
+            let bound = bound_set(params, body);
+            let free = free_vars(params, body);
+            let captures = free.iter().any(|n| !top.contains(n) && !bound.contains(n));
+            if captures {
+                return;
+            }
+            let name = format!("__c{}", *seq);
+            *seq += 1;
+            synth.insert(
+                name.clone(),
+                FuncDef {
+                    name: name.clone(),
+                    module: String::new(),
+                    exported: false,
+                    params: params.clone(),
+                    ret: ret.clone(),
+                    body: body.clone(),
+                },
+            );
+            clo_map.insert(e as *const Exp as usize, name);
+            walk_block(body, top, synth, clo_map, seq);
+        }
+        Exp::Unary(_, a) => walk_exp(a, top, synth, clo_map, seq),
+        Exp::Binary(_, a, c) => {
+            walk_exp(a, top, synth, clo_map, seq);
+            walk_exp(c, top, synth, clo_map, seq);
+        }
+        Exp::Index(a, i) => {
+            walk_exp(a, top, synth, clo_map, seq);
+            walk_exp(i, top, synth, clo_map, seq);
+        }
+        Exp::Field(a, _) => walk_exp(a, top, synth, clo_map, seq),
+        Exp::ArrayLit(v) => {
+            for x in v {
+                walk_exp(x, top, synth, clo_map, seq);
+            }
+        }
+        Exp::MapLit(v) => {
+            for en in v {
+                if let MapKey::Expr(k) = &en.key {
+                    walk_exp(k, top, synth, clo_map, seq);
+                }
+                walk_exp(&en.val, top, synth, clo_map, seq);
+            }
+        }
+        Exp::StructLit(_, fields) => {
+            for (_, v) in fields {
+                walk_exp(v, top, synth, clo_map, seq);
+            }
+        }
+        Exp::Call(c, args) => {
+            walk_exp(c, top, synth, clo_map, seq);
+            for a in args {
+                walk_exp(a, top, synth, clo_map, seq);
+            }
+        }
+        Exp::Question(x, _) => walk_exp(x, top, synth, clo_map, seq),
+        _ => {}
+    }
+}
+
 /// 判断一个函数能否整只编成机器码，并收集「哪些变量是容器、是哪种容器」。
 ///
 /// 生成阶段就按这里的结论写代码，所以扫描必须保守：任何拿不准的形状一律判否，
 /// 让这个函数留在解释器里。
 struct Scan<'a> {
     kinds: HashMap<String, VTy>,
+    /// 当前已判定可 JIT 的函数集合（传递闭包迭代中变化）
     all: &'a HashSet<String>,
+    /// 程序级名字全集：顶层函数 + extern + 内建；自由变量分类用
+    top: &'a HashSet<String>,
+    /// 闭包字面量地址 → 合成函数名（预扫描产物）
+    clo_map: &'a HashMap<usize, String>,
     sid: &'a HashMap<String, u32>,
     ok: bool,
 }
@@ -206,6 +498,32 @@ struct Scan<'a> {
 impl<'a> Scan<'a> {
     fn cont(&self, n: &str) -> Option<KKind> {
         self.kinds.get(n).and_then(|t| t.kind())
+    }
+
+    /// 零捕获闭包能否进机器码：形参/返回只走现有 ABI；自由变量全是程序级名字；
+    /// 闭包体本身过一遍扫描。闭包体的局部表不污染外层函数。
+    fn closure_ok(&mut self, params: &[Param], ret: &Type, body: &Block) -> bool {
+        if params.len() > 4 {
+            return false;
+        }
+        if !params
+            .iter()
+            .all(|p| is_num_ty(&p.ty) || kind_of_ty(&p.ty, self.sid).is_some())
+        {
+            return false;
+        }
+        if !(is_num_ty(ret) || matches!(ret, Type::Void)) {
+            return false;
+        }
+        let bound = bound_set(params, body);
+        let free = free_vars(params, body);
+        if free.iter().any(|n| !self.top.contains(n) && !bound.contains(n)) {
+            return false;
+        }
+        let saved = self.kinds.clone();
+        let ok = self.block(body);
+        self.kinds = saved;
+        ok
     }
 
     fn block(&mut self, bl: &Block) -> bool {
@@ -224,6 +542,18 @@ impl<'a> Scan<'a> {
                 let mut good = true;
                 for (i, bd) in binds.iter().enumerate() {
                     let e = init.get(i);
+                    // 零捕获闭包：登记成句柄，调用点按合成函数名直接解析
+                    if let Some(Exp::Closure { params, ret, body }) = e {
+                        if self.closure_ok(params, ret, body) {
+                            let key = e.map(|x| x as *const Exp as usize).unwrap_or(0);
+                            let synth = self.clo_map.get(&key).cloned().unwrap_or_default();
+                            self.kinds
+                                .insert(bd.name.clone(), VTy::FnHandle(synth));
+                        } else {
+                            good = false;
+                        }
+                        continue;
+                    }
                     if let Some(k) = bd.ty.as_ref().and_then(|t| kind_of_ty(t, self.sid)) {
                         let ok = matches!(e, Some(Exp::ArrayLit(v)) if v.is_empty())
                             || matches!(e, Some(Exp::MapLit(v)) if v.is_empty());
@@ -273,6 +603,10 @@ impl<'a> Scan<'a> {
                 good
             }
             Stat::Assign { target, value } => {
+                // 闭包句柄不允许被整体重绑（句柄是编译期名字，不是机器码值）
+                if matches!(self.kinds.get(&target.base), Some(VTy::FnHandle(_))) {
+                    return false;
+                }
                 if target.path.is_empty() {
                     // 整体赋值：容器变量被重绑就走解释器
                     if self.cont(&target.base).is_some() {
@@ -340,7 +674,12 @@ impl<'a> Scan<'a> {
             return true;
         }
         match e {
-            Exp::Int(_) | Exp::Bool(_) | Exp::Float(_) | Exp::Name(_) => true,
+            Exp::Int(_) | Exp::Bool(_) | Exp::Float(_) => true,
+            // 闭包句柄只允许作为直接调用的 callee；出现在实参/运算/返回等位置一律退回解释
+            Exp::Name(n) => match self.kinds.get(n) {
+                Some(VTy::FnHandle(_)) => false,
+                _ => true,
+            },
             Exp::Unary(_, a) => self.exp(a),
             Exp::Binary(op, a, c) => !matches!(op, BinOp::Cat) && self.exp(a) && self.exp(c),
             Exp::Index(b, i) => {
@@ -355,7 +694,15 @@ impl<'a> Scan<'a> {
             Exp::MapLit(v) => v.is_empty(),
             // `?` 短路语义暂不进机器码：含 `?` 的函数整只退回解释执行，保证三档一致
             Exp::Question(..) => false,
+            Exp::Closure { params, ret, body } => self.closure_ok(params, ret, body),
             Exp::Call(c, args) => {
+                // 闭包句柄调用：编译期已知合成函数名
+                if let Exp::Name(n) = c.as_ref() {
+                    if let Some(VTy::FnHandle(synth)) = self.kinds.get(n) {
+                        let synth = synth.clone();
+                        return self.all.contains(&synth) && args.iter().all(|a| self.exp(a));
+                    }
+                }
                 let Exp::Name(n) = c.as_ref() else { return false };
                 if n == "print" {
                     return args.iter().all(|a| self.exp(a));
@@ -393,10 +740,12 @@ struct Ctxg<'a> {
     structs: &'a [StructDef],
     /// 结构体名 → sid
     sid: &'a HashMap<String, u32>,
+    /// 闭包字面量地址 → 合成函数名
+    clo_map: &'a HashMap<usize, String>,
 }
 
 fn vars_ty(vars: &HashMap<String, Var>) -> HashMap<String, VTy> {
-    vars.iter().map(|(k, v)| (k.clone(), v.t)).collect()
+    vars.iter().map(|(k, v)| (k.clone(), v.t.clone())).collect()
 }
 
 /// 表达式静态类型（只区分整数域 / 浮点域；容器一律当整数指针）
@@ -446,6 +795,9 @@ fn exp_ty(e: &Exp, tys: &HashMap<String, VTy>, cx: &Ctxg) -> Ty {
         },
         Exp::Call(c, _) => {
             if let Exp::Name(n) = c.as_ref() {
+                if let Some(VTy::FnHandle(s)) = tys.get(n) {
+                    return cx.ftys.get(s.as_str()).copied().unwrap_or(Ty::I);
+                }
                 if n == "print" || n == "push" {
                     return Ty::I;
                 }
@@ -595,7 +947,7 @@ fn gen_exp(
             let Exp::Name(n) = base.as_ref() else {
                 return b.ins().iconst(I64, 0);
             };
-            let Some(bv) = vars.get(n).copied() else {
+            let Some(bv) = vars.get(n).cloned() else {
                 return b.ins().iconst(I64, 0);
             };
             let Some(k) = bv.t.kind() else {
@@ -625,7 +977,7 @@ fn gen_exp(
             let Exp::Name(n) = b0.as_ref() else {
                 return b.ins().iconst(I64, 0);
             };
-            let Some(v) = vars.get(n).copied() else {
+            let Some(v) = vars.get(n).cloned() else {
                 return b.ins().iconst(I64, 0);
             };
             let Some(sid) = v.t.elem_sid() else {
@@ -658,7 +1010,7 @@ fn gen_exp(
             let Exp::Name(n) = a.as_ref() else {
                 return b.ins().iconst(I64, 0);
             };
-            match vars.get(n).copied() {
+            match vars.get(n).cloned() {
                 Some(v) if v.t.kind().is_some() => {
                     let base = b.use_var(v.v);
                     b.ins().load(I64, MemFlags::new(), base, 0)
@@ -788,6 +1140,39 @@ fn gen_exp(
         }
         Exp::MapLit(_) => b.ins().iconst(I64, 0),
         Exp::Call(c, args) => {
+            // 闭包句柄：编译期解析到合成函数的直接调用（零捕获，env 为空）
+            let handle = match c.as_ref() {
+                Exp::Name(n) => match vars.get(n) {
+                    Some(Var { t: VTy::FnHandle(s), .. }) => Some(s.clone()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(synth) = handle {
+                let mut vals = Vec::new();
+                for a in args {
+                    let at = exp_ty(a, &tys, cx);
+                    let v = gen_exp(b, vars, nv, cx, a);
+                    vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
+                }
+                return match cx.refs.get(&synth).copied() {
+                    Some(fref) => {
+                        let call = b.ins().call(fref, &vals);
+                        let res = b.inst_results(call);
+                        if res.is_empty() {
+                            b.ins().iconst(I64, 0)
+                        } else {
+                            let r = res[0];
+                            if cx.ftys.get(&synth) == Some(&Ty::F) {
+                                bitcast(b, Ty::F, r)
+                            } else {
+                                r
+                            }
+                        }
+                    }
+                    None => b.ins().iconst(I64, 0),
+                };
+            }
             let Exp::Name(n) = c.as_ref() else {
                 return b.ins().iconst(I64, 0);
             };
@@ -821,7 +1206,7 @@ fn gen_exp(
                 let Exp::Name(bn) = &args[0] else {
                     return b.ins().iconst(I64, 0);
                 };
-                let Some(bv) = vars.get(bn).copied() else {
+                let Some(bv) = vars.get(bn).cloned() else {
                     return b.ins().iconst(I64, 0);
                 };
                 let Some(k) = bv.t.kind() else {
@@ -942,6 +1327,14 @@ fn gen_stat(
     match s {
         Stat::Local { binds, init } => {
             for (i, bd) in binds.iter().enumerate() {
+                // 零捕获闭包句柄：不物化任何机器码值，只登记合成函数名
+                if let Some(Exp::Closure { .. }) = init.get(i) {
+                    let key = &init[i] as *const Exp as usize;
+                    let synth = cx.clo_map.get(&key).cloned().unwrap_or_default();
+                    let var = new_var(b, nv, Ty::I);
+                    vars.insert(bd.name.clone(), Var { v: var, t: VTy::FnHandle(synth) });
+                    continue;
+                }
                 let tys = vars_ty(vars);
                 if let Some(k) = bd.ty.as_ref().and_then(|t| kind_of_ty(t, cx.sid)) {
                     // 容器：新建一个 JArr / JMap
@@ -1020,11 +1413,11 @@ fn gen_stat(
         }
         Stat::Assign { target, value } => {
             let tys = vars_ty(vars);
-            let tv = vars.get(&target.base).map(|x| x.t).unwrap_or(VTy::Reg(Ty::I));
+            let tv = vars.get(&target.base).map(|x| x.t.clone()).unwrap_or(VTy::Reg(Ty::I));
             // 容器元素写
             if let Some(k) = tv.kind() {
                 if let Some(PathSeg::Index(ix)) = target.path.first() {
-                    let Some(bv) = vars.get(&target.base).copied() else {
+                    let Some(bv) = vars.get(&target.base).cloned() else {
                         return false;
                     };
                     let base = b.use_var(bv.v);
@@ -1073,7 +1466,7 @@ fn gen_stat(
             // p.x = v（结构体元素字段写）
             if let Some(sid) = tv.elem_sid() {
                 if let Some(PathSeg::Field(fname)) = target.path.first() {
-                    let Some(vr) = vars.get(&target.base).copied() else {
+                    let Some(vr) = vars.get(&target.base).cloned() else {
                         return false;
                     };
                     let Some(sd) = cx.structs.get(sid as usize) else {
@@ -1095,7 +1488,7 @@ fn gen_stat(
             let xt = exp_ty(value, &tys, cx);
             let raw = gen_exp(b, vars, nv, cx, value);
             let v = coerce(b, raw, xt, vt);
-            if let Some(vr) = vars.get(&target.base).copied() {
+            if let Some(vr) = vars.get(&target.base).cloned() {
                 b.def_var(vr.v, v);
             }
             false
@@ -1291,11 +1684,37 @@ pub fn build(prog: &Program) -> Option<Jit> {
     if std::env::var("LUMEN_NO_JIT").is_ok() {
         return None;
     }
-    let mut funcs: HashMap<String, &FuncDef> = HashMap::new();
+    let mut funcs: HashMap<String, FuncDef> = HashMap::new();
+    let mut top: HashSet<String> = HashSet::new();
     for it in &prog.items {
-        if let Item::Func(f) = it {
-            funcs.insert(f.name.clone(), f);
+        match it {
+            Item::Func(f) => {
+                funcs.insert(f.name.clone(), f.clone());
+                top.insert(f.name.clone());
+            }
+            Item::Extern(e) => {
+                top.insert(e.name.clone());
+            }
+            Item::Struct(_) => {}
         }
+    }
+    for b in BUILTIN_NAMES {
+        top.insert((*b).to_string());
+    }
+
+    // 零捕获闭包提升为合成顶层函数；带捕获/进容器/跨函数传递的闭包不进这一步。
+    // 预扫描与后续扫描/代码生成都走 funcs 克隆体；闭包字面量指针表以这批克隆为准。
+    // 已知缺口：合成 FuncDef 的函数体是再次克隆的副本，闭包体内再调另一个闭包时
+    // 内层指针对不上，外层函数退回解释（见 docs/JIT-CLOSURE.md §4.3），列入 P5-2。
+    let mut synth: HashMap<String, FuncDef> = HashMap::new();
+    let mut clo_map: HashMap<usize, String> = HashMap::new();
+    let mut clo_seq: u32 = 0;
+    for f in funcs.values() {
+        hoist_closures(&f.body, &top, &mut synth, &mut clo_map, &mut clo_seq);
+    }
+    for (n, f) in synth {
+        top.insert(n.clone());
+        funcs.insert(n, f);
     }
     let all: HashSet<String> = funcs.keys().cloned().collect();
 
@@ -1329,6 +1748,8 @@ pub fn build(prog: &Program) -> Option<Jit> {
         let mut sc = Scan {
             kinds: HashMap::new(),
             all: &all,
+            top: &top,
+            clo_map: &clo_map,
             sid: &sid,
             ok: true,
         };
@@ -1350,10 +1771,12 @@ pub fn build(prog: &Program) -> Option<Jit> {
         let mut changed = false;
         let snap = ok.clone();
         for n in snap.iter() {
-            let f = funcs[n];
+            let f = &funcs[n];
             let mut sc = Scan {
                 kinds: kinds_of.get(n).cloned().unwrap_or_default(),
                 all: &ok,
+                top: &top,
+                clo_map: &clo_map,
                 sid: &sid,
                 ok: true,
             };
@@ -1451,7 +1874,7 @@ pub fn build(prog: &Program) -> Option<Jit> {
 
     let mut entries: HashMap<String, Entry> = HashMap::new();
     for n in names.iter() {
-        let f = funcs[n.as_str()];
+        let f = &funcs[n.as_str()];
         let id = ids[n];
         let mut ctx = Context::new();
         ctx.func.signature = sig_of(&mut module, f.params.len());
@@ -1497,6 +1920,7 @@ pub fn build(prog: &Program) -> Option<Jit> {
             ret_ty: ty_of(&f.ret),
             structs: &structs,
             sid: &sid,
+            clo_map: &clo_map,
         };
         let mut bcx = FunctionBuilderContext::new();
         let mut vars: HashMap<String, Var> = HashMap::new();

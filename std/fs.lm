@@ -1,0 +1,105 @@
+-- std/fs.lm —— 文件与路径最小工具（标准库第三批）
+-- 边界（务必阅读）：
+-- 1. 运行时只提供 read_file / write_file 两个文件内建，二者在 I/O 失败时会直接 fatal 退出；
+--    本模块在 .lm 层无法把这种 fatal 捕获成返回值。能做到的容错：
+--      - exists() 用 shell 测试判定存在性；
+--      - read() 先查 exists，文件不存在才走 set_error + 返回 ""，避免对缺失文件直接撞 read_file；
+--      - write() / append() 仍调用 write_file，遇到权限不足 / 目录不存在等 I/O 错误时运行时会
+--        fatal，本模块无法把它转成 false（属运行时缺口，见 docs/std.md §2.7）。
+-- 2. 本模块不提供：目录遍历、文件删除、重命名、创建目录、sleep、本地日期时间格式化——
+--    运行时没有对应内建，也不硬造。
+-- 3. join() 只做分隔符拼接与去重斜杠，不做路径规范化（不解析 . / ..、不折叠重复斜杠的语义、
+--    不处理符号链接）。
+-- 4. 路径按原始字节透传；exists() 经 shell `test -e` 判定，路径里不能含单引号等 shell 元字符。
+
+module fs
+  -- 私有：shell 测试存在性；`test -e` 成立时回显 y（经 exec 取标准输出字符串）。
+  -- 注：内建 run 在运行时返回退出码整数，但当前 checker 把 run/exec 都标成字符串（既有编译器
+  -- 侧不一致），故这里走类型两端一致的 exec 读取回显，不使用 run 的退出码。
+  function shell_exists(path: string): bool
+    local r = exec("test -e '" .. path .. "' && echo y");
+    return #r > 0 and char_at(r, 0) == 121
+  end
+
+  -- 读取整文件文本。文件不存在：set_error("fs.read: 文件不存在") 并返回 ""。
+  -- 其余 I/O 错误（权限不足 / 读取中途竞态）运行时仍可能 fatal，见文件头边界 1。
+  export function read(path: string): string
+    if not shell_exists(path) then
+      set_error("fs.read: 文件不存在");
+      return ""
+    end;
+    return read_file(path)
+  end
+
+  -- 写整文件（覆盖式）。成功返回 true；I/O 错误运行时 fatal，本层无法转成 false（见边界 1）。
+  export function write(path: string, text: string): bool
+    write_file(path, text);
+    return true
+  end
+
+  -- 追加：读旧内容 + 新文本后整体写回。**非原子**：并发写入或中途失败会留下残缺文件；
+  -- 运行时没有 O_APPEND 直写内建，故本实现为读改写，不提供原子追加路径。
+  export function append(path: string, text: string): bool
+    local old = "";
+    if shell_exists(path) then
+      old = read_file(path)
+    end;
+    write_file(path, old .. text);
+    return true
+  end
+
+  -- 路径是否存在（任意类型文件对象，`test -e`）。经 shell 判定，路径不能含单引号等元字符。
+  export function exists(path: string): bool
+    return shell_exists(path)
+  end
+
+  -- 拼接两段路径，中间插入一个 `/`；去掉 a 末尾与 b 开头的重复斜杠。
+  -- 不做规范化：不解析 `.` / `..`、不折叠重复斜杠之外的语义、不处理符号链接。
+  export function join(a: string, b: string): string
+    local x = a;
+    local y = b;
+    while #x > 0 and char_at(x, #x - 1) == 47 do
+      x = substr(x, 0, #x - 1)
+    end;
+    while #y > 0 and char_at(y, 0) == 47 do
+      y = substr(y, 1, #y)
+    end;
+    if #x == 0 then
+      return y
+    end;
+    if #y == 0 then
+      return x
+    end;
+    return x .. "/" .. y
+  end
+
+  -- 按 `\n` 把文本切成行。规则（已固定，边界见测试）：
+  --   ""        → []            空文本没有行
+  --   "a"       → ["a"]
+  --   "a\n"     → ["a"]         末尾换行不产生空尾行
+  --   "a\nb"    → ["a", "b"]
+  --   "a\n\nb"  → ["a", "", "b"] 中间空行保留
+  --   "a\n\n"   → ["a", ""]     只去掉末尾一个空段，中间空行保留
+  -- 下标 / 长度按字节，不做 UTF-8 字符边界处理。
+  export function lines(text: string): string[]
+    local out: string[] = [];
+    local n = #text;
+    if n == 0 then
+      return out
+    end;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(text, i) == 10 then
+        push(out, substr(text, start, i));
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    -- 末尾非换行则补最后一段；末尾换行时 start == n，不再补空尾行。
+    if start < n then
+      push(out, substr(text, start, n))
+    end;
+    return out
+  end
+end

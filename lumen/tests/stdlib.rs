@@ -94,13 +94,44 @@ fn run_native(
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// 明确豁免黄金对拍的示例：必须是「原生/JIT 专用、解释档无时钟源或输出不确定」的那几个，
+/// 各自有本批次的专用测试兜底。**只允许列名字，不许拿"没写黄金输出"当豁免理由**——
+/// 表外来路不明的新示例会在这里直接判失败，防止有人靠漏写 expected 悄悄逃过对拍。
+const NATIVE_ONLY: &[&str] = &["time_demo"];
+
 fn collect_examples() -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = fs::read_dir(examples_dir())
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "lm").unwrap_or(false))
-        .collect();
+    // 收集口径：examples/*.lm 全部纳入黄金对拍（解释档 == 编译档 == expected/<名>.out）；
+    // 只有 NATIVE_ONLY 里点名的示例豁免，且豁免项必须**存在**对应的 .lm，否则同样判失败。
+    let mut files: Vec<PathBuf> = Vec::new();
+    for e in fs::read_dir(examples_dir()).unwrap() {
+        let p = match e {
+            Ok(e) => e.path(),
+            Err(_) => continue,
+        };
+        if p.extension().map(|x| x != "lm").unwrap_or(true) {
+            continue;
+        }
+        let stem = p.file_stem().unwrap().to_string_lossy().to_string();
+        let golden = examples_dir().join("expected").join(format!("{}.out", stem));
+        if NATIVE_ONLY.contains(&stem.as_str()) {
+            continue;
+        }
+        assert!(
+            golden.exists(),
+            "示例 {} 没有黄金输出 {}；要么补上 expected，要么这是原生专用示例而必须在 NATIVE_ONLY 里点名",
+            p.display(),
+            golden.display()
+        );
+        files.push(p);
+    }
+    // 豁免表不许有僵尸条目：点名了却找不到文件，说明名字写错或示例被删
+    for name in NATIVE_ONLY {
+        assert!(
+            examples_dir().join(format!("{}.lm", name)).exists(),
+            "NATIVE_ONLY 里的 {} 没有对应示例文件（名字写错或示例已被删）",
+            name
+        );
+    }
     files.sort();
     files
 }

@@ -2,6 +2,33 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.6.0] - 2026-12-18
+
+Wave-3 七个工作包并行开发，刻薄项目经理逐包独立复核（P4 的 `std/time.lm` 被打回、由总管修掉编译器侧阻塞项后重新放行）。审查记录见 `dev/reviews/2026-12-18-wave3.md`。
+
+### 修复
+
+- **`bool[]` 元素读写三档打通**：运行时 `lm_push` / `lm_idx_get` / `lm_idx_set` 补齐 `T_BARR` 分支，代码生成补 `for..in` 遍历 `bool[]` 的特化路径。此前结构体字段上的 `bool[]` 在默认 C 后端报「push 的第一个参数必须是数组」、在 `--legacy` 报「该类型不支持下标赋值」，只有解释档正确。`std/map.lm` 的 `used` 槽由 `int[]` 0/1 顶替改回原生 `bool[]`。
+- **多段编译 extern 包装重复定义**：分模块编译时每个 `.c` 都带一份 `lm_ext_x` 定义，多模块 + `extern fn` 链接报 `multiple definition`；现改为第一个模块出唯一一份定义、其余模块只出原型声明（`codegen::generate_fast_module_owning`）。
+- **`lumen/tests/stdlib.rs` 示例收集口径收紧**：无黄金输出的示例不再被静默跳过，必须显式列入 `NATIVE_ONLY` 豁免表（目前只有 `time_demo`），否则测试直接判失败；豁免表里的僵尸条目同样判失败。
+
+### 新增
+
+- **`[deps]` 传递性依赖**：依赖自己的 `lumen.toml` 也会被读取。顺序为先直接依赖（按声明顺序）、再按层序 BFS 展开间接依赖；去重键是规范化绝对路径（同名不同工程不会互相顶掉），先到先得；成环报错并给出完整环路径；依赖目录没有 `lumen.toml` 当叶子处理。
+- **标准库第三批 `std/fs.lm` / `std/time.lm`**：`fs.read/write/append/exists/join/lines`、`time.now_sec/ms_since/elapsed_str`。
+- **内建函数名单单一来源**：新增 `lumen/src/builtins.rs` 一张表（名字 / 元数 / 参数类型 / 返回类型 / 说明），checker 的类型判定、解释器的内建识别、LSP 补全三处都从表读；`checker::builtin_names()` 签名与输出不变。附带一致性测试：往表里加名字却不实现，测试会红。
+- **闭包进 JIT（第一阶段）**：零捕获闭包 + 直接调用（`local f = function (x: int) -> int …; f(3)`）进入 JIT；有捕获、存进容器、跨函数传递的闭包仍安全退回解释。设计与后续阶段见 `docs/JIT-CLOSURE.md`。
+- **`verify-all.sh` 接入性能护栏**：全量验收从 5 项变 6 项，`SKIP_GUARD=1` 可跳过但会明写「护栏被跳过」且不算通过；`scripts/package.sh` 补前置工具检查、`--tag` 存在性校验、包内条目复验与 `SHA256SUMS` 自验；CI 增加 `jq` 预检。
+- **官网与 README**：移动端导航、代码块一键复制、滚动目录高亮、`prefers-reduced-motion` 降级、焦点可见与跳转链接；正文灰字对比度从 3.48 提到 4.83（白底，WCAG 公式实测）。
+
+### 已知限制
+
+- `fs.read` / `fs.write` / `fs.append` 的 I/O 失败仍走运行时受控 `fatal`（关系不是崩溃，但 `.lm` 层接不住）；`fs.exists` 靠 `exec("test -e …")` 走 `/bin/sh`，路径不能含单引号。需要运行时补一对「返回错误码而不退出」的文件内建才能收口。
+- `time` 是 CPU 时钟（libc `clock()`），不是墙钟；纯解释档没有时钟源，计时用例只在 JIT / C 后端可跑。
+- 内建表之外，`codegen.rs` 的 `builtin_c_name` 符号映射与 `jit.rs` 的内建手抄名单仍未并入同一张表。
+- 闭包 JIT 只覆盖零捕获直接调用；嵌套闭包调用（闭包体内再调闭包）与闭包作为实参/返回值仍退回解释。
+- `T_SARR`（结构体数组）槽位写回路径未纳入本批回归。
+
 ## [0.5.0] - 2026-12-18
 
 Wave-2 五个工作包并行开发、刻薄审查全部通过后合并。审查记录见 `dev/reviews/wave-2-review.md`。

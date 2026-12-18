@@ -133,6 +133,7 @@ static inline lm_val lm_st_slot_get(lm_st* s, int i);
 static inline lm_st* lm_sarr_at(lm_sarr* s, i64 i);
 static inline lm_slot* lm_sarr_slot(lm_sarr* s, i64 i);
 static inline void lm_st_slot_set(lm_st* s, int i, lm_val x);
+static inline void lm_barr_push(lm_barr* a, int v);
 struct lm_arr { i64 len, cap; lm_val* items; };
 /* 原生元素数组：元素 8 字节，不装箱 */
 struct lm_iarr { i64 len, cap; i64* d; };
@@ -633,6 +634,11 @@ static inline void lm_farr_reserve(lm_farr* a, i64 extra) {
 static lm_val lm_push(lm_val a, lm_val v) {
   if (a.t == T_IARR) { lm_iarr_push(a.u.ia, lm_numi(v)); return Vvoid(); }
   if (a.t == T_FARR) { lm_farr_push(a.u.fa, lm_numf(v)); return Vvoid(); }
+  if (a.t == T_BARR) {
+    int b = v.t == T_BOOL ? v.u.b : (v.t == T_INT ? (v.u.i != 0) : 0);
+    lm_barr_push(a.u.ba, b);
+    return Vvoid();
+  }
   if (a.t != T_ARR) lm_fatal("push 的第一个参数必须是数组");
   lm_arr_push(a.u.a, v);
   return Vvoid();
@@ -1103,6 +1109,11 @@ static lm_val lm_idx_get(lm_val c, lm_val i) {
     LM_CHECK_IDX(k, c.u.fa->len);
     return Vfloat(c.u.fa->d[k]);
   }
+  if (c.t == T_BARR) {
+    i64 k = lm_numi(i);
+    LM_CHECK_IDX(k, c.u.ba->len);
+    return Vbool(c.u.ba->d[k]);
+  }
   if (c.t == T_IMAP) return Vint(lm_imap_get(c.u.im, lm_numi(i)));
   if (c.t == T_MAP) return lm_map_get(c.u.m, i);
   lm_fatal("只能对 string/数组/映射取下标");
@@ -1119,6 +1130,12 @@ static lm_val lm_idx_set(lm_val c, lm_val i, lm_val x) {
     i64 k = lm_numi(i);
     LM_CHECK_IDX(k, c.u.fa->len);
     c.u.fa->d[k] = lm_numf(x);
+    return x;
+  }
+  if (c.t == T_BARR) {
+    i64 k = lm_numi(i);
+    LM_CHECK_IDX(k, c.u.ba->len);
+    c.u.ba->d[k] = (unsigned char)(x.t == T_BOOL ? x.u.b : (x.t == T_INT ? (x.u.i != 0) : 0));
     return x;
   }
   if (c.t == T_IMAP) { lm_imap_set(c.u.im, lm_numi(i), lm_numi(x)); return Vint(lm_numi(x)); }

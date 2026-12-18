@@ -1,7 +1,7 @@
-# Lumen v0.5.0
+# Lumen v0.6.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.5.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.6.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -54,6 +54,20 @@ cd ../demo
 
 验收基线：`cargo test` 全绿（83 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
 
+## v0.6.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| `bool[]` 元素读写三档打通（读 / 写 / `push` / `#b` / 遍历 / 越界文案全对齐），`std/map.lm` 的 `used` 槽回到原生 `bool[]` | `lumen run` / `lumen build` / `lumen build --legacy` 跑 `lumen/tests/barr.rs` 里的用例 |
+| `[deps]` 传递性依赖：依赖自己的 `lumen.toml` 也读，环报错给出完整路径 | 造 A→B→C 三级工程，A 里 `import` C 的模块 |
+| 标准库第三批：`std/fs.lm`（读 / 写 / 追加 / 存在 / 拼接 / 切行）、`std/time.lm`（CPU 计时） | `std/examples/fs_demo.lm`、`time_demo.lm` |
+| 内建名单单一来源（`lumen/src/builtins.rs` 一张表），加内建漏实现会被测试抓住 | `cargo test builtins_table` |
+| 零捕获闭包进 JIT（有捕获 / 跨函数传递仍安全退回解释） | `LUMEN_JIT_DEBUG=1` 下跑零捕获闭包用例，`docs/JIT-CLOSURE.md` 有阶段划分 |
+| 多段编译 extern 包装去重（多模块 + `extern fn` 不再 `multiple definition`） | 两个模块的程序里调 `extern fn clock()` 后 `lumen build` |
+| 全量验收接入性能护栏（`SKIP_GUARD=1` 可跳过但会明写跳过） | `./dev/verify-all.sh` |
+
+验收基线：`cargo test` 全绿（98 项）、自举固定点成立、`verify.sh` 21/21、对拍零问题、护栏不超阈值。
+
 ## v0.4.0 新增了什么
 
 | 能力 | 试一下 |
@@ -77,7 +91,7 @@ cd ../demo
 | 解释档字符串拼接会丢字节 | 逐字节重建中文，12 字节变 36 字节 | `..` 改按原始字节拼接，与 C 后端一致 |
 | 改公共类型全量重编 | 改一个字段重编 130 个、80.9 s | 结构体描述符只在定义模块生成，其余模块出 `extern`，降到 2 个、3.5 s |
 
-## 这个版本新增了什么
+## P0–P6 工程阶段一览
 
 | 阶段 | 能力 | 试一下 |
 |---|---|---|
@@ -91,7 +105,7 @@ cd ../demo
 
 ## 目录
 
-```
+```text
 lumen/            编译器（Rust）：src/ 是全部实现
   src/lexer.rs    词法
   src/parser.rs   语法（含 import / module / 闭包）

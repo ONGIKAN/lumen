@@ -36,6 +36,12 @@ done
 # 九个内核（与 bench/v2/run.sh 一致；内部自计时，输出：校验和 <毫秒>）
 KERNELS="fib loop sieve arr float map sort struct matmul"
 
+# ---------- 前置依赖：jq 解析基线 JSON；缺失属于环境硬错误（exit 2） ----------
+if ! command -v jq >/dev/null 2>&1; then
+  echo "guard.sh: 缺少必需工具 jq（解析 bench/baseline.json）" >&2
+  exit 2
+fi
+
 # ---------- 定位 lumen 二进制 ----------
 LUMEN=""
 for cand in ./lumen/target/release/lumen ./lumen/target/debug/lumen; do

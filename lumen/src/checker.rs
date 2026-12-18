@@ -27,35 +27,12 @@ impl std::fmt::Display for CkError {
     }
 }
 
-/// checker 认可的内建函数名单（供 LSP 补全展示；是否为内建的判定逻辑仍只在
-/// `Ck::check_builtin` 里，这里不参与类型检查，只是只读镜像）。
+/// checker 认可的内建函数名单（供 LSP 补全展示 / 重命名拒绝清单）。
+///
+/// 名单由 [`crate::builtins`] 的单一来源表派生；是否为内建的判定、类型校验
+/// 在 `Ck::check_builtin` 里，这里不参与类型检查。
 pub fn builtin_names() -> &'static [&'static str] {
-    &[
-        "print",
-        "to_string",
-        "len",
-        "push",
-        "substr",
-        "find",
-        "char_at",
-        "ord",
-        "chr",
-        "parse_int",
-        "parse_float",
-        "error",
-        "read_file",
-        "write_file",
-        "run",
-        "exec",
-        "get_args",
-        "env",
-        "exit",
-        "cpu_count",
-        "set_error",
-        "clear_error",
-        "last_error",
-        "has_error",
-    ]
+    crate::builtins::names()
 }
 
 type R<T> = Result<T, CkError>;
@@ -1189,8 +1166,17 @@ impl<'a> Ck<'a> {
         }
     }
 
-    /// 返回 Some(ret) 表示这是内建函数；None 表示不是内建
+    /// 返回 Some(ret) 表示这是内建函数；None 表示不是内建。
+    ///
+    /// 「是不是内建」的判定来自 [`crate::builtins`] 表；表内通用的元数与
+    /// 参数类型校验由表驱动，下面只保留 receiver 类型需要特判的分支
+    /// （`print` 可变参、`len` 多接收者、`push` 数组元素一致性），
+    /// 各分支的报错文案与改动前一致。
     fn check_builtin(&mut self, n: &str, args: &[Exp]) -> R<Option<Type>> {
+        let sig = match crate::builtins::find(n) {
+            Some(s) => s,
+            None => return Ok(None),
+        };
         let any = |ck: &mut Ck, a: &Exp| ck.check_exp(a, None);
         match n {
             "print" => {
@@ -1198,11 +1184,6 @@ impl<'a> Ck<'a> {
                     any(self, a)?;
                 }
                 Ok(Some(Type::Void))
-            }
-            "to_string" => {
-                self.arity(n, 1, args.len())?;
-                any(self, &args[0])?;
-                Ok(Some(Type::Str))
             }
             "len" => {
                 self.arity(n, 1, args.len())?;
@@ -1230,102 +1211,36 @@ impl<'a> Ck<'a> {
                     other => err("E3003", format!("push 需要数组，实际 {}", ty_str(&other))),
                 }
             }
-            "substr" => {
-                self.arity(n, 3, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                self.check_exp(&args[1], Some(&Type::Int))?;
-                self.check_exp(&args[2], Some(&Type::Int))?;
-                Ok(Some(Type::Str))
+            _ => {
+                // 表驱动通用路径：元数、参数类型、返回类型都读 builtins 表。
+                if args.len() < sig.min_args || args.len() > sig.max_args {
+                    self.arity(n, sig.min_args, args.len())?;
+                }
+                for (i, p) in sig.params.iter().enumerate() {
+                    let want: Type = match p {
+                        crate::builtins::BuiltinTy::Any => {
+                            any(self, &args[i])?;
+                            continue;
+                        }
+                        crate::builtins::BuiltinTy::Str => Type::Str,
+                        crate::builtins::BuiltinTy::Int => Type::Int,
+                        crate::builtins::BuiltinTy::Float => Type::Float,
+                        crate::builtins::BuiltinTy::Bool => Type::Bool,
+                        crate::builtins::BuiltinTy::ArrayStr => Type::Array(Box::new(Type::Str)),
+                        crate::builtins::BuiltinTy::Void => Type::Void,
+                    };
+                    self.check_exp(&args[i], Some(&want))?;
+                }
+                Ok(Some(match sig.ret {
+                    crate::builtins::BuiltinTy::Any => Type::Void,
+                    crate::builtins::BuiltinTy::Int => Type::Int,
+                    crate::builtins::BuiltinTy::Float => Type::Float,
+                    crate::builtins::BuiltinTy::Bool => Type::Bool,
+                    crate::builtins::BuiltinTy::Str => Type::Str,
+                    crate::builtins::BuiltinTy::ArrayStr => Type::Array(Box::new(Type::Str)),
+                    crate::builtins::BuiltinTy::Void => Type::Void,
+                }))
             }
-            "find" => {
-                self.arity(n, 2, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                self.check_exp(&args[1], Some(&Type::Str))?;
-                Ok(Some(Type::Int))
-            }
-            "char_at" => {
-                self.arity(n, 2, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                self.check_exp(&args[1], Some(&Type::Int))?;
-                Ok(Some(Type::Int))
-            }
-            "ord" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Int))
-            }
-            "chr" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Int))?;
-                Ok(Some(Type::Str))
-            }
-            "parse_int" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Int))
-            }
-            "parse_float" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Float))
-            }
-            "error" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Void))
-            }
-            "read_file" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Str))
-            }
-            "write_file" => {
-                self.arity(n, 2, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                self.check_exp(&args[1], Some(&Type::Str))?;
-                Ok(Some(Type::Void))
-            }
-            "run" | "exec" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Str))
-            }
-            "get_args" => {
-                self.arity(n, 0, args.len())?;
-                Ok(Some(Type::Array(Box::new(Type::Str))))
-            }
-            "env" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Str))
-            }
-            "exit" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Int))?;
-                Ok(Some(Type::Void))
-            }
-            "cpu_count" => {
-                self.arity(n, 0, args.len())?;
-                Ok(Some(Type::Int))
-            }
-            "set_error" => {
-                self.arity(n, 1, args.len())?;
-                self.check_exp(&args[0], Some(&Type::Str))?;
-                Ok(Some(Type::Void))
-            }
-            "clear_error" => {
-                self.arity(n, 0, args.len())?;
-                Ok(Some(Type::Void))
-            }
-            "last_error" => {
-                self.arity(n, 0, args.len())?;
-                Ok(Some(Type::Str))
-            }
-            "has_error" => {
-                self.arity(n, 0, args.len())?;
-                Ok(Some(Type::Int))
-            }
-            _ => Ok(None),
         }
     }
 }

@@ -1353,33 +1353,8 @@ fn arg<'v>(args: &'v [Value], i: usize) -> RResult<&'v Value> {
 }
 
 pub fn is_builtin(n: &str) -> bool {
-    matches!(
-        n,
-        "print"
-            | "to_string"
-            | "len"
-            | "push"
-            | "substr"
-            | "find"
-            | "char_at"
-            | "ord"
-            | "chr"
-            | "parse_int"
-            | "parse_float"
-            | "error"
-            | "read_file"
-            | "write_file"
-            | "run"
-            | "exec"
-            | "get_args"
-            | "env"
-            | "exit"
-            | "cpu_count"
-            | "set_error"
-            | "last_error"
-            | "clear_error"
-            | "has_error"
-    )
+    // 判定名单来自 `builtins` 单一来源表；各内建的实现仍在 `call_builtin`。
+    crate::builtins::is_builtin(n)
 }
 
 impl Value {

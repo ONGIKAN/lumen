@@ -21,7 +21,7 @@
   --ink:#17120f;
   --ink-2:#3d332e;
   --mute:#6f625b;
-  --mute-2:#948781;
+  --mute-2:#7d6f68;
   --paper:#ffffff;
   --paper-2:#faf9f7;
   --paper-3:#f4f1ee;
@@ -52,6 +52,17 @@ a:hover{text-decoration:underline}
 code,kbd{font-family:var(--mono)}
 .wrap{width:100%;max-width:var(--wrap);margin:0 auto;padding:0 24px}
 
+/* ---------- 可访问性：跳转链接 / 焦点可见 ---------- */
+.skip-link{
+  position:absolute;left:-9999px;top:0;z-index:100;
+  background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;
+  font-size:14px;font-weight:600;line-height:1.4;
+}
+.skip-link:focus{left:16px;top:12px;text-decoration:none}
+/* 焦点可见：保留可见轮廓，不被任何 outline:none 覆盖 */
+:focus-visible{outline:2px solid var(--red-deep);outline-offset:2px;border-radius:4px}
+button:focus-visible,a:focus-visible,th:focus-visible{outline:2px solid var(--red-deep);outline-offset:2px}
+
 /* ---------- 顶部导航（sticky，不用 fixed） ---------- */
 .nav{
   position:sticky;top:0;z-index:60;
@@ -59,6 +70,7 @@ code,kbd{font-family:var(--mono)}
   border-bottom:1px solid var(--line);
 }
 .nav-in{
+  position:relative;
   width:100%;max-width:var(--wrap);margin:0 auto;padding:0 24px;
   height:60px;display:flex;align-items:center;gap:26px;
 }
@@ -73,6 +85,8 @@ code,kbd{font-family:var(--mono)}
 .nav-links{display:flex;align-items:center;gap:22px;margin-left:auto}
 .nav-links a{color:var(--mute);font-size:14.5px;font-weight:500}
 .nav-links a:hover{color:var(--ink);text-decoration:none}
+.nav-links a.active,.nav-links a[aria-current="true"]{color:var(--red);font-weight:600}
+.nav-links a.active:hover,.nav-links a[aria-current="true"]:hover{color:var(--red)}
 .nav-ver{
   font-family:var(--mono);font-size:11.5px;color:var(--red-deep);
   border:1px solid var(--red-line);background:var(--red-soft);border-radius:999px;padding:2px 9px;
@@ -143,11 +157,11 @@ code,kbd{font-family:var(--mono)}
   border-bottom:1px solid var(--night-line);background:#1a1413;
 }
 .dot{width:11px;height:11px;border-radius:50%;flex:none}
-.term-title{margin-left:8px;font-family:var(--mono);font-size:12px;color:#7d6d66}
+.term-title{margin-left:8px;font-family:var(--mono);font-size:12px;color:#9a8880}
 .tabs{margin-left:auto;display:flex;gap:4px}
 .tabs button{
   font:inherit;font-family:var(--mono);font-size:11.5px;cursor:pointer;
-  background:none;border:0;color:#7d6d66;padding:4px 10px;border-radius:6px;
+  background:none;border:0;color:#9a8880;padding:4px 10px;border-radius:6px;
 }
 .tabs button:hover{color:#c9bab3}
 .tabs button.on{background:#3a1a12;color:#ffb3a1}
@@ -190,6 +204,14 @@ code,kbd{font-family:var(--mono)}
 .sec-head h2{font-size:clamp(26px,3.6vw,40px)}
 .sec-head p{margin-top:14px;color:var(--ink-2);font-size:17px}
 
+/* 版本区块（可复用：下一版本复制本结构，把卡片填进 .pgrid） */
+.release .sec-head{max-width:760px;margin-bottom:44px}
+.release-empty{
+  border:1px dashed var(--line-2);border-radius:14px;
+  padding:34px 24px;text-align:center;color:var(--mute);
+  font-size:14.5px;line-height:1.7;background:var(--paper-2);
+}
+
 /* 三栏 */
 .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
 .card{
@@ -219,7 +241,7 @@ code,kbd{font-family:var(--mono)}
 .code-h{
   display:flex;align-items:center;gap:8px;padding:9px 14px;
   border-bottom:1px solid #2b211d;background:#1a1412;
-  font-family:var(--mono);font-size:11.5px;color:#8b7a73;
+  font-family:var(--mono);font-size:11.5px;color:#9a8880;
 }
 .code-h .path{color:#c9b8b0}
 .copy{
@@ -464,11 +486,13 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
   .stats-in{grid-template-columns:1fr 1fr}
 }
 @media (max-width:700px){
+  .wrap{padding:0 16px}
+  .nav-in{padding:0 16px}
   .nav-links{display:none}
   .nav-links.open{
     display:flex;position:absolute;top:60px;left:0;right:0;flex-direction:column;
     align-items:flex-start;gap:2px;background:#fff;border-bottom:1px solid var(--line);
-    padding:12px 24px 18px;box-shadow:0 20px 30px -24px rgba(23,18,15,.4);
+    padding:12px 16px 18px;box-shadow:0 20px 30px -24px rgba(23,18,15,.4);
   }
   .nav-links.open a{padding:8px 0;font-size:15px}
   .burger{display:block}
@@ -481,13 +505,18 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
   .step{grid-template-columns:40px 1fr;gap:14px}
   .step .idx{width:36px;height:36px;font-size:14px}
   .term pre{font-size:11.8px}
+  /* 表格与代码块只在容器内横向滚动，不撑破单列布局 */
+  .tblscroll,.code pre,.term pre{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .code,.term,.tblwrap{max-width:100%}
 }
 @media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
   *{animation:none !important;transition:none !important}
 }
 </style>
 </head>
 <body>
+<a class="skip-link" href="#main">跳到主要内容</a>
 
 <!-- ===== 导航 ===== -->
 <header class="nav">
@@ -497,10 +526,10 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.5.0</span>
+      <span class="nav-ver">v0.6.0</span>
     </a>
-    <button class="burger" id="burger" aria-label="菜单">☰</button>
-    <nav class="nav-links" id="navlinks">
+    <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
+    <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
@@ -514,10 +543,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
   </div>
 </header>
 
+<main id="main">
+
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.5.0 · 自举通过 · Apache-2.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.6.0 · 自举通过 · Apache-2.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -534,9 +565,9 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <span class="dot" style="background:#febc2e"></span>
         <span class="dot" style="background:#28c840"></span>
         <span class="term-title">~/lumen</span>
-        <div class="tabs">
-          <button class="on" data-tab="t1">终端</button>
-          <button data-tab="t2">hello.lm</button>
+        <div class="tabs" role="tablist" aria-label="终端示例切换">
+          <button class="on" role="tab" aria-selected="true" data-tab="t1">终端</button>
+          <button role="tab" aria-selected="false" data-tab="t2">hello.lm</button>
         </div>
       </div>
       <pre id="t1"><span class="c">$</span> lumen build hello.lm -o hello
@@ -624,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
       </div>
       <div>
         <div class="code">
-          <div class="code-h"><span class="path">selfhost/</span><button class="copy">复制</button></div>
+          <div class="code-h"><span class="path">selfhost/</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
           <pre><span class="c"># 固定点自举：产出必须与原编译器一致</span>
 selfhost/bootstrap.sh
 
@@ -648,7 +679,7 @@ selfhost/check.sh</pre>
       </div>
       <div>
         <div class="code">
-          <div class="code-h"><span class="path">lumen/src/codegen.rs</span><button class="copy">复制</button></div>
+          <div class="code-h"><span class="path">lumen/src/codegen.rs</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
           <pre><span class="c">// 后端拼出的 gcc 命令（main.rs:428）</span>
 <span class="s">"-std=c11"</span>, <span class="s">"-O2"</span>, <span class="s">"-march=native"</span>,
 <span class="s">"-ftree-vectorize"</span>, <span class="s">"-w"</span>, <span class="s">"-pthread"</span>, <span class="s">"-c"</span>
@@ -676,7 +707,7 @@ selfhost/check.sh</pre>
       </div>
       <div>
         <div class="code">
-          <div class="code-h"><span class="path">lumen/src/jit.rs</span><button class="copy">复制</button></div>
+          <div class="code-h"><span class="path">lumen/src/jit.rs</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
           <pre><span class="c"># 直接跑，不落地二进制</span>
 lumen run bench/v2/fib.lm
 
@@ -826,6 +857,49 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.6.0 新增 ===== -->
+<section class="sec alt release" id="v060">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.6.0</span>
+      <h2>先把"两档不一致"清干净，再往下长</h2>
+      <p>七个工作包并行、刻薄审查逐包复跑后合并；其中一个包（<code>std/time.lm</code>）被当场打回，卡在编译器侧的重复符号，修完才放行。记录在 <code>dev/waves/2026-12-18.md</code> 与 <code>dev/reviews/2026-12-18-wave3.md</code>。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">正确性</span>
+        <h4><code>bool[]</code> 三档对齐</h4>
+        <p>结构体字段上的 <code>bool[]</code> 此前只有解释档正确：默认 C 后端报"push 的第一个参数必须是数组"，<code>--legacy</code> 报"该类型不支持下标赋值"。运行时补上 <code>T_BARR</code> 的 push / 读 / 写分支，代码生成补遍历特化；读、写、<code>#b</code>、遍历、越界文案在解释档、C 后端、<code>--legacy</code> 三档逐字节一致。哈希表的 <code>used</code> 槽也回到原生 <code>bool[]</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">工程化</span>
+        <h4>依赖可以"依赖别人的依赖"</h4>
+        <p><code>[deps]</code> 现在会读取依赖自己的 <code>lumen.toml</code>：先直接依赖、再按层序展开间接依赖，去重键是规范化绝对路径（同名不同工程不会互相顶掉），成环报错会给出完整环路径。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">std/ 第三批</span>
+        <h4>文件与计时</h4>
+        <p><code>std/fs.lm</code>：读、写、追加、存在、路径拼接、按行切分；<code>std/time.lm</code>：CPU 计时与耗时格式化。边界写在文件头：运行时文件 I/O 失败是受控退出，标准库层接不住；<code>exists</code> 经 shell 判定；计时是 CPU tick 不是墙钟。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">可维护性</span>
+        <h4>内建名单只有一张表</h4>
+        <p>类型检查、解释器分派、LSP 补全三处此前各写一份内建名单，改一个内建要改三处。现在收敛到 <code>lumen/src/builtins.rs</code> 一张表，并配有反向测试：往表里加名字却不实现，测试直接红。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">JIT</span>
+        <h4>零捕获闭包进 JIT</h4>
+        <p>闭包一直是"整段退回解释"的开关。这一步只放行最安全的形状：零捕获闭包 + 直接调用进机器码；有捕获、存进容器、跨函数传递的仍然自动退回解释，结果与解释档一致。后续阶段与调用约定的取舍写在 <code>docs/JIT-CLOSURE.md</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">闸门</span>
+        <h4>验收线补上第六项</h4>
+        <p>全量验收脚本此前跑五项，制度写的是六项——性能护栏没接进去。现在 <code>dev/verify-all.sh</code> 默认跑 <code>bench/guard.sh</code>，<code>SKIP_GUARD=1</code> 可以跳过，但结论里会明写"护栏被跳过，不算通过"。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -836,9 +910,9 @@ FAST=1 ./verify.sh</pre>
     </div>
 
     <div class="perf-top">
-      <div class="seg" id="dsseg">
-        <button class="on" data-ds="server">服务器 · 11 门语言</button>
-        <button data-ds="local">Windows 本机 · 7 门语言</button>
+      <div class="seg" id="dsseg" role="group" aria-label="测量环境切换">
+        <button class="on" aria-pressed="true" data-ds="server">服务器 · 11 门语言</button>
+        <button aria-pressed="false" data-ds="local">Windows 本机 · 7 门语言</button>
       </div>
       <span style="font-size:13px;color:var(--mute)">分数 = 1000 ÷ 相对 C 的九项几何平均</span>
     </div>
@@ -969,7 +1043,7 @@ FAST=1 ./verify.sh</pre>
           <h4>拉下来编译</h4>
           <p>编译器本体就是一个 Rust crate，没有第三方依赖负担。</p>
           <div class="code">
-            <div class="code-h"><span class="path">bash</span><button class="copy">复制</button></div>
+            <div class="code-h"><span class="path">bash</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
             <pre>git clone https://github.com/ONGIKAN/lumen.git
 <span class="k">cd</span> lumen/lumen
 cargo build --release</pre>
@@ -982,7 +1056,7 @@ cargo build --release</pre>
           <h4>跑第一个程序</h4>
           <p>两档都能跑，结果一致。</p>
           <div class="code">
-            <div class="code-h"><span class="path">bash</span><button class="copy">复制</button></div>
+            <div class="code-h"><span class="path">bash</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
             <pre>./target/release/lumen run ../examples/hello.lm
 ./target/release/lumen build ../examples/fib.lm -o fib
 ./fib</pre>
@@ -995,7 +1069,7 @@ cargo build --release</pre>
           <h4>建个项目</h4>
           <p>有 <code>lumen.toml</code> 时可以不带文件名，直接构建。</p>
           <div class="code">
-            <div class="code-h"><span class="path">demo/lumen.toml</span><button class="copy">复制</button></div>
+            <div class="code-h"><span class="path">demo/lumen.toml</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
             <pre>[build]
 entry = <span class="s">"src/main.lm"</span>
 out   = <span class="s">"demo"</span>
@@ -1045,7 +1119,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <p>写清楚比藏起来有用。下面每一条都在 README 和手册里有对应说明。</p>
     </div>
     <ul class="limlist">
-      <li>闭包按值捕获，不支持自引用递归；含闭包的函数不进 JIT（自动退回解释，结果一致）。</li>
+      <li>闭包按值捕获，不支持自引用递归；零捕获闭包的直接调用已能进 JIT，其余形状（有捕获、存进容器、跨函数传递）仍自动退回解释，结果一致。</li>
       <li>结构体字段顺序就是 ABI：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。</li>
       <li>导出函数名全局唯一，命名空间只隔离私有实现。</li>
       <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
@@ -1053,9 +1127,13 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容。</li>
       <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
+      <li>标准库的文件 I/O 是"要么成功、要么受控退出"：读不存在的文件有兜底，写不进去则直接退出，标准库层接不住；<code>fs.exists</code> 经 <code>/bin/sh</code> 判定，路径不能含单引号。</li>
+      <li><code>std/time.lm</code> 用的是 CPU 时钟（<code>clock()</code>），不是墙钟；纯解释档还没有时钟源，计时只在 JIT 与 C 后端可用。</li>
     </ul>
   </div>
 </section>
+
+</main>
 
 <!-- ===== 页脚 ===== -->
 <footer>
@@ -1090,7 +1168,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.5.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.6.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1181,9 +1259,10 @@ function renderBoard(){
       + '</div>';
   }
   document.getElementById("board").innerHTML = html;
-  // 动画
+  // 动画（reduced-motion 下直接落位，不做延迟过渡）
   var fills = document.querySelectorAll(".track .fill");
   for (var k=0;k<fills.length;k++){(function(el){
+    if (reduceMotion){ el.style.width = el.dataset.w+"%"; return; }
     requestAnimationFrame(function(){ setTimeout(function(){ el.style.width = el.dataset.w+"%"; }, 40+k*25); });
   })(fills[k]);}
 }
@@ -1214,6 +1293,7 @@ function renderRel(){
   document.getElementById("relbars").innerHTML = out;
   var bs = document.querySelectorAll(".relbar .b");
   for (var q=0;q<bs.length;q++){(function(el){
+    if (reduceMotion){ el.style.width = el.dataset.w+"%"; return; }
     requestAnimationFrame(function(){ setTimeout(function(){ el.style.width = el.dataset.w+"%"; }, 60+q*30); });
   })(bs[q]);}
   document.getElementById("relnote").textContent = "（当前：" + ds.label + "）";
@@ -1275,14 +1355,19 @@ function renderTable(){
   }
   document.getElementById("tbody").innerHTML = html;
 
-  // 表头点击
+  // 表头点击（键盘可达：Tab 聚焦 + Enter/Space 触发）
   var ths = document.querySelectorAll("#thead th");
   for (var t2=0;t2<ths.length;t2++){
+    ths[t2].setAttribute("tabindex","0");
+    ths[t2].setAttribute("role","button");
     ths[t2].onclick = function(){
       var key = this.dataset.k;
       if (state.sortKey === key) state.sortDir = -state.sortDir;
       else { state.sortKey = key; state.sortDir = (key==="name") ? 1 : -1; }
       renderTable();
+    };
+    ths[t2].onkeydown = function(e){
+      if (e.key === "Enter" || e.key === " "){ e.preventDefault(); this.click(); }
     };
   }
 
@@ -1299,14 +1384,19 @@ function renderEnv(){
 }
 
 /* ============ 交互 ============ */
+var reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 function renderAll(){ renderEnv(); renderBoard(); renderRel(); renderTable(); }
 
 document.getElementById("dsseg").addEventListener("click", function(e){
   var b = e.target.closest("button[data-ds]");
   if (!b) return;
   var btns = this.querySelectorAll("button");
-  for (var i=0;i<btns.length;i++) btns[i].classList.remove("on");
+  for (var i=0;i<btns.length;i++){
+    btns[i].classList.remove("on");
+    btns[i].setAttribute("aria-pressed","false");
+  }
   b.classList.add("on");
+  b.setAttribute("aria-pressed","true");
   state.ds = b.dataset.ds;
   state.sortKey = "score"; state.sortDir = -1;
   renderAll();
@@ -1315,8 +1405,12 @@ document.getElementById("dsseg").addEventListener("click", function(e){
 // 终端 tab
 document.querySelectorAll(".tabs button").forEach(function(b){
   b.addEventListener("click", function(){
-    document.querySelectorAll(".tabs button").forEach(function(x){x.classList.remove("on");});
+    document.querySelectorAll(".tabs button").forEach(function(x){
+      x.classList.remove("on");
+      x.setAttribute("aria-selected","false");
+    });
     b.classList.add("on");
+    b.setAttribute("aria-selected","true");
     document.getElementById("t1").style.display = b.dataset.tab==="t1" ? "block":"none";
     document.getElementById("t2").style.display = b.dataset.tab==="t2" ? "block":"none";
   });
@@ -1344,15 +1438,60 @@ function fallback(txt, cb){
 // 移动端菜单
 var burger = document.getElementById("burger");
 burger.addEventListener("click", function(){
-  document.getElementById("navlinks").classList.toggle("open");
+  var links = document.getElementById("navlinks");
+  var open = links.classList.toggle("open");
+  burger.setAttribute("aria-expanded", open ? "true" : "false");
+  burger.setAttribute("aria-label", open ? "关闭菜单" : "打开菜单");
 });
 document.querySelectorAll("#navlinks a").forEach(function(a){
-  a.addEventListener("click", function(){ document.getElementById("navlinks").classList.remove("open"); });
+  a.addEventListener("click", function(){
+    document.getElementById("navlinks").classList.remove("open");
+    burger.setAttribute("aria-expanded","false");
+    burger.setAttribute("aria-label","打开菜单");
+  });
 });
+
+// 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
+var spyMap = [
+  {id:"why",   href:"#why"},
+  {id:"perf",  href:"#perf"},
+  {id:"scale", href:"#scale"},
+  {id:"start", href:"#start"},
+  {id:"limits",href:"#limits"}
+];
+var navAnchors = {};
+document.querySelectorAll("#navlinks a[href^='#']").forEach(function(a){
+  navAnchors[a.getAttribute("href")] = a;
+});
+function setActiveNav(href){
+  Object.keys(navAnchors).forEach(function(h){
+    var on = h === href;
+    navAnchors[h].classList.toggle("active", on);
+    if (on) navAnchors[h].setAttribute("aria-current","true");
+    else navAnchors[h].removeAttribute("aria-current");
+  });
+}
+if ("IntersectionObserver" in window){
+  var spySections = [];
+  spyMap.forEach(function(m){
+    var el = document.getElementById(m.id);
+    if (el) spySections.push({el:el, href:m.href});
+  });
+  var spyObs = new IntersectionObserver(function(entries){
+    entries.forEach(function(en){
+      if (!en.isIntersecting) return;
+      var m = null;
+      for (var i=0;i<spySections.length;i++) if (spySections[i].el === en.target) m = spySections[i];
+      if (m) setActiveNav(m.href);
+    });
+  }, {rootMargin:"-30% 0px -60% 0px", threshold:0});
+  spySections.forEach(function(s){ spyObs.observe(s.el); });
+}
 
 // 数字滚动
 function animateCount(el){
   var target = parseInt(el.dataset.count,10), t0 = null, dur = 900;
+  if (reduceMotion){ el.textContent = target.toLocaleString("en-US"); return; }
   function step(ts){
     if (!t0) t0 = ts;
     var p = Math.min((ts-t0)/dur, 1);

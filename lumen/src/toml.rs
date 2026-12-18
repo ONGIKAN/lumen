@@ -10,7 +10,8 @@
 //! 之所以不引第三方 crate：这个文件只需要百来行，加一个依赖反而让
 //! "离线也能编译"这件事变脆。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct Manifest {
@@ -115,6 +116,129 @@ impl Manifest {
         }
         Ok(out)
     }
+
+    /// 传递性解析 `[deps]`：本工程直接依赖按声明顺序先入列，再按层序（BFS）
+    /// 展开每个依赖自己 `lumen.toml` 里声明的间接依赖。
+    ///
+    /// 固定规则：
+    /// - **顺序**：直接依赖在前（按声明顺序），间接依赖按 BFS 层序追加；
+    /// - **去重键**：规范化（canonicalize）后的绝对路径，先到先得；
+    ///   依赖名可在不同工程间重名，不按名字去重；
+    /// - **成环**：报错，错误信息包含完整环路径（目录 `A → B → A`），
+    ///   用显式队列 + 链路上溯判断，不靠递归栈，不会栈溢出；
+    /// - **叶子**：依赖目录里没有 `lumen.toml` 不算错误，直接当叶子；
+    ///   `LUMEN_DEBUG=1` 时在 stderr 留一条可查的痕迹；
+    /// - **缺目录**：依赖目录不存在或不是目录仍然报错，文案与 `resolved_deps` 一致。
+    pub fn resolved_deps_transitive(&self) -> Result<Vec<(String, PathBuf)>, String> {
+        let root = Path::new(&self.path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        let root_abs = canon(&root)?;
+
+        let mut out: Vec<(String, PathBuf)> = Vec::new();
+        let mut visited: HashSet<PathBuf> = HashSet::new();
+
+        struct Entry {
+            name: String,
+            dir: PathBuf,
+            /// 从根工程到当前节点的链路（含根工程目录、含当前目录），用于环检测。
+            chain: Vec<PathBuf>,
+        }
+        let mut queue: VecDeque<Entry> = VecDeque::new();
+
+        // 第一层：本工程直接依赖（按声明顺序）。
+        for (name, raw) in &self.deps {
+            let p = join_dep(&root, raw);
+            if !p.is_dir() {
+                return Err(format!(
+                    "依赖 `{}`（`{}`）不存在或不是目录：{}",
+                    name,
+                    raw,
+                    p.display()
+                ));
+            }
+            let abs = canon(&p)?;
+            if visited.contains(&abs) {
+                continue;
+            }
+            visited.insert(abs.clone());
+            let chain = vec![root_abs.clone(), abs.clone()];
+            out.push((name.clone(), abs.clone()));
+            queue.push_back(Entry { name: name.clone(), dir: abs.clone(), chain });
+        }
+
+        while let Some(e) = queue.pop_front() {
+            let toml = e.dir.join("lumen.toml");
+            if !toml.is_file() {
+                if std::env::var("LUMEN_DEBUG").is_ok() {
+                    eprintln!("[deps] {} 无 lumen.toml，按叶子依赖处理", e.dir.display());
+                }
+                continue;
+            }
+            let sub = match load(toml.to_str().unwrap()) {
+                Ok(m) => m,
+                Err(err) => {
+                    return Err(format!(
+                        "依赖 `{}`（{}）的 lumen.toml 读取失败：{}",
+                        e.name,
+                        e.dir.display(),
+                        err
+                    ));
+                }
+            };
+            for (name, raw) in &sub.deps {
+                let p = join_dep(&e.dir, raw);
+                if !p.is_dir() {
+                    return Err(format!(
+                        "依赖 `{}`（`{}`）不存在或不是目录：{}",
+                        name,
+                        raw,
+                        p.display()
+                    ));
+                }
+                let abs = canon(&p)?;
+                // 环：候选目录就在当前从根到本节点的链路上。
+                if e.chain.contains(&abs) {
+                    let mut ring = e.chain.clone();
+                    ring.push(abs.clone());
+                    let ring_msg = ring
+                        .iter()
+                        .map(|p| p.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" → ");
+                    return Err(format!("依赖成环：{}（依赖图不允许成环）", ring_msg));
+                }
+                if visited.contains(&abs) {
+                    continue;
+                }
+                visited.insert(abs.clone());
+                let mut chain = e.chain.clone();
+                chain.push(abs.clone());
+                out.push((name.clone(), abs.clone()));
+                queue.push_back(Entry {
+                    name: name.clone(),
+                    dir: abs.clone(),
+                    chain,
+                });
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// 按依赖方目录解析一条原始依赖路径（绝对路径原样保留）。
+fn join_dep(base: &Path, raw: &str) -> PathBuf {
+    if Path::new(raw).is_absolute() {
+        PathBuf::from(raw)
+    } else {
+        base.join(raw)
+    }
+}
+
+/// 规范化为绝对路径；失败时沿用现有错误风格。
+fn canon(p: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(p).map_err(|e| format!("规范化路径 `{}` 失败: {}", p.display(), e))
 }
 
 fn strip_comment(s: &str) -> String {

@@ -353,6 +353,19 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 - **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
 - **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
 
+## v0.6.0 · Wave-3（2026-12-18）
+
+七个工作包并行（5 个 Rust 包 + 系统优化 + 官网版式），刻薄项目经理逐包在干净基线上复跑。一个包被当场打回（`std/time.lm`，卡在编译器侧重复符号），由总管修完编译器后重新放行。审查原文见 `dev/reviews/2026-12-18-wave3.md`，派单见 `dev/waves/2026-12-18.md`。
+
+- **`bool[]` 三档打通**：运行时 `lm_push` / `lm_idx_get` / `lm_idx_set` 补 `T_BARR` 分支，codegen 补 `for..in` 的 `bool[]` 特化；`std/map.lm` 的 `used` 回到 `bool[]`。回归 `lumen/tests/barr.rs`。
+- **`[deps]` 传递性**：`Manifest` 新增 `resolved_deps_transitive()`（先直接、再层序 BFS，canonicalize 去重，环报错带完整路径，无 toml 当叶子）；`main.rs` 只在「用 lumen.toml 取 entry/sources」的分支切换，显式给文件名时仍不读 toml。
+- **`std/` 第三批**：`fs.read/write/append/exists/join/lines`、`time.now_sec/ms_since/elapsed_str`，边界（I/O 失败受控退出、`exists` 经 shell、CPU 时钟）写在文件头与 `docs/std.md`。
+- **内建名单单一来源**：`lumen/src/builtins.rs` 一张表驱动 checker 类型判定、interp 识别、LSP 补全；反向测试防"加表不实现"。
+- **闭包进 JIT（阶段一）**：零捕获闭包 + 直接调用编进机器码，其余形状继续安全退回解释；A/B 对比证明原有可 JIT 集合未缩小。设计与后续阶段见 `docs/JIT-CLOSURE.md`。
+- **多段编译 extern 包装去重**：`generate_fast_module_owning` 增加 `own_wrappers`，只有第一个模块出 `lm_ext_x` 定义，其余只出原型；修掉 `multiple definition`，`std/time.lm` 因此在默认 `lumen build` 路径可用。
+- **工程健康**：`dev/verify-all.sh` 接入 `bench/guard.sh`（第六项，`SKIP_GUARD=1` 会明写跳过）；`scripts/package.sh` 补前置检查、`--tag` 校验、包内条目复验与 `SHA256SUMS` 自验；CI 增加 `jq` 预检。
+- **官网与 README**：移动端导航、代码块复制、滚动高亮、`prefers-reduced-motion`、焦点可见与跳转链接，灰字对比度 3.48 → 4.83。
+
 ## v0.5.0 · Wave-2（2026-12-18）
 
 五个工作包并行：修掉 Wave-1 审查定级最高的编译器缺陷，并把工程化再往前推一格。

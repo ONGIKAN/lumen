@@ -1,0 +1,25 @@
+-- std/examples/time_demo.lm —— std/time.lm 单调性与 elapsed_str 格式演示
+-- 说明：本模块时间源是 libc clock()（CPU 时钟 tick，非墙钟）；纯解释档没有时钟源，
+-- 该示例在 JIT / C 原生后端运行。耗时数值随调度波动，故这里只断言单调性与格式，
+-- 不锁死具体毫秒值。
+import "../time.lm"
+
+function main(): int
+  local t0 = now_sec();
+  local t1 = now_sec();
+  print("monotonic: " .. to_string(t1 >= t0));
+
+  local ms = ms_since(t0);
+  print("ms nonneg: " .. to_string(ms >= 0));
+
+  -- 有界忙等，演示 elapsed_str 格式（不保证非零，CPU tick 受调度影响）
+  local s = 0;
+  local i = 0;
+  while i < 200000 do
+    s = s + i;
+    i = i + 1
+  end;
+
+  print("elapsed: " .. elapsed_str(t0));
+  return 0
+end

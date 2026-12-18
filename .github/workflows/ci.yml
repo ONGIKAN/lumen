@@ -30,8 +30,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: 安装 C 编译器（build-essential）
-        run: sudo apt-get update && sudo apt-get install -y build-essential
+      # build-essential：生成 C 代码的本地编译；jq：bench/guard.sh 解析基线；
+      # python3：selfhost/bootstrap.sh 调 selfhost/sync_rt.py。显式装上，避免依赖
+      # runner 镜像碰巧预装；apt 无网时本步直接失败（不静默跳过）。
+      - name: 安装 C 编译器与护栏/自举依赖
+        run: sudo apt-get update && sudo apt-get install -y build-essential jq python3
 
       - name: cargo build --release（联网拉 Cranelift，不加 --offline）
         working-directory: lumen
@@ -46,6 +49,11 @@ jobs:
 
       - name: 端到端双档比对（FAST=1 ./verify.sh）
         run: FAST=1 ./verify.sh
+
+      # 护栏依赖预检：jq 缺失属于环境硬错误，必须在这里亮红，
+      # 不能被下面 continue-on-error 的趋势观察步吞掉。
+      - name: 检查护栏依赖 jq
+        run: jq --version
 
       # 性能护栏：CI runner 与本地机器硬件、负载不同，基准数字不可直接比较，
       # 因此这一步在 CI 上只做趋势观察，不阻断流水线：

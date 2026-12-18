@@ -1,0 +1,60 @@
+-- std/examples/fs_demo.lm —— std/fs.lm 读写 / 追加 / exists / join / lines 边界演示
+import "../fs.lm"
+
+function main(): int
+  local P = "/tmp/lumen_std_fs_p4_demo.txt";
+  local M = "/tmp/lumen_std_fs_p4_missing.txt";
+
+  -- 1. 写整文件后读回
+  local w = write(P, "alpha\nbeta\ngamma");
+  print("write ok: " .. to_string(w));
+  print("read back:");
+  print(read(P));
+
+  -- 2. exists：存在与缺失
+  print("exists P: " .. to_string(exists(P)));
+  print("exists M: " .. to_string(exists(M)));
+
+  -- 3. append（读改写，非原子）
+  local a = append(P, "\ndelta");
+  print("append ok: " .. to_string(a));
+  print("after append:");
+  print(read(P));
+
+  -- 4. 读缺失文件：返回空串并写错误槽
+  local m = read(M);
+  print("missing read len: " .. to_string(#m));
+  if has_error() == 1 then
+    print("missing err: " .. last_error());
+    clear_error()
+  end;
+
+  -- 5. join 边界（只拼分隔符，不规范化）
+  print("join 1: " .. join("/usr", "local"));
+  print("join 2: " .. join("/usr/", "/local"));
+  print("join 3: " .. join("usr", "bin"));
+  print("join 4: " .. join("", "x"));
+  print("join 5: " .. join("y", ""));
+
+  -- 6. lines 边界
+  local l1 = lines("alpha\nbeta\ngamma");
+  print("lines 1 count: " .. to_string(#l1));
+  for v in l1 do print("  | " .. v) end;
+
+  local l2 = lines("");
+  print("lines 2 count: " .. to_string(#l2));
+
+  local l3 = lines("a\n");
+  print("lines 3 count: " .. to_string(#l3));
+  for v in l3 do print("  | " .. v) end;
+
+  local l4 = lines("a\n\nb");
+  print("lines 4 count: " .. to_string(#l4));
+  for v in l4 do print("  | " .. v) end;
+
+  local l5 = lines("a\n\n");
+  print("lines 5 count: " .. to_string(#l5));
+  for v in l5 do print("  | " .. v) end;
+
+  return 0
+end

@@ -120,6 +120,8 @@ pub struct Cg<'a> {
     fn_params: HashMap<String, Vec<Type>>,
     /// 本模块拥有（需要生成定义）的结构体描述符；None = 全部拥有（单文件编译）
     owned_structs: Option<std::collections::HashSet<String>>,
+    /// 本模块是否生成 extern 包装定义（分单元编译时只有第一个模块为 true，避免重复符号）
+    own_wrappers: bool,
     /// 当前函数的返回形态
     cur_ret: K,
     /// 当前函数的声明返回类型：`?` 短路零值按它构造
@@ -207,6 +209,7 @@ impl<'a> Cg<'a> {
             sig,
             fn_params,
             owned_structs: None,
+            own_wrappers: true,
             cur_ret: K::Box,
             cur_ret_ty: Type::Void,
             kind: K::Box,
@@ -663,11 +666,15 @@ impl<'a> Cg<'a> {
         }
         out.push('\n');
 
-        // extern 包装：按声明签名构造函数指针，运行时 dlsym 取地址
-        for item in &self.prog.items {
-            if let Item::Extern(e) = item {
-                out.push_str(&ffi_wrapper(e));
-                out.push('\n');
+        // extern 包装：按声明签名构造函数指针，运行时 dlsym 取地址。
+        // 分单元编译时**只有一份定义**（第一个模块拥有），其余模块只出上面的原型声明；
+        // 否则每个 .c 都带一份 `lm_ext_x`，链接期 `multiple definition`。
+        if self.own_wrappers {
+            for item in &self.prog.items {
+                if let Item::Extern(e) = item {
+                    out.push_str(&ffi_wrapper(e));
+                    out.push('\n');
+                }
             }
         }
 
@@ -1112,7 +1119,7 @@ impl<'a> Cg<'a> {
                 let it_v = self.tmp();
                 self.emit(&format!("{} = {};", it_v, it));
                 // 原生元素数组：for..in 直接取 i64/double 缓冲
-                for (idx, t) in [("T_IARR", "ia", "Vint"), ("T_FARR", "fa", "Vfloat")]
+                for (idx, t) in [("T_IARR", "ia", "Vint"), ("T_FARR", "fa", "Vfloat"), ("T_BARR", "ba", "Vbool")]
                     .iter()
                     .enumerate()
                 {
@@ -3405,9 +3412,22 @@ pub fn generate_fast_module(
     emit_main: bool,
     owned_structs: Option<&[String]>,
 ) -> Result<String, String> {
+    generate_fast_module_owning(prog, only, emit_main, owned_structs, true)
+}
+
+/// 同上，但显式指定本单元是否生成 extern 包装定义。
+/// 分单元编译只有第一个模块传 true，其余传 false —— 否则 `lm_ext_x` 会重复定义。
+pub fn generate_fast_module_owning(
+    prog: &Program,
+    only: Option<&std::collections::HashSet<String>>,
+    emit_main: bool,
+    owned_structs: Option<&[String]>,
+    own_wrappers: bool,
+) -> Result<String, String> {
     let mut cg = Cg::new(prog, true);
     cg.only = only.map(|s| s.iter().cloned().collect());
     cg.emit_main = emit_main;
     cg.owned_structs = owned_structs.map(|s| s.iter().cloned().collect());
+    cg.own_wrappers = own_wrappers;
     cg.run()
 }

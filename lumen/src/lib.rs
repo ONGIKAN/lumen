@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 pub mod ast;
+pub mod builtins;
 pub mod checker;
 pub mod codegen;
 pub mod error;
@@ -26,4 +27,4 @@ pub use interp::{run_program, RtError};
 pub use loader::{load, load_with_deps};
 pub use parser::parse_program;
 
-pub const VERSION: &str = "0.5.0";
+pub const VERSION: &str = "0.6.0";

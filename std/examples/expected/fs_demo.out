@@ -1,0 +1,34 @@
+write ok: true
+read back:
+alpha
+beta
+gamma
+exists P: true
+exists M: false
+append ok: true
+after append:
+alpha
+beta
+gamma
+delta
+missing read len: 0
+missing err: fs.read: 文件不存在
+join 1: /usr/local
+join 2: /usr/local
+join 3: usr/bin
+join 4: x
+join 5: y
+lines 1 count: 3
+  | alpha
+  | beta
+  | gamma
+lines 2 count: 0
+lines 3 count: 1
+  | a
+lines 4 count: 3
+  | a
+  | 
+  | b
+lines 5 count: 2
+  | a
+  | 

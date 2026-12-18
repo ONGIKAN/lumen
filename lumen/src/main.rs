@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-const VERSION: &str = "0.5.0";
+const VERSION: &str = "0.6.0";
 
 fn usage() {
     eprintln!("Lumen 编译器 {}\n", VERSION);
@@ -56,7 +56,7 @@ fn main() -> ExitCode {
                 if let Some(mf) = lumen::toml::find(".") {
                     match lumen::toml::load(&mf) {
                         Ok(m) => {
-                            match m.resolved_deps() {
+                            match m.resolved_deps_transitive() {
                                 Ok(deps) => {
                                     dep_roots = deps.into_iter().map(|(_, p)| p).collect();
                                 }
@@ -594,11 +594,13 @@ fn build(
         let mut skipped = 0;
         for (idx, seg) in prog.segments.iter().enumerate() {
             let set: std::collections::HashSet<String> = seg.funcs.iter().cloned().collect();
-            let csrc = match lumen::codegen::generate_fast_module(
+            let csrc = match lumen::codegen::generate_fast_module_owning(
                 prog,
                 Some(&set),
                 seg.is_entry,
                 Some(&seg.structs),
+                // extern 包装只由第一个模块产出（一份定义），其余模块只留原型声明
+                idx == 0,
             ) {
                 Ok(s) => s,
                 Err(e) => {

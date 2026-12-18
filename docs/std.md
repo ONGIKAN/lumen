@@ -1,8 +1,8 @@
-# Lumen 标准库 `std/`（第一批 + 第二批）
+# Lumen 标准库 `std/`（第一批 + 第二批 + 第三批）
 
-> 版本基线：编译器 v0.4.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
+> 版本基线：编译器 v0.5.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
-> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）。
+> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）。
 
 ## 1. 引入方式
 
@@ -94,7 +94,7 @@ end
 type StrIntMap = struct
   keys: string[]   -- 槽位键（空槽为 ""）
   vals: int[]      -- 槽位值
-  used: int[]      -- 占用标志：1 已用 / 0 空槽（int 0/1 实现，见 §4 撞墙点）
+  used: bool[]     -- 占用标志：true 已用 / false 空槽
   cap: int         -- 槽位容量
   len: int         -- 已用键值对个数
 end
@@ -149,6 +149,31 @@ type IntSet = struct elems: int[] end
 | `json_arr_str(a: string[]): string` | 字符串数组 → JSON 数组；空数组 `[]` | — |
 | `json_obj(pairs: string[]): string` | 对象序列化。`pairs` 为扁平键值对 `["k1","v1","k2","v2"]`，值是调用方已序列化好的片段，键经 `json_str` 转义后拼接 `{...}` | 元素个数为奇数：`set_error("json_obj: 键值对个数必须为偶数")`，返回 `"{}"` |
 
+### 2.7 `std/fs.lm`（module `fs`）
+
+> 最小文件与路径工具。运行时只提供 `read_file` / `write_file` 两个文件内建，二者在 I/O 失败时直接 fatal；
+> 本模块在 `.lm` 层没有异常可捕获，只能在能预判的路径上做容错（见 §4 第三批边界）。
+
+| 签名 | 行为 | 非法参数行为 / 限制 |
+|---|---|---|
+| `read(path: string): string` | 先查存在性，存在则读回整文件文本 | 文件不存在：`set_error("fs.read: 文件不存在")`，返回 `""`；权限不足 / 读取中途竞态等其余 I/O 错误，运行时 `read_file` 仍 fatal，本层无法转成零值（见 §4） |
+| `write(path: string, text: string): bool` | 覆盖式写整文件；成功返回 `true` | 运行时 `write_file` 在 I/O 失败（目录不存在 / 权限不足）时 fatal；本层无法把失败转成 `false` + `set_error`（运行时缺口，见 §4） |
+| `append(path: string, text: string): bool` | 读旧内容 + 新文本后整体写回；**非原子** | 运行时没有 `O_APPEND` 直写内建，故为读改写；并发写入或中途失败会留下残缺文件；I/O fatal 同上 |
+| `exists(path: string): bool` | 路径是否存在（任意类型文件对象，`test -e`） | 经 shell 判定（`exec` 回显），依赖 `/bin/sh`；路径不能含单引号等 shell 元字符；不区分文件与目录 |
+| `join(a: string, b: string): string` | 拼两段路径，中间插一个 `/`，去掉 `a` 末尾与 `b` 开头的重复斜杠 | **不做规范化**：不解析 `.` / `..`、不折叠重复斜杠之外的语义、不处理符号链接 |
+| `lines(text: string): string[]` | 按 `\n` 切行；末尾换行不产生空尾行，中间空行保留 | 字节语义，不做 UTF-8 字符边界；空文本返回空数组。边界：`"" → []`；`"a\n" → ["a"]`；`"a\n\nb" → ["a", "", "b"]`；`"a\n\n" → ["a", ""]` |
+
+### 2.8 `std/time.lm`（module `time`）
+
+> 单调计时最小工具。唯一时间源是 libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 `CLOCKS_PER_SEC` 计），
+> **不是墙钟时间**；在 Linux glibc 上 `CLOCKS_PER_SEC = 1,000,000`。
+
+| 签名 | 行为 | 非法参数行为 / 限制 |
+|---|---|---|
+| `now_sec(): int` | 当前 `clock()` 读数（tick，作为 `t0` 传给下面两个函数） | 纯解释档尚未接入时钟源，extern `clock` 在该档会被明确拒绝（见 §4）；读数是 CPU 时间，受调度 / CPU 占用影响，不能做墙钟截止 |
+| `ms_since(t0: int): int` | 距 `t0` 的毫秒数 `(clock() - t0) / 1000`（沿用仓库 bench 口径） | 当前读数早于 `t0` 时返回 `0`，不产生负值；tick 差按整数处理，不做溢出检测 |
+| `elapsed_str(t0: int): string` | 距 `t0` 耗时，格式定死为 `S.MMMs`（秒整数部分 + 三位毫秒小数 + 后缀 `s`） | 全程整数运算补零，不依赖浮点格式化：`0ms → "0.000s"`，`5ms → "0.005s"`，`1234ms → "1.234s"` |
+
 ## 3. 错误约定
 
 1. 标准库没有异常，也没有 `Result` 类型；可恢复错误统一写入全局字符串错误槽：
@@ -168,7 +193,15 @@ type IntSet = struct elems: int[] end
 - **第二批值语义**：`map` / `set` 的写操作因结构体按值拷贝，必须返回更新后的容器并由调用方重新接回；直接丢弃返回值会导致标量字段（容量 / 长度）不回写。
 - **JSON 只序列化不解析**：`json_obj` 的值片段由调用方保证是合法 JSON；本批不做对象嵌套构造、不做格式校验（除键值对偶数个）。
 - **哈希表键顺序**：`map_keys` 按槽位下标顺序返回，不等于插入顺序；需要有序输出时由调用方自行排序。
-- **撞墙点（编译器侧待修，本批未改编译器代码）**：C 后端经结构体字段对 `bool[]` 做元素赋值时，运行时 `lm_idx_set` 缺少 `T_BARR` 分支，会报“该类型不支持下标赋值”。因此 `StrIntMap.used` 以 `int[]` 的 0/1 标志实现，而非 `bool[]`；`int[]` / `string[]` 槽位读写两档均正常。该缺口应由编译器在下一轮补全 `T_BARR`（及 `T_SARR`）的槽位写回路径。
+- **`bool[]` 读写缺口（已修）**：此前运行时 `lm_push` / `lm_idx_get` / `lm_idx_set` 缺少 `T_BARR` 分支，结构体字段上的 `bool[]` 在默认 C 后端报“push 的第一个参数必须是数组”，在 `--legacy` 档报“该类型不支持下标赋值”。现已在运行时补齐 `T_BARR` 的 `push`、下标读、下标写路径（越界检查复用与解释器同文案的 `LM_CHECK_IDX`），代码生成侧补全 `for..in` 遍历 `bool[]` 的特化分支；`StrIntMap.used` 已从 `int[]` 的 0/1 标志改回原生 `bool[]`。元素读 / 元素写 / `push` / `#b` 长度 / 遍历 / 越界报错文案在解释档、默认 C 后端、`--legacy` 三档逐字节一致，回归用例见 `lumen/tests/barr.rs`。剩余边界：`T_SARR`（结构体数组）的槽位写回路径不在本批范围内。
+
+### 第三批（`fs` / `time`）已知边界
+
+- **文件 I/O 失败在运行时 fatal，`.lm` 层无法捕获**：`read_file` / `write_file` 在打不开 / 写不进时走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住。`fs.read` 只对“文件不存在”做了 `exists` 预检并写错误槽兜底；`fs.write` / `fs.append` 的 I/O 失败仍会 fatal，本批无法把它转成 `false`。这是运行时缺口，需编译器 / 运行时补一对“返回错误码而不退出”的文件内建后再收口。
+- **`exists` 依赖 shell**：实现走 `exec("test -e '<path>' && echo y")` 读回显，依赖 `/bin/sh`；路径不能含单引号等 shell 元字符，也不区分文件 / 目录。
+- **`time` 是 CPU 时钟，不是墙钟**：时间源为 libc `clock()` 的 tick，受调度与 CPU 占用影响；纯解释档（`run_capture`）尚未接入时钟源，extern `clock` 在该档被明确拒绝，计时用例仅在 JIT / C 原生后端可运行。
+- **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。
+- **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化、墙钟时间。
 
 ## 5. 示例与测试
 
@@ -180,7 +213,9 @@ type IntSet = struct elems: int[] end
   - `map_demo.lm`（第二批）：写入 / 覆盖 / 查找 / 删除、空表边界、扩容后全部查回。
   - `set_demo.lm`（第二批）：增删查、升序输出、并集 / 交集、空集与自并。
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
-- 测试：`lumen/tests/stdlib.rs`（第一批四个示例）与 `lumen/tests/stdlib2.rs`（第二批三个示例）。对每个示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+  - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
+  - `time_demo.lm`（第三批，原生后端专用）：计时单调性、毫秒非负、`elapsed_str` 定死格式；解释档无时钟源，不提供黄金输出。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 原生后端单调性与格式断言）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash
