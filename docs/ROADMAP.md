@@ -353,6 +353,16 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 - **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
 - **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
 
+## v0.10.0 · Wave-7（2026-12-20，当日第二轮）
+
+三个代码工作包（S17 I/O 原因分级 / S21b hover 跨 import / S3c2 收窄版闭包 env 生命周期）+ 工程健康 + 官网 v0.10.0 并行，Rust 程序员当日 3 名（理由：S4 要改 `rt.rs` 与 P1 抢文件，S6 依赖 P1/P2 的口径，S22 只剩测试、S9 需先设计、S10 无 Windows 机器；真正互不重叠的实质包正好三个）。刻薄项目经理在干净基线 `3ae99f6` 上逐包复跑：五包零阻断、两条必修，总管合并时修掉。审查原文 `dev/reviews/2026-12-20-wave7.md`，派单与收工记录 `dev/waves/2026-12-20-wave7.md`。
+
+- **S17 I/O 失败原因可辨别**：新内建 `io_error_code()`（`0/2/13/21/1` 五档码）进 `builtins.rs` 单一表 → 解释档 `io_err_code` 槽与 `classify_io_errno`、C 后端 `lm_io_err_code` 全局槽与 `lm_fs_classify`（沿用 `lm_errbuf` 的 `split_rt` 口径）、`selfhost/codegen_part.lm` 内建映射；`std/fs.read()` 四类文案统一带路径、`append()` 不再吞读原因。顺带修掉 `read_entire` 读目录时 `ftell` 返回 `LONG_MAX` 导致的空指针解引用。
+- **S21b hover 跨 import**（接 v0.9.0 的 S21 收窄版）：hover 的类型解析从「只看当前文档 AST」扩成「当前文档 + 传递 import 的工作区」，canonical uri 入 seen 集合做环保护；`chan/future/shared` 的真实方法签名进 hover；`fn` 接收者仍写「不支持」。
+- **S3c2 收窄版**：先把事实变成可观测量——`LUMEN_JIT_ENV_STATS=1` 报 `env: alloc/free/bytes`；env 缓冲改「16 字节头部记长度 + 负载」布局；只有「闭包字面量直接作被调者」这一**静态可证**的窄情形在调用返回后归还 env，逃逸形状一律保持泄漏并写进 `docs/closure-env-lifetime.md`（含上界与将来做 GC/RC 的前提）。
+- **工程**：`bench/guard.sh --json`；CI 归档 `guard-report-<run_id>-<sha>`；`lumen version` 死代码修复（版本号单源到 `CARGO_PKG_VERSION`，新增 `tests/version.rs`）；IIFE 合成函数缺失时的静默零改为响亮中止。
+- **验收**：见 `dev/waves/2026-12-20-wave7.md` 的验收表（本轮实跑）。
+
 ## v0.9.0 · Wave-6（2026-12-20）
 
 三个代码工作包（S15 墙钟 / S3c 闭包 JIT 阶段三 / S21 收窄版 hover）+ 工程闸门 + 官网 v0.9.0 并行，Rust 程序员当日 3 名（理由：S17 与 P1 抢 `rt.rs`/`interp.rs`，S22 只剩测试文件边际价值低且 4 核要留给编译与复核，真正互不重叠的实质包只有三个）。刻薄项目经理在干净基线 `2e4889b` 上逐包复跑，四包通过、w6sys 因 M1 打回，修掉后合并。审查原文 `dev/reviews/2026-12-20-wave6.md`，派单与收工记录 `dev/waves/2026-12-20.md`。

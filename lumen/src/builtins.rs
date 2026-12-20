@@ -164,6 +164,15 @@ pub const BUILTINS: &[BuiltinSig] = &[
         doc: "错误槽非空返回 1，否则返回 0",
     },
     BuiltinSig {
+        name: "io_error_code",
+        min_args: 0,
+        max_args: 0,
+        params: &[],
+        ret: BuiltinTy::Int,
+        c_name: "lm_io_error_code",
+        doc: "返回上次非致命 I/O 失败的原因码：0 无错误，2 不存在，13 权限不足，21 是目录，1 其他失败",
+    },
+    BuiltinSig {
         name: "last_error",
         min_args: 0,
         max_args: 0,

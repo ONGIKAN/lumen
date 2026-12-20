@@ -157,7 +157,7 @@ type IntSet = struct elems: int[] end
 
 | 签名 | 行为 | 非法参数行为 / 限制 |
 |---|---|---|
-| `read(path: string): string` | 读回整文件文本 | 打不开 / 其余 I/O 错误：`set_error("fs.read: 文件不存在")`，返回 `""`；具体原因可经 `last_error()` 查看，进程不退出 |
+| `read(path: string): string` | 读回整文件文本 | 失败按原因码分级（`io_error_code()`：2 不存在 / 13 权限不足 / 21 是目录 / 1 其他）：不存在 → `fs.read: 文件不存在: <path>`；权限不足 → `fs.read: 权限不足: <path>`；是目录 → `fs.read: 是目录，不是文件: <path>`；其他 → `fs.read: 读取失败（原因码 N）: <path>`；返回 `""`，进程不退出 |
 | `write(path: string, text: string): bool` | 覆盖式写整文件；成功 `true` | I/O 失败（目录不存在 / 权限不足）返回 `false`，原因写入错误槽，进程不退出 |
 | `append(path: string, text: string): bool` | 读旧内容 + 新文本后整体写回；**非原子** | 运行时没有 `O_APPEND` 直写内建，故为读改写；并发写入或中途失败会留下残缺文件；失败返回 `false` |
 | `exists(path: string): bool` | 路径是否存在（文件 / 目录 / 符号链接目标都算） | 走 `stat(2)`，不经 shell，路径可含单引号等字符；不区分文件与目录 |
@@ -191,6 +191,7 @@ type IntSet = struct elems: int[] end
    - 调用方需要判断时用 `has_error() == 1`，再 `last_error()` 读说明，处理完 `clear_error()` 清空。
 2. 错误槽只有一个字符串槽，`set_error` 覆盖旧内容；跨模块（多个 `.o`）读的是同一个槽。
 3. 除上表明确标注的非法路径外，其余参数组合按正常语义处理；整数除零 / 模零仍是运行时错误，标准库内部已避免在 `gcd` / `lcm` 路径上触发它。
+4. **原因码内建 `io_error_code()`**：只读，返回上次非致命 I/O（`read_file_ok` / `write_file_ok`）的原因码，与字符串错误槽配套：`0` 无错误；`2` ENOENT 文件不存在；`13` EACCES 权限不足；`21` EISDIR 是目录；`1` 其他失败。解释档、默认 C 后端（多段）、`--legacy` 三档同码；`clear_error()` 同时把原因码清零。
 
 ## 4. 已知边界（务必阅读）
 
@@ -209,6 +210,7 @@ type IntSet = struct elems: int[] end
 
 - **文件 I/O 失败不再 fatal（本轮收口）**：新增非致命内建 `read_file_ok` / `write_file_ok` / `file_exists`——读失败返回 `""`、写失败返回 `false`、存在性判定失败返回 `false`，原因经全局错误槽（`set_error` / `last_error()`）暴露，进程继续运行；`fs.read` / `fs.write` / `fs.append` / `fs.exists` 全部走这一套。保留的旧内建 `read_file` / `write_file` 在打不开 / 写不进时仍走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住；标准库模块已不再调用它们。
 - **非致命内建失败文案三档一致**：`read_file_ok` / `write_file_ok` 把失败原因写进错误槽时，解释档、默认 C 后端、`--legacy` 三档文案逐字节一致；解释档不再拼接 Rust `io::Error` Display 自带的 ` (os error N)` 尾缀，原因与 C 侧 `strerror(errno)` 对齐。`file_exists` 走 `stat(2)`，本身不写错误槽。回归用例见 `lumen/tests/fs_error_text.rs`；结构体数组槽位写回的三档回归用例见 `lumen/tests/struct_array.rs`。
+- **I/O 失败原因码可辨别（S17 / v0.10.0）**：内建 `io_error_code()` 只读返回上次非致命 I/O 的原因码：`0` 无错误；`2` ENOENT 不存在；`13` EACCES 权限不足；`21` EISDIR 是目录；`1` 其他失败。解释档、默认 C 后端（多段）、`--legacy` 三档同码；`clear_error()` 同时清零原因码。`fs.read()` 按原因分级文案，`fs.append()` 读失败时不发起写、不清空读原因。回归用例见 `lumen/tests/io_error_code.rs`。
 - **`exists` 不再依赖 shell**：改为 `stat(2)` 判定，路径可含单引号等 shell 元字符，不区分文件 / 目录。
 - **`time` 区分 CPU 时钟与墙钟**：`now_sec` / `ms_since` / `elapsed_str` 走 libc `clock()` 的 CPU tick，受调度与 CPU 占用影响，用于性能计时；`wall_now` / `wall_ms_since` / `wall_elapsed_str` 走墙钟 `time_ms()`（Unix 纪元毫秒），用于墙上时间戳。纯解释档（`run_capture`）已接入时钟源，extern `clock` 与内建 `time_ms` 在解释档、JIT、C 原生后端均可调用。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。

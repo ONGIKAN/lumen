@@ -120,7 +120,7 @@ const FS_CHECKS: &[&str] = &[
     "after append:",
     "delta",
     "missing read len: 0",
-    "missing err: fs.read: 文件不存在",
+    "missing err: fs.read: 文件不存在: /tmp/lumen_std_fs_p4_missing.txt",
     "join 1: /usr/local",
     "join 2: /usr/local",
     "join 3: usr/bin",

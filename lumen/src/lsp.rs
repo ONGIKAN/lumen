@@ -16,7 +16,7 @@
 //! 没有 serde：这里只需要"读一个对象、取几个键、发一个对象"，手写 JSON 更省事，
 //! 也让整个编译器继续保持零序列化依赖。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
@@ -376,6 +376,169 @@ fn load_imported(
     Some((uri, text))
 }
 
+// ---------------- 跨文件工作区（import 图 + 环保护） ----------------
+
+/// 一个已加载源文件的上下文：解析后的 AST、作用域层、import 相对路径列表。
+struct FileCtx {
+    prog: Program,
+    layers: Vec<ScopeLayer>,
+    imports: Vec<String>,
+}
+
+impl FileCtx {
+    fn parse(text: &str) -> Self {
+        match crate::parse_program(text) {
+            Ok(prog) => {
+                let imports = prog.imports.iter().map(|i| i.path.clone()).collect();
+                let layers = collect_program(&prog);
+                Self {
+                    prog,
+                    layers,
+                    imports,
+                }
+            }
+            Err(_) => Self {
+                prog: Program {
+                    items: Vec::new(),
+                    imports: Vec::new(),
+                    segments: Vec::new(),
+                    source: String::new(),
+                },
+                layers: Vec::new(),
+                imports: Vec::new(),
+            },
+        }
+    }
+}
+
+/// 跨文件解析工作区：当前文档 + 已加载的 import 文件。
+///
+/// 按 import 图做带环保护的递归查找：已访问集合按 canonical uri 去重，
+/// A import B import A 时不重复展开、不死循环、不 panic。传递 import 至少两层。
+struct Workspace<'a> {
+    current_uri: String,
+    current: FileCtx,
+    files: HashMap<String, FileCtx>,
+    cache: &'a mut HashMap<String, String>,
+}
+
+impl<'a> Workspace<'a> {
+    fn new(current_uri: &str, text: &str, cache: &'a mut HashMap<String, String>) -> Self {
+        Self {
+            current_uri: current_uri.to_string(),
+            current: FileCtx::parse(text),
+            files: HashMap::new(),
+            cache,
+        }
+    }
+
+    /// 把相对 `from_uri` 的 import 路径解析成 canonical uri（读盘并解析进 files）。
+    /// 文件不存在 / 非 file:// URI 返回 None。
+    fn load_rel(&mut self, from_uri: &str, rel: &str) -> Option<String> {
+        let cur = uri_to_path(from_uri)?;
+        let dir = cur.parent()?;
+        let abs = std::fs::canonicalize(dir.join(rel)).ok()?;
+        let uri = format!("file://{}", abs.display());
+        if !self.files.contains_key(&uri) {
+            let text = match self.cache.get(&uri) {
+                Some(t) => t.clone(),
+                None => {
+                    let t = std::fs::read_to_string(&abs).ok()?;
+                    self.cache.insert(uri.clone(), t.clone());
+                    t
+                }
+            };
+            self.files.insert(uri.clone(), FileCtx::parse(&text));
+        }
+        Some(uri)
+    }
+
+    /// 仅做路径规范化，返回 canonical uri；不读盘（文件须已在 cache/files 里）。
+    fn resolve_uri(&self, from_uri: &str, rel: &str) -> Option<String> {
+        let cur = uri_to_path(from_uri)?;
+        let dir = cur.parent()?;
+        let abs = std::fs::canonicalize(dir.join(rel)).ok()?;
+        Some(format!("file://{}", abs.display()))
+    }
+
+    /// 预加载当前文档的全部传递 import（环保护：canonical uri 去重）。
+    fn ensure_transitive(&mut self) {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stack = vec![self.current_uri.clone()];
+        while let Some(uri) = stack.pop() {
+            if !seen.insert(uri.clone()) {
+                continue;
+            }
+            let rels: Vec<String> = match self.files.get(&uri) {
+                Some(ctx) => ctx.imports.clone(),
+                None if uri == self.current_uri => self.current.imports.clone(),
+                None => Vec::new(),
+            };
+            for rel in rels {
+                if let Some(target) = self.load_rel(&uri, &rel) {
+                    stack.push(target);
+                }
+            }
+        }
+    }
+
+    fn ctx(&self, uri: &str) -> Option<&FileCtx> {
+        if uri == self.current_uri {
+            Some(&self.current)
+        } else {
+            self.files.get(uri)
+        }
+    }
+
+    /// 按名字在当前文档及（传递）import 里找函数定义；找不到返回 None。
+    fn find_func(&self, name: &str) -> Option<&FuncDef> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stack = vec![self.current_uri.clone()];
+        while let Some(uri) = stack.pop() {
+            if !seen.insert(uri.clone()) {
+                continue;
+            }
+            let Some(ctx) = self.ctx(&uri) else { continue };
+            if let Some(fd) = ctx.prog.items.iter().find_map(|it| match it {
+                Item::Func(f) if f.name == name => Some(f),
+                _ => None,
+            }) {
+                return Some(fd);
+            }
+            for rel in &ctx.imports {
+                if let Some(target) = self.resolve_uri(&uri, rel) {
+                    stack.push(target);
+                }
+            }
+        }
+        None
+    }
+
+    /// 按名字在当前文档及（传递）import 里找结构体定义；找不到返回 None。
+    fn find_struct(&self, name: &str) -> Option<&StructDef> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stack = vec![self.current_uri.clone()];
+        while let Some(uri) = stack.pop() {
+            if !seen.insert(uri.clone()) {
+                continue;
+            }
+            let Some(ctx) = self.ctx(&uri) else { continue };
+            if let Some(s) = ctx.prog.items.iter().find_map(|it| match it {
+                Item::Struct(s) if s.name == name => Some(s),
+                _ => None,
+            }) {
+                return Some(s);
+            }
+            for rel in &ctx.imports {
+                if let Some(target) = self.resolve_uri(&uri, rel) {
+                    stack.push(target);
+                }
+            }
+        }
+        None
+    }
+}
+
 /// 把一条定义转成 LSP Location（uri + range）。
 fn loc_json(map: &LineMap, uri: &str, d: &crate::lsp_index::Def) -> J {
     let start = map.line_start(d.pos.line.saturating_sub(1)).unwrap_or(0)
@@ -729,7 +892,8 @@ fn resolve_binding<'a>(
 }
 
 /// 从表达式保守推断静态类型；推不出返回 None（展示层写「未知类型」，不臆测）。
-fn infer_exp(prog: &Program, layers: &[ScopeLayer], line: u32, e: &Exp) -> Option<Type> {
+/// 函数 / 结构体定义跨当前文档与（传递）import 查找，见 [`Workspace`]。
+fn infer_exp(ws: &Workspace, layers: &[ScopeLayer], line: u32, e: &Exp) -> Option<Type> {
     match e {
         Exp::Int(_) => Some(Type::Int),
         Exp::Float(_) => Some(Type::Float),
@@ -738,26 +902,23 @@ fn infer_exp(prog: &Program, layers: &[ScopeLayer], line: u32, e: &Exp) -> Optio
         Exp::StructLit(n, _) => Some(Type::Named(n.clone())),
         Exp::ArrayLit(items) => items
             .first()
-            .and_then(|x| infer_exp(prog, layers, line, x))
+            .and_then(|x| infer_exp(ws, layers, line, x))
             .map(|elem| Type::Array(Box::new(elem))),
         Exp::MapLit(entries) => entries.first().and_then(|en| {
             let k = match &en.key {
                 // 名字键按 checker 口径记为 string；表达式键推不出时保守回退 string，不猜其他类型
                 MapKey::Name(_) => Type::Str,
-                MapKey::Expr(e) => infer_exp(prog, layers, line, e).unwrap_or(Type::Str),
+                MapKey::Expr(e) => infer_exp(ws, layers, line, e).unwrap_or(Type::Str),
             };
-            let v = infer_exp(prog, layers, line, &en.val)?;
+            let v = infer_exp(ws, layers, line, &en.val)?;
             Some(Type::Map(Box::new(k), Box::new(v)))
         }),
         Exp::Call(callee, _) => match callee.as_ref() {
-            Exp::Name(n) => prog.items.iter().find_map(|it| match it {
-                Item::Func(f) if f.name == *n => Some(f.ret.clone()),
-                _ => None,
-            }),
+            Exp::Name(n) => ws.find_func(n).map(|f| f.ret.clone()),
             _ => None,
         },
         Exp::Index(container, _) => {
-            let t = infer_exp(prog, layers, line, container)?;
+            let t = infer_exp(ws, layers, line, container)?;
             match t {
                 Type::Array(inner) => Some(*inner),
                 Type::Map(_, v) => Some(*v),
@@ -766,26 +927,29 @@ fn infer_exp(prog: &Program, layers: &[ScopeLayer], line: u32, e: &Exp) -> Optio
             }
         }
         Exp::Field(base, f) => {
-            let t = infer_exp(prog, layers, line, base)?;
-            let n = field_struct_name(&t)?;
-            field_type(prog, n, f)
+            let t = infer_exp(ws, layers, line, base)?;
+            // fn 类型在语法里没有成员：不猜字段，交给展示层写「不支持」
+            if matches!(t, Type::Fn(..)) {
+                return None;
+            }
+            resolve_field(ws, &t, f)
         }
-        Exp::Name(n) => resolve_base(prog, layers, line, n),
+        Exp::Name(n) => resolve_base(ws, layers, line, n),
         _ => None,
     }
 }
 
 /// 基点名字解析：优先显式注解，无注解再从初始化表达式推断。
-fn resolve_base(prog: &Program, layers: &[ScopeLayer], line: u32, name: &str) -> Option<Type> {
+fn resolve_base(ws: &Workspace, layers: &[ScopeLayer], line: u32, name: &str) -> Option<Type> {
     let b = resolve_binding(layers, line, name)?;
     match &b.0 {
         Some(ty) => Some(ty.clone()),
-        None => b.1.as_ref().and_then(|e| infer_exp(prog, layers, line, e)),
+        None => b.1.as_ref().and_then(|e| infer_exp(ws, layers, line, e)),
     }
 }
 
 fn local_content(
-    prog: &Program,
+    ws: &Workspace,
     layers: &[ScopeLayer],
     line: u32,
     name: &str,
@@ -794,7 +958,7 @@ fn local_content(
     match &info.0 {
         Some(ty) => format!("{name}: {}", ty_name(ty)),
         None => match &info.1 {
-            Some(e) => match infer_exp(prog, layers, line, e) {
+            Some(e) => match infer_exp(ws, layers, line, e) {
                 Some(t) => format!("{name}: {}（由初始化表达式推断）", ty_name(&t)),
                 None => format!("{name}: 未知类型"),
             },
@@ -826,24 +990,61 @@ fn struct_content(s: &StructDef) -> String {
     lines.join("\n")
 }
 
-/// 在定义的结构体里查字段类型；查不到返回 None。
-fn field_type(prog: &Program, struct_name: &str, field: &str) -> Option<Type> {
-    prog.items.iter().find_map(|it| match it {
-        Item::Struct(s) if s.name == struct_name => {
-            s.fields.iter().find(|f| f.name == field).map(|f| f.ty.clone())
-        }
+/// chan<T> 方法签名表（证据：checker.rs `check_method`、interp.rs `call_method`、
+/// 规格成员表 452；三处名单一致）。拿不到匹配方法返回 None。
+fn chan_method(elem: &Type, m: &str) -> Option<Type> {
+    match m {
+        "send" => Some(Type::Fn(vec![elem.clone()], Box::new(Type::Void))),
+        "recv" => Some(Type::Fn(vec![], Box::new(elem.clone()))),
+        "close" => Some(Type::Fn(vec![], Box::new(Type::Void))),
+        "is_closed" => Some(Type::Fn(vec![], Box::new(Type::Bool))),
+        "len" => Some(Type::Fn(vec![], Box::new(Type::Int))),
         _ => None,
-    })
+    }
 }
 
-/// 取一个类型对应的结构体名：直接命名类型，或结构体数组的元素类型；其余返回 None。
-fn field_struct_name(t: &Type) -> Option<&str> {
+/// future<T> 方法：`get() -> T`（证据：checker.rs `check_method`、interp.rs `call_method`、
+/// 规格成员表 453）。
+fn future_method(elem: &Type, m: &str) -> Option<Type> {
+    match m {
+        "get" => Some(Type::Fn(vec![], Box::new(elem.clone()))),
+        _ => None,
+    }
+}
+
+/// shared<T> 方法：`load/store/fetch_add/compare_exchange`（证据：checker.rs
+/// `check_method`、interp.rs `call_method`、规格成员表 454）。`fetch_add` 仅 shared[int]、
+/// `compare_exchange` 仅 int/bool 的约束由 checker 裁决；这里只给展示签名，不臆测额外成员。
+fn shared_method(elem: &Type, m: &str) -> Option<Type> {
+    match m {
+        "load" => Some(Type::Fn(vec![], Box::new(elem.clone()))),
+        "store" => Some(Type::Fn(vec![elem.clone()], Box::new(Type::Void))),
+        "fetch_add" => Some(Type::Fn(vec![], Box::new(Type::Int))),
+        "compare_exchange" => Some(Type::Fn(vec![], Box::new(Type::Bool))),
+        _ => None,
+    }
+}
+
+/// 在跨文件工作区里解析一个字段 / 方法成员的类型。
+///
+/// - 命名结构体 / 结构体数组：跨当前文档与（传递）import 找结构体定义；
+/// - chan / future / shared：按上表给真实方法签名；
+/// - 其余接收者（int / map / string / fn 等）：拿不到就 None，展示层写「未知类型」
+///   或「不支持」，不臆测。
+fn resolve_field(ws: &Workspace, t: &Type, field: &str) -> Option<Type> {
     match t {
-        Type::Named(n) => Some(n.as_str()),
+        Type::Named(n) => ws
+            .find_struct(n)
+            .and_then(|s| s.fields.iter().find(|f| f.name == field).map(|f| f.ty.clone())),
         Type::Array(inner) => match &**inner {
-            Type::Named(n) => Some(n.as_str()),
+            Type::Named(n) => ws
+                .find_struct(n)
+                .and_then(|s| s.fields.iter().find(|f| f.name == field).map(|f| f.ty.clone())),
             _ => None,
         },
+        Type::Chan(elem) => chan_method(elem, field),
+        Type::Future(elem) => future_method(elem, field),
+        Type::Shared(elem) => shared_method(elem, field),
         _ => None,
     }
 }
@@ -912,30 +1113,44 @@ fn parse_chain(toks: &[Token], k: usize) -> Option<Chain> {
     }
 }
 
+/// 后缀链求值结果：拿到类型；或接收者类型存在但该成员在语法上不支持（fn 类型）。
+enum ChainOutcome {
+    Ty(Type),
+    Unsupported,
+}
+
 /// 逐段求链类型：任一段拿不到类型就整体返回 None（展示层写未知类型，不臆测）。
-fn eval_chain(prog: &Program, layers: &[ScopeLayer], line: u32, chain: &Chain) -> Option<Type> {
+fn eval_chain(ws: &Workspace, layers: &[ScopeLayer], line: u32, chain: &Chain) -> Option<ChainOutcome> {
     match chain {
-        Chain::Base(n) => resolve_base(prog, layers, line, n),
+        Chain::Base(n) => resolve_base(ws, layers, line, n).map(ChainOutcome::Ty),
         Chain::Call(callee) => match callee.as_ref() {
-            Chain::Base(n) => prog.items.iter().find_map(|it| match it {
-                Item::Func(f) if f.name == *n => Some(f.ret.clone()),
-                _ => None,
-            }),
+            Chain::Base(n) => ws.find_func(n).map(|f| ChainOutcome::Ty(f.ret.clone())),
             _ => None,
         },
         Chain::Index(base) => {
-            let t = eval_chain(prog, layers, line, base)?;
+            let out = eval_chain(ws, layers, line, base)?;
+            let t = match out {
+                ChainOutcome::Ty(t) => t,
+                ChainOutcome::Unsupported => return Some(out),
+            };
             match t {
-                Type::Array(inner) => Some(*inner),
-                Type::Map(_, v) => Some(*v),
-                Type::Str => Some(Type::Int),
+                Type::Array(inner) => Some(ChainOutcome::Ty(*inner)),
+                Type::Map(_, v) => Some(ChainOutcome::Ty(*v)),
+                Type::Str => Some(ChainOutcome::Ty(Type::Int)),
                 _ => None,
             }
         }
         Chain::Field(base, f) => {
-            let t = eval_chain(prog, layers, line, base)?;
-            let n = field_struct_name(&t)?;
-            field_type(prog, n, f)
+            let out = eval_chain(ws, layers, line, base)?;
+            let t = match out {
+                ChainOutcome::Ty(t) => t,
+                ChainOutcome::Unsupported => return Some(out),
+            };
+            // fn 类型在语法里没有成员：不猜字段
+            if matches!(t, Type::Fn(..)) {
+                return Some(ChainOutcome::Unsupported);
+            }
+            resolve_field(ws, &t, f).map(ChainOutcome::Ty)
         }
     }
 }
@@ -943,7 +1158,7 @@ fn eval_chain(prog: &Program, layers: &[ScopeLayer], line: u32, chain: &Chain) -
 /// 成员访问链 `p.x` / `f().x` / `arr[i].x.y` 与构造字面量 `Point { x = ... }` 里的字段 hover。
 /// 只能定位到定义结构体时给字段类型；定位不到写「未知类型」，不臆测。
 fn field_access_content(
-    prog: &Program,
+    ws: &Workspace,
     layers: &[ScopeLayer],
     line: u32,
     text: &str,
@@ -972,8 +1187,11 @@ fn field_access_content(
                 Tok::Name(n) => n.as_str(),
                 _ => return None,
             };
-            return Some(match field_type(prog, ctor_name, ident) {
-                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
+            return Some(match ws.find_struct(ctor_name) {
+                Some(s) => match s.fields.iter().find(|f| f.name == ident) {
+                    Some(f) => format!("{ident}: {}", ty_name(&f.ty)),
+                    None => format!("{ident}: 未知类型"),
+                },
                 None => format!("{ident}: 未知类型"),
             });
         }
@@ -983,8 +1201,11 @@ fn field_access_content(
     if let Some(prev_t) = prev {
         if matches!(prev_t.tok, Tok::Sym(Sym::Dot)) {
             let chain = parse_chain(&toks, ti)?;
-            return Some(match eval_chain(prog, layers, line, &chain) {
-                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
+            return Some(match eval_chain(ws, layers, line, &chain) {
+                Some(ChainOutcome::Ty(ty)) => format!("{ident}: {}", ty_name(&ty)),
+                Some(ChainOutcome::Unsupported) => {
+                    format!("{ident}: 不支持，fn 类型在语法里没有成员")
+                }
                 None => format!("{ident}: 未知类型"),
             });
         }
@@ -1015,7 +1236,9 @@ fn hover(
         None => return J::Null,
     };
 
-    let prog = crate::parse_program(text).ok();
+    let mut ws = Workspace::new(uri, text, imported);
+    // 预加载全部传递 import（环保护在 ensure_transitive / find_* 内按 canonical uri 去重）
+    ws.ensure_transitive();
 
     let range = {
         let (sl, sc) = map.lsp_pos(start);
@@ -1038,60 +1261,42 @@ fn hover(
         ])
     };
 
-    let layers: Vec<ScopeLayer> = prog.as_ref().map(collect_program).unwrap_or_default();
+    let layers = &ws.current.layers;
 
     let content: Option<String> = (|| {
-        if let Some(p) = &prog {
-            // 5) 成员访问链 / 构造字面量字段：优先于局部同名绑定判定；
-            //    非成员上下文（局部 / 形参 / 函数名 / 类型名）这里返回 None 继续往下走。
-            if let Some(c) = field_access_content(p, &layers, line, text, &ident, start) {
-                return Some(c);
-            }
-            // 1) 当前作用域层内的形参 / local（内层遮蔽优先，出块回退外层）
-            if let Some(info) = resolve_binding(&layers, line, &ident) {
-                return Some(local_content(p, &layers, line, &ident, info));
-            }
+        // 5) 成员访问链 / 构造字面量字段：优先于局部同名绑定判定；
+        //    非成员上下文（局部 / 形参 / 函数名 / 类型名）这里返回 None 继续往下走。
+        if let Some(c) = field_access_content(&ws, layers, line, text, &ident, start) {
+            return Some(c);
+        }
+        // 1) 当前作用域层内的形参 / local（内层遮蔽优先，出块回退外层）
+        if let Some(info) = resolve_binding(layers, line, &ident) {
+            return Some(local_content(&ws, layers, line, &ident, info));
         }
         // 2) 内建名：签名 + builtins.rs 的 doc 文案
         if let Some(sig) = crate::builtins::find(&ident) {
             return Some(builtin_content(sig));
         }
-        if let Some(p) = &prog {
-            // 3) 用户函数：签名（参数 + -> 返回类型）
-            if let Some(f) = p.items.iter().find_map(|it| match it {
-                Item::Func(f) if f.name == ident => Some(f),
-                _ => None,
-            }) {
-                return Some(func_content(f));
-            }
-            // 4) struct 类型名：类型名 + 字段摘要
-            if let Some(s) = p.items.iter().find_map(|it| match it {
-                Item::Struct(s) if s.name == ident => Some(s),
-                _ => None,
-            }) {
-                return Some(struct_content(s));
-            }
+        // 3) 当前文档用户函数：签名（参数 + -> 返回类型）
+        if let Some(f) = ws.current.prog.items.iter().find_map(|it| match it {
+            Item::Func(f) if f.name == ident => Some(f),
+            _ => None,
+        }) {
+            return Some(func_content(f));
         }
-        // 6) import 进来的模块里的函数 / 类型（跨文件兜底）
-        for imp in imports_of(text) {
-            if let Some((_, imp_text)) = load_imported(imported, uri, &imp) {
-                let p2 = match crate::parse_program(&imp_text) {
-                    Ok(p) => p,
-                    Err(_) => continue,
-                };
-                if let Some(f) = p2.items.iter().find_map(|it| match it {
-                    Item::Func(f) if f.name == ident => Some(f),
-                    _ => None,
-                }) {
-                    return Some(func_content(f));
-                }
-                if let Some(s) = p2.items.iter().find_map(|it| match it {
-                    Item::Struct(s) if s.name == ident => Some(s),
-                    _ => None,
-                }) {
-                    return Some(struct_content(s));
-                }
-            }
+        // 4) 当前文档 struct 类型名：类型名 + 字段摘要
+        if let Some(s) = ws.current.prog.items.iter().find_map(|it| match it {
+            Item::Struct(s) if s.name == ident => Some(s),
+            _ => None,
+        }) {
+            return Some(struct_content(s));
+        }
+        // 6) import（含传递 import）进来的模块里的函数 / 类型（跨文件兜底）
+        if let Some(f) = ws.find_func(&ident) {
+            return Some(func_content(f));
+        }
+        if let Some(s) = ws.find_struct(&ident) {
+            return Some(struct_content(s));
         }
         None
     })();

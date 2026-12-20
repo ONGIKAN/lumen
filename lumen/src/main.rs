@@ -7,7 +7,9 @@
 
 use std::process::ExitCode;
 
-const VERSION: &str = "0.7.0";
+// 版本号只认 `Cargo.toml`（`lumen::VERSION` 由 `env!("CARGO_PKG_VERSION")` 提供），
+// 这里不再留第二份硬编码——v0.8.0 / v0.9.0 两次都因为这里没跟着改而报旧版本号。
+use lumen::VERSION;
 
 fn usage() {
     eprintln!("Lumen 编译器 {}\n", VERSION);

@@ -10,3 +10,13 @@ time /tmp/mm_c ; time /tmp/mm_lumen
 
 本机（4 vCPU）实测：C 0.011s（1.29 GFLOPS），Lumen 原生 0.469s（30.2 MFLOPS），**差约 43 倍**。
 两边 checksum 一致（1765502948224），说明算法等价，差的是表示与访存。
+
+## 护栏留档（`guard.sh --json`）
+
+`./bench/guard.sh --json <path>` 在现有对照判定之外，另写一份机器可读 JSON：
+九内核各含 `name / median_ms / baseline_ms / ratio（实测÷基线）/ pct_over / over_threshold / checksum / checksum_drift`，
+顶层含 `overall`（pass/fail）与 `exit_code`，供当日留档与次日比对。退出码语义、`--tolerance` / `--update` 口径不变。
+
+```
+./bench/guard.sh --json guard-report/guard.json
+```

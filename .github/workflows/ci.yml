@@ -65,9 +65,25 @@ jobs:
       #   - 阈值放宽到 60%（本地硬护栏是 bench/guard.sh 默认 25%）；
       #   - continue-on-error: true，失败只告警、不让红。
       # 本地开发请跑 ./bench/guard.sh 做带基线的硬检查。
+      # 同时把屏幕日志与 --json 产物落到 guard-report/，供下一步归档留档与次日比对。
       - name: 性能护栏（趋势观察，不阻断流水线）
         continue-on-error: true
-        run: ./bench/guard.sh --tolerance 60
+        run: |
+          set -o pipefail
+          mkdir -p guard-report
+          ./bench/guard.sh --tolerance 60 --json guard-report/guard.json 2>&1 | tee guard-report/guard.log
+
+      # 护栏产物归档：日志 + JSON 一起上传；名字带 run id 与 commit sha，便于次日按跑次比对。
+      # if: always() 保证护栏即便趋势观察失败也能留下产物；本步不弱化上面的 jq 预检。
+      - name: 上传护栏日志与 JSON 产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guard-report-${{ github.run_id }}-${{ github.sha }}
+          path: |
+            guard-report/guard.log
+            guard-report/guard.json
+          retention-days: 14
 
   windows:
     name: Windows 编译冒烟（仅 release 构建）

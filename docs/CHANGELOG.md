@@ -2,6 +2,33 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.10.0] - 2026-12-20（Wave-7，当日第二轮）
+
+Wave-7：3 个 Rust 代码工作包（S17 / S21b / S3c2 收窄版）+ 工程健康 + 官网 v0.10.0 并行，Rust 程序员当日 3 名（依据：排队区真正「文件互不重叠、彼此不依赖对方产出」的实质包只有三个，S4 与 P1 抢 `rt.rs`、S6 依赖 P1/P2 的口径、S9/S10 受设计面与机器限制）。刻薄项目经理在干净基线 `3ae99f6` 上逐包独立复跑：五包零阻断，两条必修（M1 缺失分支文案缺路径、M2 IIFE 静默零兜底）由总管在合并时修掉。派单见 `dev/waves/2026-12-20-wave7.md`，审查原文见 `dev/reviews/2026-12-20-wave7.md`。
+
+### 新增
+
+- **`io_error_code()` 内建**：只读返回上次非致命 I/O 失败的原因码——`0` 无错误、`2` 不存在（ENOENT）、`13` 权限不足（EACCES）、`21` 是目录（EISDIR）、`1` 其他失败。解释档 / 默认 C 后端（多段）/ `--legacy` 三档同码；`clear_error()` 同时清零原因码；进 `builtins.rs` 单一来源表，并同步 `selfhost/codegen_part.lm` 的内建表（自举固定点保持）。
+- **`std/fs` 报错按原因分级**：`read()` 四类文案统一带路径——`fs.read: 文件不存在: <path>` / `fs.read: 权限不足: <path>` / `fs.read: 是目录，不是文件: <path>` / `fs.read: 读取失败（原因码 N）: <path>`；`append()` 读失败时不再发起写、错误槽保留读的原因，写失败报写的原因。**文案变更**：缺失分支补上了 `<path>`（v0.9.0 及以前是裸 `fs.read: 文件不存在`），`std/examples/expected/fs_demo.out` 与该示例的边界断言同步更新。
+- **LSP `hover` 跨 import**：字段链 `p.x` / `p.x.y` / `arr[i].x` / `m["k"].x` / `f().x` 的任意一跳，其结构体定义位于 `import` 进来的文件（含两层传递 import）时，现在给出真实字段类型而不是「未知类型」；带 canonical uri 环保护（A↔B 互相 import 不死循环、不 panic）；`chan<T>` / `future<T>` / `shared<T>` 的 `send` / `recv` / `close` / `is_closed` / `len` / `get` / `load` / `store` / `fetch_add` / `compare_exchange` 给出真实签名。拿不到类型仍显示「未知类型」，不臆测。回归 `lumen/tests/lsp_hover_cross_file.rs`（10 用例）。
+- **闭包 env 生命周期（S3c2 收窄版）**：新增 `LUMEN_JIT_ENV_STATS=1` 进程级统计开关，正常退出时向 stderr 打印 `env: alloc=N free=M bytes=A`；env 缓冲改为「16 字节头部记负载长度 + 负载」的布局，释放时按头部还原。**可证明安全的窄情形**——闭包字面量直接作被调者 `(function(x) … end)(3)`——调用返回后立即归还 env；会逃逸的形状（绑定名、进容器/结构体字段、作实参/返回值、句柄重绑）一律不释放，保持「泄漏上界 `8*nslots` 字节/次创建」并在 `docs/closure-env-lifetime.md` 写清所有权模型、逃逸点清单与将来做 GC/引用计数需要的前提。
+- **性能护栏结构化产物**：`./bench/guard.sh --json <path>` 输出九内核 `{median_ms, baseline_ms, ratio, pct_over, over_threshold, checksum_ok}` 与 `overall` / `exit_code`，供每日留档与次日比对；`--tolerance` / `--update` / 退出码语义不变。CI 把护栏日志与 JSON 用 `actions/upload-artifact` 归档（`guard-report-<run_id>-<sha>`）。
+
+### 修复
+
+- **`lumen version` 报旧版本号**：`lumen/src/main.rs` 自己硬编码了一份版本号，v0.8.0 / v0.9.0 两次升级都漏改，`lumen version` 一直输出 `0.7.0`。现在 `lumen::VERSION` 直接取 `env!("CARGO_PKG_VERSION")`、`main.rs` 引用它，新增 `lumen/tests/version.rs` 把「Cargo 元数据 == 库常量 == `version`/`--version`/`-v` 三条 CLI 输出」钉住。
+- **读目录时 `read_entire` 空指针解引用**：`ftell` 对目录返回 `LONG_MAX` 哨兵，`malloc` 失败后仍写 `buf[0] = 0`（崩溃的预存隐患，Wave-7 做 I/O 分级时暴露）。现在先 `stat(2)` 判目录并置 `EISDIR`，`malloc` 失败也走返回 NULL 的失败路径，不再解引用。
+- **IIFE 合成函数查不到时的静默零**：JIT 代码生成的 IIFE 分支此前在合成函数名缺失时回落到常量 `0`（一次调用被静默编译成 0 结果）。现在改为生成一条响亮的中止调用（`lumen_jit_iife_unmapped`：stderr 报内部错误 + `exit 1`），并保留扫描层的既有兜底（判否即整只退回解释）。审查确认当前无可触达路径，属防御性加固。
+
+### 工程
+
+- **`bench/guard.sh --json`** + **CI 护栏归档**（见上）。
+- **官网 v0.10.0 区块与交互**：白底为主、红色点缀、MiSans 自托管可变字体；新增 v0.10.0 区块（三条能力，不含未经实测的性能数字）；搜索框 `/` 聚焦、Esc 先清空再关闭；`prefers-reduced-motion` 关停过渡；代码块横向滚动不撑破布局。全站无外部 CDN 引用（复核：外部加载资源 0 条）。
+
+### 验收（本次实跑）
+
+见 `dev/waves/2026-12-20-wave7.md` 的「验收」小节与本仓库 CI。
+
 ## [0.9.0] - 2026-12-20（Wave-6）
 
 Wave-6：3 个 Rust 代码工作包（S15 / S3c / S21 收窄版）+ 工程闸门 + 官网 v0.9.0 并行，Rust 程序员当日 3 名（依据：真正文件互不重叠且有实质改动的包只有三个）。刻薄项目经理在干净基线 `2e4889b` 上逐包独立复跑：w6p1 / w6p2 / w6p3 / w6ui 通过，w6sys 打回一条必修 M1（`fastcmp.sh` 把 7 个按设计不可原生构建的语法 fixtures 当成真实失败），修掉 M1 后合并。派单与收工记录见 `dev/waves/2026-12-20.md`，审查原文见 `dev/reviews/2026-12-20-wave6.md`。

@@ -727,20 +727,20 @@ fn collect_refs(
                     }
                 }
                 for e in init {
-                    collect_exp_refs(e, &binds, handles, out);
+                    collect_exp_refs(e, clo_map, &binds, handles, out);
                 }
             }
             Stat::Assign { value, target } => {
-                collect_exp_refs(value, &binds, handles, out);
+                collect_exp_refs(value, clo_map, &binds, handles, out);
                 for seg in &target.path {
                     if let PathSeg::Index(e) = seg {
-                        collect_exp_refs(e, &binds, handles, out);
+                        collect_exp_refs(e, clo_map, &binds, handles, out);
                     }
                 }
             }
             Stat::If { arms, els } => {
                 for (c, bl) in arms {
-                    collect_exp_refs(c, &binds, handles, out);
+                    collect_exp_refs(c, clo_map, &binds, handles, out);
                     collect_refs(bl, clo_map, &binds, handles, out);
                 }
                 if let Some(bl) = els {
@@ -748,23 +748,23 @@ fn collect_refs(
                 }
             }
             Stat::While { cond, body } => {
-                collect_exp_refs(cond, &binds, handles, out);
+                collect_exp_refs(cond, clo_map, &binds, handles, out);
                 collect_refs(body, clo_map, &binds, handles, out);
             }
             Stat::ForNum { lo, hi, step, body, .. } => {
-                collect_exp_refs(lo, &binds, handles, out);
-                collect_exp_refs(hi, &binds, handles, out);
+                collect_exp_refs(lo, clo_map, &binds, handles, out);
+                collect_exp_refs(hi, clo_map, &binds, handles, out);
                 if let Some(x) = step {
-                    collect_exp_refs(x, &binds, handles, out);
+                    collect_exp_refs(x, clo_map, &binds, handles, out);
                 }
                 collect_refs(body, clo_map, &binds, handles, out);
             }
             Stat::ForIn { vars: _, iter, body, .. } => {
-                collect_exp_refs(iter, &binds, handles, out);
+                collect_exp_refs(iter, clo_map, &binds, handles, out);
                 collect_refs(body, clo_map, &binds, handles, out);
             }
-            Stat::Return(Some(e)) => collect_exp_refs(e, &binds, handles, out),
-            Stat::Call(e) => collect_exp_refs(e, &binds, handles, out),
+            Stat::Return(Some(e)) => collect_exp_refs(e, clo_map, &binds, handles, out),
+            Stat::Call(e) => collect_exp_refs(e, clo_map, &binds, handles, out),
             _ => {}
         }
     }
@@ -772,6 +772,7 @@ fn collect_refs(
 
 fn collect_exp_refs(
     e: &Exp,
+    clo_map: &HashMap<usize, String>,
     binds: &HashMap<String, String>,
     handles: &HashMap<String, String>,
     out: &mut HashSet<String>,
@@ -783,40 +784,47 @@ fn collect_exp_refs(
                     out.insert(synth.clone());
                 }
             }
-            collect_exp_refs(c, binds, handles, out);
+            // IIFE：闭包字面量直接作被调者，按地址表登记合成函数被引用。
+            if let Exp::Closure { .. } = c.as_ref() {
+                let key = c.as_ref() as *const Exp as usize;
+                if let Some(synth) = clo_map.get(&key) {
+                    out.insert(synth.clone());
+                }
+            }
+            collect_exp_refs(c, clo_map, binds, handles, out);
             for a in args {
-                collect_exp_refs(a, binds, handles, out);
+                collect_exp_refs(a, clo_map, binds, handles, out);
             }
         }
-        Exp::Unary(_, a) => collect_exp_refs(a, binds, handles, out),
+        Exp::Unary(_, a) => collect_exp_refs(a, clo_map, binds, handles, out),
         Exp::Binary(_, a, c) => {
-            collect_exp_refs(a, binds, handles, out);
-            collect_exp_refs(c, binds, handles, out);
+            collect_exp_refs(a, clo_map, binds, handles, out);
+            collect_exp_refs(c, clo_map, binds, handles, out);
         }
         Exp::Index(a, i) => {
-            collect_exp_refs(a, binds, handles, out);
-            collect_exp_refs(i, binds, handles, out);
+            collect_exp_refs(a, clo_map, binds, handles, out);
+            collect_exp_refs(i, clo_map, binds, handles, out);
         }
-        Exp::Field(a, _) => collect_exp_refs(a, binds, handles, out),
+        Exp::Field(a, _) => collect_exp_refs(a, clo_map, binds, handles, out),
         Exp::ArrayLit(v) => {
             for x in v {
-                collect_exp_refs(x, binds, handles, out);
+                collect_exp_refs(x, clo_map, binds, handles, out);
             }
         }
         Exp::MapLit(v) => {
             for en in v {
                 if let MapKey::Expr(k) = &en.key {
-                    collect_exp_refs(k, binds, handles, out);
+                    collect_exp_refs(k, clo_map, binds, handles, out);
                 }
-                collect_exp_refs(&en.val, binds, handles, out);
+                collect_exp_refs(&en.val, clo_map, binds, handles, out);
             }
         }
         Exp::StructLit(_, fields) => {
             for (_, v) in fields {
-                collect_exp_refs(v, binds, handles, out);
+                collect_exp_refs(v, clo_map, binds, handles, out);
             }
         }
-        Exp::Question(x, _) => collect_exp_refs(x, binds, handles, out),
+        Exp::Question(x, _) => collect_exp_refs(x, clo_map, binds, handles, out),
         // 闭包体内的调用归该闭包自己的合成函数收集，不跨作用域解析外层句柄。
         Exp::Closure { .. } => {}
         _ => {}
@@ -1098,6 +1106,13 @@ impl<'a> Scan<'a> {
                 self.closure_ok(synth.as_deref(), params, ret, body)
             }
             Exp::Call(c, args) => {
+                // IIFE：闭包字面量直接作为调用的被调者 `(function(…) … end)(args)`。
+                if let Exp::Closure { params, ret, body } = c.as_ref() {
+                    let key = c.as_ref() as *const Exp as usize;
+                    let synth = self.clo_map.get(&key).cloned();
+                    return self.closure_ok(synth.as_deref(), params, ret, body)
+                        && args.iter().all(|a| self.exp(a));
+                }
                 // 闭包句柄调用：编译期已知合成函数名
                 if let Exp::Name(n) = c.as_ref() {
                     if let Some(VTy::FnHandle(synth, _)) = self.kinds.get(n) {
@@ -1200,6 +1215,13 @@ fn exp_ty(e: &Exp, tys: &HashMap<String, VTy>, cx: &Ctxg) -> Ty {
             _ => Ty::I,
         },
         Exp::Call(c, _) => {
+            // IIFE：闭包字面量直接作被调者，返回类型取合成函数的 fty。
+            if let Exp::Closure { .. } = c.as_ref() {
+                let key = c.as_ref() as *const Exp as usize;
+                if let Some(s) = cx.clo_map.get(&key) {
+                    return cx.ftys.get(s.as_str()).copied().unwrap_or(Ty::I);
+                }
+            }
             if let Exp::Name(n) = c.as_ref() {
                 if let Some(VTy::FnHandle(s, _)) = tys.get(n) {
                     return cx.ftys.get(s.as_str()).copied().unwrap_or(Ty::I);
@@ -1231,6 +1253,60 @@ fn bitcast(b: &mut FunctionBuilder, to: Ty, v: Value) -> Value {
     } else {
         b.ins().bitcast(I64, MemFlags::new(), v)
     }
+}
+
+/// 物化闭包 env 快照：非空捕获时调用 `__env_new` 分配并按捕获表填槽；
+/// 空捕获返回 (None, 0)。返回的 env 变量供后续句柄登记；env 指针值供调用/释放使用。
+fn materialize_env(
+    b: &mut FunctionBuilder,
+    nv: &mut u32,
+    vars: &HashMap<String, Var>,
+    cx: &Ctxg,
+    synth: &str,
+) -> (Option<Variable>, Value) {
+    let caps = cx.caps_of.get(synth).cloned().unwrap_or_default();
+    if caps.is_empty() {
+        return (None, b.ins().iconst(I64, 0));
+    }
+    let var = new_var(b, nv, Ty::I);
+    let env_ptr = match cx.refs.get("__env_new").copied() {
+        Some(f) => {
+            let n = b.ins().iconst(I64, caps.len() as i64);
+            let call = b.ins().call(f, &[n]);
+            b.inst_results(call)[0]
+        }
+        None => b.ins().iconst(I64, 0),
+    };
+    b.def_var(var, env_ptr);
+    for (slot, (name, ct)) in caps.iter().enumerate() {
+        let bits = match ct {
+            CapTy::Reg(t) => {
+                let raw = match vars.get(name).cloned() {
+                    Some(v) => b.use_var(v.v),
+                    None => b.ins().iconst(I64, 0),
+                };
+                // env 槽统一存 8 位位模式：float 先位转 i64
+                if *t == Ty::F {
+                    bitcast(b, Ty::I, raw)
+                } else {
+                    raw
+                }
+            }
+            CapTy::EnvPtr => {
+                // 快照内层闭包的 env 指针；内层零捕获句柄存 0。
+                match vars.get(name) {
+                    Some(Var { t: VTy::FnHandle(_, envv), .. }) => match envv {
+                        Some(ev) => b.use_var(*ev),
+                        None => b.ins().iconst(I64, 0),
+                    },
+                    _ => b.ins().iconst(I64, 0),
+                }
+            }
+        };
+        b.ins()
+            .store(MemFlags::new(), bits, env_ptr, (slot * 8) as i32);
+    }
+    (Some(var), env_ptr)
 }
 
 /// 数值域转换（不是位重解释）
@@ -1546,6 +1622,64 @@ fn gen_exp(
         }
         Exp::MapLit(_) => b.ins().iconst(I64, 0),
         Exp::Call(c, args) => {
+            // IIFE：闭包字面量直接作为调用的被调者 `(function(…) … end)(args)`。
+            // 该 env 在调用返回后不再被任何句柄引用，可证明安全 → 调用后立即归还。
+            if let Exp::Closure { .. } = c.as_ref() {
+                let key = c.as_ref() as *const Exp as usize;
+                // 不变量：Scan::exp 的 IIFE 分支要求 `closure_ok(Some(synth), …)` 成立，
+                // 而 `closure_ok(None, …)` 直接返回 false —— 所以能走到代码生成的 IIFE
+                // 一定在 clo_map 里有合成函数名。这里仍然显式判空：查不到就生成一条
+                // **响亮的中止调用**（stderr 报错 + exit 1），绝不静默把调用结果写成 0。
+                let synth = match cx.clo_map.get(&key).cloned() {
+                    Some(s) if !s.is_empty() => s,
+                    _ => {
+                        if let Some(f) = cx.refs.get("__iife_bad").copied() {
+                            b.ins().call(f, &[]);
+                        }
+                        return b.ins().iconst(I64, 0);
+                    }
+                };
+                let (envv, env_ptr) = materialize_env(b, nv, vars, cx, &synth);
+                let mut vals: Vec<Value> = Vec::new();
+                if envv.is_some() {
+                    vals.push(env_ptr);
+                }
+                for a in args {
+                    let at = exp_ty(a, &tys, cx);
+                    let v = gen_exp(b, vars, nv, cx, a);
+                    vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
+                }
+                return match cx.refs.get(&synth).copied() {
+                    Some(fref) => {
+                        let call = b.ins().call(fref, &vals);
+                        let res: Vec<Value> = b.inst_results(call).to_vec();
+                        // 调用返回后立即归还 env（仅非空捕获时分配过）；内层被捕获
+                        // 闭包的 env 不在此处释放，保守留作泄漏（见设计文档）。
+                        if envv.is_some() {
+                            if let Some(free) = cx.refs.get("__env_free").copied() {
+                                b.ins().call(free, &[env_ptr]);
+                            }
+                        }
+                        if res.is_empty() {
+                            b.ins().iconst(I64, 0)
+                        } else {
+                            let r = res[0];
+                            if cx.ftys.get(&synth) == Some(&Ty::F) {
+                                bitcast(b, Ty::F, r)
+                            } else {
+                                r
+                            }
+                        }
+                    }
+                    None => {
+                        // 合成函数已命名但没注册进 JIT 模块：同样是内部错误，不许静默返回 0。
+                        if let Some(f) = cx.refs.get("__iife_bad").copied() {
+                            b.ins().call(f, &[]);
+                        }
+                        b.ins().iconst(I64, 0)
+                    }
+                };
+            }
             // 闭包句柄：编译期解析到合成函数的直接调用；非空捕获时 env 指针作隐藏首参
             let handle = match c.as_ref() {
                 Exp::Name(n) => match vars.get(n) {
@@ -1740,51 +1874,9 @@ fn gen_stat(
                 if let Some(Exp::Closure { .. }) = init.get(i) {
                     let key = &init[i] as *const Exp as usize;
                     let synth = cx.clo_map.get(&key).cloned().unwrap_or_default();
-                    let caps = cx.caps_of.get(&synth).cloned().unwrap_or_default();
-                    let var = new_var(b, nv, Ty::I);
-                    let mut envv: Option<Variable> = None;
-                    if !caps.is_empty() {
-                        let env_ptr = match cx.refs.get("__env_new").copied() {
-                            Some(f) => {
-                                let n = b.ins().iconst(I64, caps.len() as i64);
-                                let call = b.ins().call(f, &[n]);
-                                b.inst_results(call)[0]
-                            }
-                            None => b.ins().iconst(I64, 0),
-                        };
-                        b.def_var(var, env_ptr);
-                        envv = Some(var);
-                        for (slot, (name, ct)) in caps.iter().enumerate() {
-                            let bits = match ct {
-                                CapTy::Reg(t) => {
-                                    let raw = match vars.get(name).cloned() {
-                                        Some(v) => b.use_var(v.v),
-                                        None => b.ins().iconst(I64, 0),
-                                    };
-                                    // env 槽统一存 8 位位模式：float 先位转 i64
-                                    if *t == Ty::F {
-                                        bitcast(b, Ty::I, raw)
-                                    } else {
-                                        raw
-                                    }
-                                }
-                                CapTy::EnvPtr => {
-                                    // 快照内层闭包的 env 指针；内层零捕获句柄存 0。
-                                    match vars.get(name) {
-                                        Some(Var { t: VTy::FnHandle(_, envv), .. }) => {
-                                            match envv {
-                                                Some(ev) => b.use_var(*ev),
-                                                None => b.ins().iconst(I64, 0),
-                                            }
-                                        }
-                                        _ => b.ins().iconst(I64, 0),
-                                    }
-                                }
-                            };
-                            b.ins()
-                                .store(MemFlags::new(), bits, env_ptr, (slot * 8) as i32);
-                        }
-                    }
+                    let (envv, _env_ptr) = materialize_env(b, nv, vars, cx, &synth);
+                    // 零捕获时 envv 为 None，仍为句柄名声明一个占位变量（沿用原行为）。
+                    let var = envv.unwrap_or_else(|| new_var(b, nv, Ty::I));
                     vars.insert(bd.name.clone(), Var { v: var, t: VTy::FnHandle(synth, envv) });
                     continue;
                 }
@@ -2347,6 +2439,9 @@ pub fn build(prog: &Program) -> Option<Jit> {
     let tab_sig = imp!("lumen_jit_tab", [], false);
     let clock_sig = imp!("clock", [], true);
     let envnew_sig = imp!("lumen_jit_env_new", [I64], true);
+    let envfree_sig = imp!("lumen_jit_env_free", [I64], false);
+    // 内部不变量被破坏时的响亮中止（IIFE 合成函数查不到），不许静默返回 0。
+    let iifebad_sig = imp!("lumen_jit_iife_unmapped", [], false);
 
     let ftys: HashMap<String, Ty> = names
         .iter()
@@ -2393,6 +2488,8 @@ pub fn build(prog: &Program) -> Option<Jit> {
             ("__tab", tab_sig),
             ("__clock", clock_sig),
             ("__env_new", envnew_sig),
+            ("__env_free", envfree_sig),
+            ("__iife_bad", iifebad_sig),
         ];
         for (k, s) in adds2 {
             refs.insert(k.into(), module.declare_func_in_func(s, &mut ctx.func));

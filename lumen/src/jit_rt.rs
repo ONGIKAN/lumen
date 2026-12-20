@@ -8,21 +8,83 @@
 //! 所有函数都是 `extern "C"`，由 `jit.rs::build` 注册进 `JITModule`。
 
 use std::alloc::{alloc, dealloc, Layout};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// env 缓冲区生命周期统计（S3c2）。
+///
+/// 口径：`alloc` = env 创建次数，`free` = 证明可释放后归还的次数，`bytes` = 累计
+/// 分配的 env 字节数。进程正常退出时（`lumen run` 主流程返回后）由
+/// `env_stats_report()` 向 stderr 打印一行 `env: alloc=N free=M bytes=A`。
+///
+/// 性能纪律：开关只在 env 创建 / 释放这两个点读取一次；关闭时不进入主要表达式
+/// 求值热路径，也不新增任何运行期指令。
+static ENV_ALLOC: AtomicU64 = AtomicU64::new(0);
+static ENV_FREE: AtomicU64 = AtomicU64::new(0);
+static ENV_BYTES: AtomicU64 = AtomicU64::new(0);
+
+/// env 头部：指针前 16 字节存放负载长度。分配器把负载起始地址交给闭包
+/// 隐藏首参，释放时回退 16 字节还原布局；避免用全局槽位记长度导致连续分配互相覆盖。
+#[repr(C)]
+struct JEnv {
+    len: i64,
+    _pad: i64,
+}
+
+/// 进程级开关：`LUMEN_JIT_ENV_STATS=1` 时退出打印统计行。默认关闭。
+fn env_stats_on() -> bool {
+    std::env::var("LUMEN_JIT_ENV_STATS").ok().as_deref() == Some("1")
+}
+
+/// 进程退出前调用：开关开启时向 stderr 打印一行 env 统计；关闭时不产生任何输出。
+pub fn env_stats_report() {
+    if !env_stats_on() {
+        return;
+    }
+    let alloc = ENV_ALLOC.load(Ordering::Relaxed);
+    let free = ENV_FREE.load(Ordering::Relaxed);
+    let bytes = ENV_BYTES.load(Ordering::Relaxed);
+    eprintln!("env: alloc={} free={} bytes={}", alloc, free, bytes);
+}
+
+const ENV_HDR: usize = 16;
+
+/// 释放 env 缓冲区（仅在调用点能证明该 env 不再被使用时调用）。
+/// 双簿记：归还计数 + 按头部记录的长度还原布局。
+extern "C" fn jit_env_free(payload: *mut u8) {
+    if payload.is_null() {
+        return;
+    }
+    let header = payload.wrapping_sub(ENV_HDR) as *mut JEnv;
+    let len = unsafe { (*header).len };
+    let layout = Layout::from_size_align(ENV_HDR + len.max(1) as usize, 16).expect("env layout");
+    unsafe {
+        dealloc(header as *mut u8, layout);
+    }
+    ENV_FREE.fetch_add(1, Ordering::Relaxed);
+}
 
 /// 带标量捕获闭包的 env 缓冲区：`nslots` 个 8 字节槽，按声明顺序存放捕获值
 /// （int/bool 存位模式，float 存 f64 位模式）。由合成闭包函数的隐藏首参带入。
-/// 与数组/映射一样，JIT 运行期不回收（进程结束随释放）。
+/// 除「闭包字面量直接作为调用被调者」的窄情形外，其余 env 在 JIT 运行期不回收
+/// （进程结束随释放）；详见 `docs/closure-env-lifetime.md`。
 extern "C" fn jit_env_new(nslots: i64) -> *mut u8 {
-    let n = (nslots.max(1) as usize) * 8;
-    let layout = Layout::from_size_align(n, 16).expect("env layout");
-    unsafe {
+    let slots = nslots.max(1);
+    let n = (slots as usize) * 8;
+    let layout = Layout::from_size_align(ENV_HDR + n, 16).expect("env layout");
+    let p = unsafe {
         let p = alloc(layout);
         if p.is_null() {
             oom();
         }
-        std::ptr::write_bytes(p, 0, n);
-        p
-    }
+        std::ptr::write_bytes(p, 0, ENV_HDR + n);
+        // 头部在指针前 16 字节；负载从 ENV_HDR 偏移开始。
+        let h = p as *mut JEnv;
+        (*h).len = n as i64;
+        p.add(ENV_HDR)
+    };
+    ENV_ALLOC.fetch_add(1, Ordering::Relaxed);
+    ENV_BYTES.fetch_add(n as u64, Ordering::Relaxed);
+    p
 }
 
 /// 数组头。`d` 指向 `cap * esz` 字节的缓冲；`esz` 只用 8（int/float）和 1（bool）。
@@ -286,9 +348,21 @@ extern "C" fn jit_nl() {
     out("\n");
 }
 
+/// IIFE 合成函数查不到时的响亮中止。
+///
+/// 正常情况下走不到这里：`jit.rs::Scan::exp` 的 IIFE 分支在 `clo_map` 里查不到合成函数
+/// 时直接判该函数不可 JIT（`closure_ok(None) == false`），整只退回解释。这条路径是
+/// **防御性兜底**：宁可让进程带着明确错误退出，也绝不允许把一次调用静默编译成常量 0。
+extern "C" fn jit_iife_unmapped() {
+    eprintln!("lumen runtime error: 内部错误——立即调用闭包的合成函数未注册（JIT 不变量被破坏）");
+    std::process::exit(1);
+}
+
 /// 注册表：`jit.rs::build` 遍历这里注册符号名与地址
 pub const SYMS: &[(&str, *const u8)] = &[
     ("lumen_jit_env_new", jit_env_new as *const u8),
+    ("lumen_jit_env_free", jit_env_free as *const u8),
+    ("lumen_jit_iife_unmapped", jit_iife_unmapped as *const u8),
     ("lumen_jit_arr_new", jit_arr_new as *const u8),
     ("lumen_jit_arr_push8", jit_arr_push8 as *const u8),
     ("lumen_jit_arr_push1", jit_arr_push1 as *const u8),

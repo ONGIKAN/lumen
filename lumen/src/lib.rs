@@ -27,4 +27,8 @@ pub use interp::{run_program, RtError};
 pub use loader::{load, load_with_deps};
 pub use parser::parse_program;
 
-pub const VERSION: &str = "0.9.0";
+/// 版本号唯一来源：直接取 `Cargo.toml` 的 `package.version`。
+/// 以前 `lib.rs` 与 `main.rs` 各写一份硬编码，v0.8.0 / v0.9.0 两次升级都漏掉了
+/// `main.rs`，导致 `lumen version` 一直报 0.7.0（Wave-7 审查发现）。现在只认 Cargo 元数据，
+/// `lumen/tests/version.rs` 会核对 `lumen version` 的输出与之一致。
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

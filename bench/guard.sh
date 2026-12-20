@@ -12,6 +12,7 @@
 #   ./bench/guard.sh                 # 对照基线，默认容差 25%，exit 0 通过 / exit 1 超阈值
 #   ./bench/guard.sh --tolerance 60  # 放宽容差（CI runner 噪声大时用，见 ci.yml 注释）
 #   ./bench/guard.sh --update        # 本机实测重写 baseline.json（含机器信息与方差标签）
+#   ./bench/guard.sh --json <path>   # 另写机器可读 JSON（九内核读数 + 总体判定），供留档与次日比对
 #
 # 选项：
 #   --tolerance <pct>   慢于基线多少百分比判失败（默认 25；硬门槛，不因高方差自动放宽）
@@ -19,6 +20,8 @@
 #   --repeats <M>       每个子轮内的重复次数（默认 3）
 #   --baseline <path>   基线文件路径（默认 bench/baseline.json）
 #   --update            重写基线，不做对照
+#   --json <path>       对照模式下把九内核 {名字, 实测 ms, 基线 ms, 比值, 是否超阈值} 与总体判定
+#                       写成 JSON；退出码、--tolerance / --update 语义均不变。
 #
 # 退出码：0 通过；1 超阈值或校验和漂移；2 环境/构建硬错误（不是性能问题）。
 # 说明：测量复用 v2 内核自带的内部 clock() 计时（输出末列毫秒），不改既有测量逻辑；
@@ -32,6 +35,7 @@ ROUNDS=5
 REPEATS=3
 BASELINE="bench/baseline.json"
 UPDATE=0
+JSON_PATH=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tolerance) TOLERANCE="$2"; shift 2;;
@@ -39,8 +43,9 @@ while [ $# -gt 0 ]; do
     --repeats)   REPEATS="$2"; shift 2;;
     --baseline)  BASELINE="$2"; shift 2;;
     --update)    UPDATE=1; shift;;
+    --json)      JSON_PATH="$2"; shift 2;;
     -h|--help)
-      sed -n '2,25p' "$0"; exit 0;;
+      sed -n '2,28p' "$0"; exit 0;;
     *) echo "guard.sh: 未知参数 $1（用 --help 查看用法）" >&2; exit 2;;
   esac
 done
@@ -192,6 +197,30 @@ if [ "$UPDATE" -eq 1 ]; then
 }
 EOF
   echo "== 基线已写入 $BASELINE（$OS, $CORES 核, rustc $RUSTC）"
+
+  # --json 留档（更新模式）：无对照基线，baseline/比值/超阈值字段写 null / false。
+  if [ -n "$JSON_PATH" ]; then
+    mkdir -p "$(dirname "$JSON_PATH")" || exit 2
+    ukernels=""
+    for k in $KERNELS; do
+      [ -n "$ukernels" ] && ukernels="$ukernels,"
+      ukernels="$ukernels{\"name\":\"$k\",\"median_ms\":${MEDIAN[$k]},\"baseline_ms\":null,\"ratio\":null,\"pct_over\":null,\"over_threshold\":false,\"checksum\":\"${CHECKSUM[$k]}\",\"checksum_drift\":false}"
+    done
+    cat > "$JSON_PATH" <<EOF
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "$NOW",
+  "mode": "update",
+  "baseline_file": "$BASELINE",
+  "tolerance_pct": $TOLERANCE,
+  "overall": "updated",
+  "exit_code": 0,
+  "kernels": [$ukernels]
+}
+EOF
+    echo "== 护栏 JSON 已写入 $JSON_PATH（更新模式）"
+  fi
   exit 0
 fi
 
@@ -203,6 +232,8 @@ fi
 
 fail=0
 fail_list=""
+# --json 留档用的每内核记录（与屏幕打印同一份读数，不改判定口径）
+declare -a J_NAME J_CUR J_BASE J_PCT J_OVER J_DRIFT J_CS
 for k in $KERNELS; do
   base_cs="$(jq -r ".kernels.\"$k\".checksum" "$BASELINE")"
   base_ms="$(jq -r ".kernels.\"$k\".median_ms" "$BASELINE")"
@@ -211,6 +242,8 @@ for k in $KERNELS; do
   # 校验和核对：漂移说明正确性回归，直接判失败
   if [ "$base_cs" != "${CHECKSUM[$k]}" ]; then
     printf "  %-8s 校验和漂移：期望 %s，实际 %s\n" "$k" "$base_cs" "${CHECKSUM[$k]}"
+    J_NAME+=("$k"); J_CUR+=("$cur_ms"); J_BASE+=("$base_ms"); J_PCT+=("null")
+    J_OVER+=(1); J_DRIFT+=(1); J_CS+=("${CHECKSUM[$k]}")
     fail=1; fail_list="$fail_list $k(校验和漂移)"; continue
   fi
 
@@ -240,7 +273,43 @@ for k in $KERNELS; do
     printf "  %-8s %8.3f ms  基线 %8.3f ms  %+6.1f%%  ✓ %s（CV %s%%，上抬带 %s%%）\n" \
       "$k" "$cur_ms" "$base_ms" "$pct" "$tag" "$CV" "$BAND"
   fi
+  J_NAME+=("$k"); J_CUR+=("$cur_ms"); J_BASE+=("$base_ms"); J_PCT+=("$pct")
+  J_OVER+=("$over"); J_DRIFT+=(0); J_CS+=("${CHECKSUM[$k]}")
 done
+
+# ---------- --json 留档：九内核读数 + 总体判定（不影响退出码与屏幕判定） ----------
+if [ -n "$JSON_PATH" ]; then
+  mkdir -p "$(dirname "$JSON_PATH")" || exit 2
+  J_NOW="$(date +%Y-%m-%dT%H:%M:%S%:z)"
+  J_OVERALL="pass"; J_EXIT=0
+  [ "$fail" -eq 1 ] && { J_OVERALL="fail"; J_EXIT=1; }
+  jkernels=""
+  for ((i=0; i<${#J_NAME[@]}; i++)); do
+    [ -n "$jkernels" ] && jkernels="$jkernels,"
+    # 比值 = 实测 / 基线；基线缺失（漂移分支）写 null
+    if [ "${J_DRIFT[$i]}" -eq 1 ]; then
+      ratio="null"; pct_json="null"
+    else
+      ratio="$(awk -v c="${J_CUR[$i]}" -v b="${J_BASE[$i]}" 'BEGIN{printf "%.3f",(b>0?c/b:0)}')"
+      pct_json="${J_PCT[$i]}"
+    fi
+    jkernels="$jkernels{\"name\":\"${J_NAME[$i]}\",\"median_ms\":${J_CUR[$i]},\"baseline_ms\":${J_BASE[$i]},\"ratio\":${ratio},\"pct_over\":${pct_json},\"over_threshold\":$([ "${J_OVER[$i]}" -eq 1 ] && echo true || echo false),\"checksum\":\"${J_CS[$i]}\",\"checksum_drift\":$([ "${J_DRIFT[$i]}" -eq 1 ] && echo true || echo false)}"
+  done
+  cat > "$JSON_PATH" <<EOF
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "$J_NOW",
+  "mode": "compare",
+  "baseline_file": "$BASELINE",
+  "tolerance_pct": $TOLERANCE,
+  "overall": "$J_OVERALL",
+  "exit_code": $J_EXIT,
+  "kernels": [$jkernels]
+}
+EOF
+  echo "== 护栏 JSON 已写入 $JSON_PATH（总体：$J_OVERALL）"
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "== 通过：全部用例在容差 ${TOLERANCE}% 内"

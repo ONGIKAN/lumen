@@ -62,6 +62,19 @@ fn fs_io_reason(e: &std::io::Error) -> String {
     msg
 }
 
+/// 把 `io::Error` 分类成与 C 侧 `lm_fs_classify` 同一组原因码：
+/// 2 ENOENT 不存在 / 13 EACCES 权限不足 / 21 EISDIR 是目录 / 1 其他失败。
+/// 解释档与 C 后端（fast / legacy）必须返回同一组码。
+fn classify_io_errno(e: &std::io::Error) -> i64 {
+    match e.raw_os_error() {
+        Some(2) => 2,
+        Some(13) => 13,
+        Some(21) => 21,
+        Some(_) => 1,
+        None => 1,
+    }
+}
+
 enum Flow {
     Normal,
     Break,
@@ -83,6 +96,8 @@ pub struct Interp<'a> {
     args: Vec<String>,
     /// 可恢复错误的槽（set_error / last_error / clear_error / has_error）
     errbuf: String,
+    /// 上次非致命 I/O 失败的原因码（0 无错误 / 2 不存在 / 13 权限不足 / 21 是目录 / 1 其他）
+    io_err_code: i64,
     /// 当前函数的返回类型：`?` 短路时按它构造零值
     ret_ty: Type,
     depth: usize,
@@ -105,6 +120,8 @@ pub fn run_program(prog: &Program, args: Vec<String>) -> RResult<i32> {
     };
     let v = it.call_func(main, Vec::new())?;
     it.flush_out();
+    // S3c2：env 生命周期统计（开关关闭时不产生输出、不进热路径）。
+    crate::jit_rt::env_stats_report();
     let code = match v {
         Value::Int(i) => (i & 0xff) as i32,
         _ => 0,
@@ -163,6 +180,7 @@ impl<'a> Interp<'a> {
             }],
             args,
             errbuf: String::new(),
+            io_err_code: 0,
             ret_ty: Type::Void,
             depth: 0,
             jit: crate::jit::build(prog),
@@ -1318,9 +1336,13 @@ impl<'a> Interp<'a> {
                 let p = arg(&args, 0)?.as_bytes();
                 let path = String::from_utf8_lossy(&p).to_string();
                 match std::fs::read(&path) {
-                    Ok(d) => Ok(Value::str(d)),
+                    Ok(d) => {
+                        self.io_err_code = 0;
+                        Ok(Value::str(d))
+                    }
                     Err(e) => {
                         self.errbuf = format!("read_file_ok: {path}: {}", fs_io_reason(&e));
+                        self.io_err_code = classify_io_errno(&e);
                         Ok(Value::str(Vec::new()))
                     }
                 }
@@ -1330,9 +1352,13 @@ impl<'a> Interp<'a> {
                 let path = String::from_utf8_lossy(&p).to_string();
                 let data = arg(&args, 1)?.as_bytes();
                 match std::fs::write(&path, &data) {
-                    Ok(_) => Ok(Value::Bool(true)),
+                    Ok(_) => {
+                        self.io_err_code = 0;
+                        Ok(Value::Bool(true))
+                    }
                     Err(e) => {
                         self.errbuf = format!("write_file_ok: {path}: {}", fs_io_reason(&e));
+                        self.io_err_code = classify_io_errno(&e);
                         Ok(Value::Bool(false))
                     }
                 }
@@ -1376,9 +1402,11 @@ impl<'a> Interp<'a> {
             "last_error" => Ok(Value::str(self.errbuf.as_bytes())),
             "clear_error" => {
                 self.errbuf.clear();
+                self.io_err_code = 0;
                 Ok(Value::Void)
             }
             "has_error" => Ok(Value::Int(if self.errbuf.is_empty() { 0 } else { 1 })),
+            "io_error_code" => Ok(Value::Int(self.io_err_code)),
             "cpu_count" => Ok(Value::Int(
                 std::thread::available_parallelism()
                     .map(|n| n.get() as i64)

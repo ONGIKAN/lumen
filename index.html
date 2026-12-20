@@ -287,8 +287,11 @@ section{scroll-margin-top:72px}
 .copy:hover{color:#fff;border-color:#5a4038}
 .code pre{
   margin:0;padding:16px 18px;font-family:var(--mono);font-size:12.8px;line-height:1.8;
-  color:#e6dad2;overflow-x:auto;
+  color:#e6dad2;overflow-x:auto;white-space:pre;
 }
+/* 代码/终端卡片约束在容器内：长行只在卡片内横向滚动，不撑破页面布局 */
+.code,.term{max-width:100%;min-width:0}
+.code pre,.term pre{word-break:keep-all}
 .code pre .c{color:#7a6961}
 .code pre .k{color:#ff7a5c}
 .code pre .t{color:#e5b567}
@@ -562,7 +565,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.9.0</span>
+      <span class="nav-ver">v0.10.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
@@ -588,7 +591,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.9.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.10.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1020,7 +1023,7 @@ FAST=1 ./verify.sh</pre>
       <div class="pcard">
         <span class="tag">官网</span>
         <h4>站内搜索与键盘路径</h4>
-        <p>按 <code>/</code> 打开搜索，索引从页面 DOM 现算（78 条标题与关键段落），中文子串即时过滤，↑↓ 选择、Enter 跳转、Esc 关闭并把焦点还给按钮；跳转目标有 sticky 导航的偏移补偿。纯前端、零外链、零请求；顺带补了 skip-link 与 <code>aria-current</code>。</p>
+        <p>按 <code>/</code> 打开搜索，索引从页面 DOM 现算（78 条标题与关键段落），中文子串即时过滤，↑↓ 选择、Enter 跳转；Esc 清空输入，再按一次关闭并把焦点还给按钮；跳转目标有 sticky 导航的偏移补偿。纯前端、零外链、零请求；顺带补了 skip-link 与 <code>aria-current</code>。</p>
       </div>
       <div class="pcard">
         <span class="tag">验收</span>
@@ -1088,6 +1091,34 @@ FAST=1 ./verify.sh</pre>
   <span class="f">print</span>(<span class="s">"time_ms = "</span> .. <span class="f">to_string</span>(<span class="f">time_ms</span>()));
   <span class="k">return</span> 0
 <span class="k">end</span></pre>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.10.0 新增 ===== -->
+<section class="sec release" id="v0100">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.10.0</span>
+      <h2>错误分得出原因，跨文件 hover 看得见类型，闭包 env 按可证明时机释放</h2>
+      <p>这一轮三个工作点：I/O 失败原因分级并给出独立原因码；LSP hover 跨 import 解析结构体字段；闭包 env 加统计开关，可证明安全的直接调用形状在调用返回后即时释放。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">运行时</span>
+        <h4><code>io_error_code</code> 分辨 I/O 失败原因</h4>
+        <p>新内建 <code>io_error_code()</code> 返回上次 I/O 失败的原因码：文件不存在、权限不足、是目录、其他失败各有独立原因码，无错误时返回零值。<code>std/fs</code> 的报错文案按原因分级，不再一律说成「文件不存在」。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">LSP</span>
+        <h4>hover 跨 import 取字段类型</h4>
+        <p>结构体定义在被 <code>import</code> 的文件里（含传递 import）时，字段链 <code>p.x</code>、<code>a[i].x</code>、<code>f().x</code> 也能给出真实类型；拿不到仍显示「未知类型」，不臆测。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">JIT</span>
+        <h4>闭包 env 可观测与即时释放</h4>
+        <p>设 <code>LUMEN_JIT_ENV_STATS=1</code> 可统计 env 缓冲的分配与释放次数；「闭包字面量直接调用」这一可证明安全的形状在调用返回后立即释放 env 缓冲。其余逃逸形状保持现有口径。</p>
+      </div>
     </div>
   </div>
 </section>
@@ -1317,7 +1348,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
       <li>没有泛型，没有数据竞争检测。</li>
       <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容。</li>
-      <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。</li>
+      <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断，已支持增量文档同步（<code>textDocumentSync = 2</code>，按 UTF-16 码元换算）；跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
       <li>标准库的文件 I/O 是"要么成功、要么受控退出"：读不存在的文件有兜底，写不进去则直接退出，标准库层接不住；<code>fs.exists</code> 经 <code>/bin/sh</code> 判定，路径不能含单引号。</li>
       <li><code>std/time.lm</code> 分两组：CPU 时钟走 <code>clock()</code> tick（<code>now_sec</code> / <code>ms_since</code> / <code>elapsed_str</code>），墙钟走 <code>time_ms()</code>（<code>wall_now</code> / <code>wall_ms_since</code> / <code>wall_elapsed_str</code>）；解释档现在也能取到 <code>clock()</code> 时钟源。</li>
@@ -1338,7 +1369,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
     <div class="search-hint">
       <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
       <span><kbd>Enter</kbd> 跳转</span>
-      <span><kbd>Esc</kbd> 关闭</span>
+      <span><kbd>Esc</kbd> 清空 / 关闭</span>
     </div>
   </div>
 </div>
@@ -1376,7 +1407,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.9.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.10.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1896,7 +1927,11 @@ searchOverlay.addEventListener("keydown", function(e){
     e.preventDefault();
     if (searchActive >= 0 && currentList[searchActive]) jumpTo(currentList[searchActive]);
   }
-  else if (e.key === "Escape"){ e.preventDefault(); closeSearch(); }
+  else if (e.key === "Escape"){
+    e.preventDefault();
+    if (searchInput.value){ searchInput.value = ""; renderSearch([]); searchInput.focus(); }
+    else { closeSearch(); }
+  }
 });
 searchOverlay.addEventListener("pointerdown", function(e){
   if (e.target === searchOverlay) closeSearch();

@@ -1453,6 +1453,8 @@ function builtin_c(n: string): string
     return "lm_clear_error"
   elseif n == "has_error" then
     return "lm_has_error"
+  elseif n == "io_error_code" then
+    return "lm_io_error_code"
   end;
   return ""
 end

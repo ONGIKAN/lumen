@@ -1,7 +1,7 @@
-# Lumen v0.9.0
+# Lumen v0.10.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.9.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.10.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -41,6 +41,14 @@ cd ../demo
 ../lumen/target/release/lumen build   # 读 [build] entry，产物名取 out
 ./demo
 ```
+
+## v0.10.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| 新内建 `io_error_code()`：I/O 失败原因可辨别——文件不存在、权限不足、是目录、其他失败各有独立原因码，`std/fs` 的报错文案按原因分级，不再一律说「文件不存在」；无错误时返回零值 | 对不存在的路径、目录、无权限路径分别做 I/O，读 `io_error_code()` 对照原因码 |
+| LSP `hover` 跨 import：结构体定义在被 `import` 的文件里（含传递 import）时，`p.x`、`a[i].x`、`f().x` 字段链也能给出真实类型；拿不到仍显示「未知类型」，不臆测 | LSP 客户端里悬停一个跨文件结构体的字段访问 |
+| 闭包 env 生命周期：设 `LUMEN_JIT_ENV_STATS=1` 统计 env 缓冲的分配 / 释放次数；「闭包字面量直接调用」这一可证明安全的形状在调用返回后立即释放 env 缓冲；其余逃逸形状保持现有口径 | 带 `LUMEN_JIT_ENV_STATS=1` 跑直接调用闭包的用例，对照分配与释放计数 |
 
 ## v0.9.0 新增了什么
 
@@ -217,7 +225,7 @@ v0.8.0 实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自�
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
 - `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
-- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x`、`map[k].x` 这类调用 / 下标取字段、数组与映射字面量元素类型、块级遮蔽与闭包形参遮蔽已能给出类型；推不出的直接写「未知类型」，不猜。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x`、`map[k].x` 这类调用 / 下标取字段、数组与映射字面量元素类型、块级遮蔽与闭包形参遮蔽已能给出类型；结构体定义在被 `import` 的文件里（含传递 import）时，`p.x`、`a[i].x`、`f().x` 字段链也能给出真实类型；推不出的直接写「未知类型」，不猜。
 - 紧凑结构体数组（SARR 槽位布局）只在默认 C 后端启用；`--legacy` 单 TU 一律走通用装箱数组，所以同样的结构体数组程序在 `--legacy` 下能跑但更慢——这是 v0.8.0 修掉 `--legacy` 段错误的代价，换来的是两侧语义一致。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。

@@ -11,12 +11,23 @@
 -- 4. 路径按原始字节透传；exists() 走 stat(2)，不经 shell，路径可含单引号等字符。
 
 module fs
-  -- 读取整文件文本。文件不存在（或其余 I/O 失败）：set_error("fs.read: 文件不存在") 并返回 ""。
+  -- 读取整文件文本。失败按原因码分级写错误槽（`io_error_code()`：2 不存在 / 13 权限不足 /
+  -- 21 是目录 / 1 其他），返回 ""；进程不退出。四类文案统一带 `<path>`（v0.10.0 起，
+  -- 缺失分支原先不带路径，属历史上的口径不一致，Wave-7 审查 M1 定案统一）。
   export function read(path: string): string
     clear_error();
     local r = read_file_ok(path);
     if has_error() == 1 then
-      set_error("fs.read: 文件不存在");
+      local c = io_error_code();
+      if c == 13 then
+        set_error("fs.read: 权限不足: " .. path)
+      elseif c == 21 then
+        set_error("fs.read: 是目录，不是文件: " .. path)
+      elseif c != 2 then
+        set_error("fs.read: 读取失败（原因码 " .. to_string(c) .. "）: " .. path)
+      else
+        set_error("fs.read: 文件不存在: " .. path)
+      end;
       return ""
     end;
     return r
@@ -29,8 +40,12 @@ module fs
 
   -- 追加：读旧内容 + 新文本后整体写回。**非原子**：并发写入或中途失败会留下残缺文件；
   -- 运行时没有 O_APPEND 直写内建，故本实现为读改写，不提供原子追加路径。
+  -- 读失败时不发起写：错误槽保留读的原因，不被写路径覆盖或谎报；写失败时报写的原因。
   export function append(path: string, text: string): bool
     local old = read_file_ok(path);
+    if has_error() == 1 then
+      return false
+    end;
     return write_file_ok(path, old .. text)
   end
 

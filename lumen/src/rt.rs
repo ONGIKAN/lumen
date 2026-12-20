@@ -1251,6 +1251,19 @@ static lm_val lm_error(lm_val s) {
    .o 里读，如果槽是 static 就各写各的，语义就断了。所以这里故意用非 static 定义，
    由 split_rt() 切成头里的 extern 声明 + rt.c 里的唯一实例。 */
 static char lm_errbuf[256];
+/* 上次非致命 I/O 失败的原因码（与错误槽配套，口径见 docs/std.md §2.7）：
+   0 无错误；2 ENOENT 不存在；13 EACCES 权限不足；21 EISDIR 是目录；1 其他失败。
+   非 static 全局沿用 lm_errbuf 的 split 口径：头里 extern，rt.c 里唯一实例。 */
+static int lm_io_err_code;
+static inline int lm_fs_classify(int errn) {
+  switch (errn) {
+    case ENOENT: return 2;
+    case EACCES: return 13;
+    case EISDIR: return 21;
+    case 0: return 0;
+    default: return 1;
+  }
+}
 static inline lm_val lm_set_error(lm_val s) {
   lm_val t = lm_to_string(s);
   size_t n = t.u.s->len < 255 ? (size_t)t.u.s->len : 255;
@@ -1259,17 +1272,20 @@ static inline lm_val lm_set_error(lm_val s) {
   return Vvoid();
 }
 static inline lm_val lm_last_error(void) { return Vstr(lm_errbuf); }
-static inline lm_val lm_clear_error(void) { lm_errbuf[0] = 0; return Vvoid(); }
+static inline lm_val lm_clear_error(void) { lm_errbuf[0] = 0; lm_io_err_code = 0; return Vvoid(); }
 static inline lm_val lm_has_error(void) { return Vint(lm_errbuf[0] != 0); }
+static inline lm_val lm_io_error_code(void) { return Vint(lm_io_err_code); }
 
 static char* read_entire(const char* path, i64* outlen) {
+  struct stat st;
+  if (stat(path, &st) != 0) return NULL;
+  if (S_ISDIR(st.st_mode)) { errno = EISDIR; return NULL; }
   FILE* f = fopen(path, "rb");
   if (!f) return NULL;
-  fseek(f, 0, SEEK_END);
-  long sz = ftell(f);
-  if (sz < 0) sz = 0;
-  fseek(f, 0, SEEK_SET);
+  long sz = (long)st.st_size;
+  if (sz < 0) { fclose(f); return NULL; }
   char* buf = (char*)malloc((size_t)sz + 1);
+  if (!buf) { fclose(f); return NULL; }
   size_t got = fread(buf, 1, (size_t)sz, f);
   fclose(f);
   buf[got] = 0;
@@ -1307,6 +1323,7 @@ static inline void lm_fs_set_error(const char* tag, const char* path, int errn) 
   char b[512];
   snprintf(b, sizeof b, "%s: %s: %s", tag, path, strerror(errn));
   lm_set_error(Vstrn(b, (i64)strlen(b)));
+  lm_io_err_code = lm_fs_classify(errn);
 }
 static inline lm_val lm_read_file_ok(lm_val p) {
   lm_val ps = lm_to_string(p);
@@ -1321,6 +1338,7 @@ static inline lm_val lm_read_file_ok(lm_val p) {
     free(path);
     return Vstrn("", 0);
   }
+  lm_io_err_code = 0;
   lm_val v = Vstrn(d, n);
   free(d); free(path);
   return v;
@@ -1340,6 +1358,7 @@ static inline lm_val lm_write_file_ok(lm_val p, lm_val d) {
   }
   fwrite(ds.u.s->data, 1, (size_t)ds.u.s->len, f);
   fclose(f);
+  lm_io_err_code = 0;
   free(path);
   return Vbool(1);
 }
