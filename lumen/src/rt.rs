@@ -1677,6 +1677,658 @@ static lm_val lm_parfor(void* (*fn)(void*), void* ctx, i64 ctx_size, i64 nthread
 }
 
 /* ---------- end lumen runtime ---------- */
+
+/* ==================== 框架运行原语（GUI / 网络 / 系统） ====================
+   设计取舍：
+   - GUI 走 X11，但**不链接 libX11**：首次 gui_open 时 dlopen("libX11.so.6") 取符号。
+     因此没装 X11 的机器照样能编译、能跑非 GUI 程序；只有真正开窗时才需要显示服务。
+   - 颜色按 24 位 TrueColor 直接当像素值用（0xRRGGBB）。PseudoColor 视觉上会走样，
+     见 docs/framework.md「后端约束」。
+   - 文字用 X11 核心字体，只支持 ASCII；非 ASCII 字节按 '?' 绘制（不做伪 UTF-8 渲染）。
+   - 网络用 POSIX socket，阻塞 + SO_RCVTIMEO；一切失败写错误槽，不 fatal。
+*/
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stddef.h>
+#include <errno.h>
+#include <dlfcn.h>
+
+#define LM_FW_MAX_WIN 4
+
+/* ---------- GUI ---------- */
+typedef struct LmXDisplay LmXDisplay;
+typedef struct LmXGC* LmXGC;
+typedef struct LmXFont LmXFont;
+typedef union { int type; long pad[24]; char bytes[192]; } LmXEventBuf;
+
+typedef struct {
+  int type; unsigned long serial; int send_event; void* display;
+  unsigned long window, root, subwindow; unsigned long time;
+  int x, y, x_root, y_root; unsigned state; unsigned keycode;
+} LmXInputEv;
+
+typedef struct {
+  int type; unsigned long serial; int send_event; void* display;
+  unsigned long window, root, subwindow; unsigned long time;
+  int x, y, x_root, y_root; unsigned state; unsigned keycode;
+  int same_screen; unsigned long message_type; int format; long data[5];
+} LmXClientEv;
+
+typedef struct {
+  LmXDisplay* dpy; unsigned long win; unsigned long px;
+  LmXGC gc; int w, h, alive;
+  LmXFont* fs; LmXFont* fl;
+} LmFwWin;
+
+typedef struct {
+  int tried, ok;
+  void* lib;
+  LmXDisplay* dpy;
+  int scr; unsigned long root;
+  unsigned long wm_delete;
+  LmFwWin w[LM_FW_MAX_WIN];
+} LmFwState;
+
+static LmFwState lm_fwx;
+
+static void* lm_gui_sym(const char* n) {
+  void* p = lm_fwx.lib ? dlsym(lm_fwx.lib, n) : NULL;
+  if (!p) { char b[256]; snprintf(b, sizeof b, "libX11 缺少符号 %s", n); lm_fatal(b); }
+  return p;
+}
+
+static int lm_gui_boot(void) {
+  if (lm_fwx.tried) return lm_fwx.ok;
+  lm_fwx.tried = 1;
+  lm_fwx.lib = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
+  if (!lm_fwx.lib) lm_fwx.lib = dlopen("libX11.so", RTLD_NOW | RTLD_LOCAL);
+  if (!lm_fwx.lib) return 0;
+  LmXDisplay* (*pOpen)(const char*) = (LmXDisplay* (*)(const char*))lm_gui_sym("XOpenDisplay");
+  int (*pScr)(LmXDisplay*) = (int (*)(LmXDisplay*))lm_gui_sym("XDefaultScreen");
+  unsigned long (*pRoot)(LmXDisplay*) = (unsigned long (*)(LmXDisplay*))lm_gui_sym("XDefaultRootWindow");
+  LmXDisplay* d = pOpen(NULL);
+  if (!d) return 0;
+  lm_fwx.dpy = d;
+  lm_fwx.scr = pScr(d);
+  lm_fwx.root = pRoot(d);
+  unsigned long (*pAtom)(LmXDisplay*, const char*, int) = (unsigned long (*)(LmXDisplay*, const char*, int))lm_gui_sym("XInternAtom");
+  lm_fwx.wm_delete = pAtom(d, "WM_DELETE_WINDOW", 0);
+  lm_fwx.ok = 1;
+  return 1;
+}
+
+static void lm_fw_err(const char* fmt, const char* a) {
+  char b[512];
+  snprintf(b, sizeof b, fmt, a ? a : "");
+  lm_set_error(Vstrn(b, (i64)strlen(b)));
+}
+
+static lm_val lm_gui_open(lm_val wv, lm_val hv, lm_val tv) {
+  if (!lm_gui_boot()) {
+    lm_fw_err("无法连接 X 显示（DISPLAY 未设置或没有 X 服务）%s", "");
+    return Vint(-1);
+  }
+  int slot = -1;
+  for (int i = 0; i < LM_FW_MAX_WIN; i++) if (!lm_fwx.w[i].alive) { slot = i; break; }
+  if (slot < 0) { lm_fw_err("GUI 窗口数超过上限 %s", "4"); return Vint(-1); }
+  int w = (int)wv.u.i, h = (int)hv.u.i;
+  if (w < 16) w = 16;
+  if (h < 16) h = 16;
+  unsigned long (*pCreate)(LmXDisplay*, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long) =
+      (unsigned long (*)(LmXDisplay*, unsigned long, int, int, unsigned, unsigned, unsigned, unsigned long, unsigned long))lm_gui_sym("XCreateSimpleWindow");
+  unsigned long (*pPix)(LmXDisplay*, unsigned long, unsigned, unsigned, int) =
+      (unsigned long (*)(LmXDisplay*, unsigned long, unsigned, unsigned, int))lm_gui_sym("XCreatePixmap");
+  LmXGC (*pGC)(LmXDisplay*, unsigned long, unsigned long, void*) =
+      (LmXGC (*)(LmXDisplay*, unsigned long, unsigned long, void*))lm_gui_sym("XCreateGC");
+  int (*pStore)(LmXDisplay*, unsigned long, const char*) = (int (*)(LmXDisplay*, unsigned long, const char*))lm_gui_sym("XStoreName");
+  int (*pSel)(LmXDisplay*, unsigned long, long) = (int (*)(LmXDisplay*, unsigned long, long))lm_gui_sym("XSelectInput");
+  int (*pWM)(LmXDisplay*, unsigned long, unsigned long*, int) = (int (*)(LmXDisplay*, unsigned long, unsigned long*, int))lm_gui_sym("XSetWMProtocols");
+  int (*pMap)(LmXDisplay*, unsigned long) = (int (*)(LmXDisplay*, unsigned long))lm_gui_sym("XMapWindow");
+  int (*pSync)(LmXDisplay*, int) = (int (*)(LmXDisplay*, int))lm_gui_sym("XSync");
+  LmXFont* (*pFont)(LmXDisplay*, const char*) = (LmXFont* (*)(LmXDisplay*, const char*))lm_gui_sym("XLoadQueryFont");
+
+  unsigned long win = pCreate(lm_fwx.dpy, lm_fwx.root, 40 + slot * 60, 40 + slot * 40, (unsigned)w, (unsigned)h, 0, 0, 0x101820UL);
+  char title[128]; i64 tn = tv.u.s->len; if (tn > 120) tn = 120; memcpy(title, tv.u.s->data, (size_t)tn); title[tn] = 0;
+  pStore(lm_fwx.dpy, win, title);
+  pSel(lm_fwx.dpy, win, (1L << 0) /*KeyPress*/ | (1L << 1) /*KeyRelease*/ | (1L << 2) /*ButtonPress*/ | (1L << 3) /*ButtonRelease*/ | (1L << 6) /*MotionNotify*/ | (1L << 15) /*Exposure*/ | (1L << 17) /*StructureNotify*/);
+  unsigned long del = lm_fwx.wm_delete;
+  pWM(lm_fwx.dpy, win, &del, 1);
+  pMap(lm_fwx.dpy, win);
+  pSync(lm_fwx.dpy, 0);
+  /* 等窗口真正进入 viewable 状态再返回：XCopyArea 对未映射窗口是丢弃式操作，
+     窗口管理器（Openbox 等）的 reparent 是异步的，过早 present 会白丢一帧。 */
+  {
+    int (*pPend)(LmXDisplay*) = (int (*)(LmXDisplay*))lm_gui_sym("XPending");
+    int (*pNext)(LmXDisplay*, void*) = (int (*)(LmXDisplay*, void*))lm_gui_sym("XNextEvent");
+    for (int k = 0; k < 800; k++) {
+      if (pPend(lm_fwx.dpy) <= 0) {
+        struct timespec ts; ts.tv_sec = 0; ts.tv_nsec = 2000000L; nanosleep(&ts, NULL);
+        continue;
+      }
+      LmXEventBuf ev; memset(&ev, 0, sizeof ev);
+      pNext(lm_fwx.dpy, &ev);
+      if (ev.type == 19) break; /* MapNotify */
+    }
+  }
+  unsigned long px = pPix(lm_fwx.dpy, win, (unsigned)w, (unsigned)h, 24);
+  LmXGC gc = pGC(lm_fwx.dpy, px, 0, NULL);
+  LmFwWin* W = &lm_fwx.w[slot];
+  W->dpy = lm_fwx.dpy; W->win = win; W->px = px; W->gc = gc; W->w = w; W->h = h; W->alive = 1;
+  W->fs = pFont(lm_fwx.dpy, "-misc-fixed-medium-r-normal-*-*-120-*-*-c-*-iso8859-1");
+  if (!W->fs) W->fs = pFont(lm_fwx.dpy, "fixed");
+  W->fl = pFont(lm_fwx.dpy, "-misc-fixed-bold-r-normal-*-*-180-*-*-c-*-iso8859-1");
+  if (!W->fl) W->fl = W->fs;
+  lm_clear_error();
+  return Vint(slot);
+}
+
+static LmFwWin* lm_gui_w(i64 id) {
+  if (id < 0 || id >= LM_FW_MAX_WIN || !lm_fwx.w[id].alive) return NULL;
+  return &lm_fwx.w[id];
+}
+
+static void lm_gui_setfg(LmFwWin* W, i64 color) {
+  int (*pFG)(LmXDisplay*, LmXGC, unsigned long) = (int (*)(LmXDisplay*, LmXGC, unsigned long))lm_gui_sym("XSetForeground");
+  pFG(W->dpy, W->gc, (unsigned long)(color & 0xFFFFFF));
+}
+
+static lm_val lm_gui_close(lm_val idv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  void (*pFreePix)(LmXDisplay*, unsigned long) = (void (*)(LmXDisplay*, unsigned long))lm_gui_sym("XFreePixmap");
+  void (*pFreeGC)(LmXDisplay*, LmXGC) = (void (*)(LmXDisplay*, LmXGC))lm_gui_sym("XFreeGC");
+  int (*pDestroy)(LmXDisplay*, unsigned long) = (int (*)(LmXDisplay*, unsigned long))lm_gui_sym("XDestroyWindow");
+  int (*pSync)(LmXDisplay*, int) = (int (*)(LmXDisplay*, int))lm_gui_sym("XSync");
+  pFreeGC(W->dpy, W->gc);
+  pFreePix(W->dpy, W->px);
+  pDestroy(W->dpy, W->win);
+  pSync(W->dpy, 0);
+  W->alive = 0;
+  return Vvoid();
+}
+
+static lm_val lm_gui_clear(lm_val idv, lm_val cv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pFill)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
+      (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XFillRectangle");
+  lm_gui_setfg(W, cv.u.i);
+  pFill(W->dpy, W->px, W->gc, 0, 0, (unsigned)W->w, (unsigned)W->h);
+  return Vvoid();
+}
+
+static lm_val lm_gui_fill(lm_val idv, lm_val x, lm_val y, lm_val w, lm_val h, lm_val cv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pFill)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
+      (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XFillRectangle");
+  lm_gui_setfg(W, cv.u.i);
+  pFill(W->dpy, W->px, W->gc, (int)x.u.i, (int)y.u.i, (unsigned)(w.u.i < 0 ? 0 : w.u.i), (unsigned)(h.u.i < 0 ? 0 : h.u.i));
+  return Vvoid();
+}
+
+static void lm_gui_setline(LmFwWin* W, i64 thick) {
+  int (*pLA)(LmXDisplay*, LmXGC, unsigned, int, int, int) =
+      (int (*)(LmXDisplay*, LmXGC, unsigned, int, int, int))lm_gui_sym("XSetLineAttributes");
+  pLA(W->dpy, W->gc, (unsigned)(thick < 1 ? 1 : thick), 0 /*LineSolid*/, 0 /*CapButt*/, 0 /*JoinMiter*/);
+}
+
+static lm_val lm_gui_stroke(lm_val idv, lm_val x, lm_val y, lm_val w, lm_val h, lm_val cv, lm_val tk) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pRect)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
+      (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XDrawRectangle");
+  lm_gui_setfg(W, cv.u.i);
+  lm_gui_setline(W, tk.u.i);
+  pRect(W->dpy, W->px, W->gc, (int)x.u.i, (int)y.u.i, (unsigned)(w.u.i < 0 ? 0 : w.u.i), (unsigned)(h.u.i < 0 ? 0 : h.u.i));
+  lm_gui_setline(W, 1);
+  return Vvoid();
+}
+
+static lm_val lm_gui_line(lm_val idv, lm_val x0, lm_val y0, lm_val x1, lm_val y1, lm_val cv, lm_val tk) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pLine)(LmXDisplay*, unsigned long, LmXGC, int, int, int, int) =
+      (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, int, int))lm_gui_sym("XDrawLine");
+  lm_gui_setfg(W, cv.u.i);
+  lm_gui_setline(W, tk.u.i);
+  pLine(W->dpy, W->px, W->gc, (int)x0.u.i, (int)y0.u.i, (int)x1.u.i, (int)y1.u.i);
+  lm_gui_setline(W, 1);
+  return Vvoid();
+}
+
+static lm_val lm_gui_circle(lm_val idv, lm_val cx, lm_val cy, lm_val r, lm_val cv, lm_val fillv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int rr = (int)r.u.i;
+  if (rr < 0) rr = 0;
+  lm_gui_setfg(W, cv.u.i);
+  if (fillv.u.i) {
+    int (*pFA)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int) =
+        (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int))lm_gui_sym("XFillArc");
+    pFA(W->dpy, W->px, W->gc, (int)cx.u.i - rr, (int)cy.u.i - rr, (unsigned)(2 * rr), (unsigned)(2 * rr), 0, 360 * 64);
+  } else {
+    int (*pArc)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int) =
+        (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int))lm_gui_sym("XDrawArc");
+    pArc(W->dpy, W->px, W->gc, (int)cx.u.i - rr, (int)cy.u.i - rr, (unsigned)(2 * rr), (unsigned)(2 * rr), 0, 360 * 64);
+  }
+  return Vvoid();
+}
+
+static lm_val lm_gui_text(lm_val idv, lm_val x, lm_val y, lm_val sv, lm_val cv, lm_val sizev) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pFont)(LmXDisplay*, LmXGC, unsigned long) = (int (*)(LmXDisplay*, LmXGC, unsigned long))lm_gui_sym("XSetFont");
+  int (*pStr)(LmXDisplay*, unsigned long, LmXGC, int, int, const char*, int) =
+      (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, const char*, int))lm_gui_sym("XDrawString");
+  LmXFont* f = sizev.u.i > 0 ? W->fl : W->fs;
+  /* XFontStruct 布局：ext_data 指针之后就是 fid */
+  if (f) pFont(W->dpy, W->gc, ((unsigned long*)f)[1]);
+  i64 n = sv.u.s->len;
+  if (n <= 0) return;
+  char* buf = (char*)malloc((size_t)n + 1);
+  if (!buf) lm_fatal("内存不足");
+  for (i64 i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)sv.u.s->data[i];
+    buf[i] = (c >= 32 && c < 127) ? (char)c : '?';
+  }
+  buf[n] = 0;
+  lm_gui_setfg(W, cv.u.i);
+  pStr(W->dpy, W->px, W->gc, (int)x.u.i, (int)y.u.i, buf, (int)n);
+  free(buf);
+  return Vvoid();
+}
+
+static lm_val lm_gui_text_width(lm_val sv, lm_val sizev) {
+  if (!lm_fwx.ok) return Vint((i64)sv.u.s->len * (sizev.u.i > 0 ? 10 : 6));
+  LmFwWin* W = NULL;
+  for (int i = 0; i < LM_FW_MAX_WIN; i++) if (lm_fwx.w[i].alive) { W = &lm_fwx.w[i]; break; }
+  if (!W) return Vint((i64)sv.u.s->len * (sizev.u.i > 0 ? 10 : 6));
+  LmXFont* f = sizev.u.i > 0 ? W->fl : W->fs;
+  if (!f) return Vint((i64)sv.u.s->len * 6);
+  int (*pW)(LmXFont*, const char*, int) = (int (*)(LmXFont*, const char*, int))lm_gui_sym("XTextWidth");
+  i64 n = sv.u.s->len; if (n > 1024) n = 1024;
+  char buf[1025];
+  for (i64 i = 0; i < n; i++) { unsigned char c = (unsigned char)sv.u.s->data[i]; buf[i] = (c >= 32 && c < 127) ? (char)c : '?'; }
+  buf[n] = 0;
+  return Vint((i64)pW(f, buf, (int)n));
+}
+
+static lm_val lm_gui_present(lm_val idv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return;
+  int (*pCopy)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int) =
+      (int (*)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int))lm_gui_sym("XCopyArea");
+  int (*pFlush)(LmXDisplay*) = (int (*)(LmXDisplay*))lm_gui_sym("XFlush");
+  pCopy(W->dpy, W->px, W->win, W->gc, 0, 0, (unsigned)W->w, (unsigned)W->h, 0, 0);
+  pFlush(W->dpy);
+  return Vvoid();
+}
+
+/* 事件打包：type(8) | key(8) | x(24) | y(24) */
+static i64 lm_gui_pack(int type, int key, int x, int y) {
+  return ((i64)(type & 0xFF) << 56) | ((i64)(key & 0xFF) << 48) | ((i64)(x & 0xFFFFFF) << 24) | (i64)(y & 0xFFFFFF);
+}
+
+static lm_val lm_gui_poll(lm_val idv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W || !lm_fwx.ok) return Vint(0);
+  int (*pPend)(LmXDisplay*) = (int (*)(LmXDisplay*))lm_gui_sym("XPending");
+  int (*pNext)(LmXDisplay*, void*) = (int (*)(LmXDisplay*, void*))lm_gui_sym("XNextEvent");
+  for (int guard = 0; guard < 64 && pPend(W->dpy) > 0; guard++) {
+    LmXEventBuf ev; memset(&ev, 0, sizeof ev);
+    pNext(W->dpy, &ev);
+    int type = ev.type;
+    LmXInputEv* ie = (LmXInputEv*)&ev;
+    unsigned long win = ie->window;
+    int slot = -1;
+    for (int i = 0; i < LM_FW_MAX_WIN; i++) if (lm_fwx.w[i].alive && lm_fwx.w[i].win == win) slot = i;
+    if (slot < 0) continue;
+    if (type == 2) {
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(2, ie->keycode, ie->x, ie->y));
+    } else if (type == 3) {
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(3, ie->keycode, ie->x, ie->y));
+    } else if (type == 4) {
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(4, 0, ie->x, ie->y));
+    } else if (type == 1) {
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(1, ie->keycode, ie->x, ie->y));
+    } else if (type == 12) {
+      if (win != W->win) continue;
+      /* 重铺最后一帧：静态界面在 expose 后不会自己重画，这里兜住 */
+      {
+        int (*pCopy)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int) =
+            (int (*)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int))lm_gui_sym("XCopyArea");
+        pCopy(W->dpy, W->px, W->win, W->gc, 0, 0, (unsigned)W->w, (unsigned)W->h, 0, 0);
+      }
+      return Vint(lm_gui_pack(5, 0, ie->x, ie->y));
+    } else if (type == 22) {
+      /* ConfigureNotify：以实际尺寸重建后台位图 */
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(6, 0, ie->x, ie->y));
+    } else if (type == 33) {
+      LmXClientEv* ce = (LmXClientEv*)&ev;
+      if (ce->data[0] == (long)lm_fwx.wm_delete) {
+        if (win != W->win) continue;
+        W->alive = 0;
+        return Vint(lm_gui_pack(7, 0, 0, 0));
+      }
+    }
+  }
+  return Vint(0);
+}
+
+static lm_val lm_gui_size(lm_val idv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  if (!W) return Vint(0);
+  return Vint(((i64)W->w << 32) | (i64)W->h);
+}
+
+static lm_val lm_gui_should_close(lm_val idv) {
+  LmFwWin* W = lm_gui_w(idv.u.i);
+  return Vint(W && W->alive ? 0 : 1);
+}
+
+/* ---------- 网络 ---------- */
+#ifndef _WIN32
+#include <sys/socket.h>
+#include <netdb.h>
+#include <sys/time.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <dirent.h>
+#include <limits.h>
+#include <pwd.h>
+
+static char* lm_fw_cstr(lm_val v) {
+  i64 n = v.u.s->len;
+  char* s = (char*)malloc((size_t)n + 1);
+  if (!s) lm_fatal("内存不足");
+  if (n) memcpy(s, v.u.s->data, (size_t)n);
+  s[n] = 0;
+  return s;
+}
+
+static lm_val lm_net_listen(lm_val hostv, lm_val portv) {
+  char* host = lm_fw_cstr(hostv);
+  char pbuf[16]; snprintf(pbuf, sizeof pbuf, "%lld", (long long)portv.u.i);
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_PASSIVE;
+  int rc = getaddrinfo(*host ? host : NULL, pbuf, &hints, &res);
+  free(host);
+  if (rc != 0) { lm_fw_err("net_listen 解析地址失败：%s", gai_strerror(rc)); return Vint(-1); }
+  int fd = -1;
+  for (struct addrinfo* a = res; a; a = a->ai_next) {
+    fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (fd < 0) continue;
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    if (bind(fd, a->ai_addr, a->ai_addrlen) == 0 && listen(fd, 128) == 0) break;
+    close(fd); fd = -1;
+  }
+  freeaddrinfo(res);
+  if (fd < 0) lm_fw_err("net_listen 绑定/监听失败：%s", strerror(errno));
+  return Vint(fd);
+}
+
+static lm_val lm_net_connect(lm_val hostv, lm_val portv) {
+  char* host = lm_fw_cstr(hostv);
+  char pbuf[16]; snprintf(pbuf, sizeof pbuf, "%lld", (long long)portv.u.i);
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  int rc = getaddrinfo(host, pbuf, &hints, &res);
+  free(host);
+  if (rc != 0) { lm_fw_err("net_connect 解析地址失败：%s", gai_strerror(rc)); return Vint(-1); }
+  int fd = -1;
+  for (struct addrinfo* a = res; a; a = a->ai_next) {
+    fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (fd < 0) continue;
+    if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) break;
+    close(fd); fd = -1;
+  }
+  freeaddrinfo(res);
+  if (fd < 0) lm_fw_err("net_connect 连接失败：%s", strerror(errno));
+  return Vint(fd);
+}
+
+static lm_val lm_net_accept(lm_val fdv) {
+  struct sockaddr_storage ss; socklen_t sl = sizeof ss;
+  int fd = accept((int)fdv.u.i, (struct sockaddr*)&ss, &sl);
+  if (fd < 0) { lm_fw_err("net_accept 失败：%s", strerror(errno)); return Vint(-1); }
+  return Vint(fd);
+}
+
+static lm_val lm_net_send(lm_val fdv, lm_val dv) {
+  const char* p = dv.u.s->data;
+  i64 left = dv.u.s->len, sent = 0;
+  while (left > 0) {
+    ssize_t n = send((int)fdv.u.i, p + sent, (size_t)left, 0);
+    if (n <= 0) { lm_fw_err("net_send 失败：%s", strerror(errno)); return Vint(sent); }
+    sent += n; left -= n;
+  }
+  return Vint(sent);
+}
+
+static lm_val lm_net_recv(lm_val fdv, lm_val maxv) {
+  i64 cap = maxv.u.i;
+  if (cap <= 0) cap = 4096;
+  if (cap > 1 << 20) cap = 1 << 20;
+  char* buf = (char*)malloc((size_t)cap);
+  if (!buf) lm_fatal("内存不足");
+  for (;;) {
+    ssize_t n = recv((int)fdv.u.i, buf, (size_t)cap, 0);
+    if (n > 0) { lm_val r = Vstrn(buf, (i64)n); free(buf); return r; }
+    if (n == 0) { free(buf); lm_clear_error(); return Vstrn("", 0); }
+    if (errno == EINTR) continue;
+    lm_fw_err("net_recv 失败：%s", strerror(errno));
+    free(buf);
+    return Vstrn("", 0);
+  }
+}
+
+static lm_val lm_net_close(lm_val fdv) {
+  int fd = (int)fdv.u.i;
+  if (fd >= 0) close(fd);
+  return Vvoid();
+}
+
+static lm_val lm_net_timeout(lm_val fdv, lm_val msv) {
+  struct timeval tv;
+  i64 ms = msv.u.i < 0 ? 0 : msv.u.i;
+  tv.tv_sec = (time_t)(ms / 1000);
+  tv.tv_usec = (suseconds_t)((ms % 1000) * 1000);
+  int fd = (int)fdv.u.i;
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  return Vvoid();
+}
+
+static lm_val lm_net_peer(lm_val fdv) {
+  struct sockaddr_storage ss; socklen_t sl = sizeof ss;
+  if (getpeername((int)fdv.u.i, (struct sockaddr*)&ss, &sl) != 0) return Vstrn("", 0);
+  char host[64] = "", port[16] = "";
+  if (ss.ss_family == AF_INET) {
+    struct sockaddr_in* in = (struct sockaddr_in*)&ss;
+    inet_ntop(AF_INET, &in->sin_addr, host, sizeof host);
+    snprintf(port, sizeof port, "%d", ntohs(in->sin_port));
+  } else if (ss.ss_family == AF_INET6) {
+    struct sockaddr_in6* in6 = (struct sockaddr_in6*)&ss;
+    inet_ntop(AF_INET6, &in6->sin6_addr, host, sizeof host);
+    snprintf(port, sizeof port, "%d", ntohs(in6->sin6_port));
+  }
+  char b[96]; snprintf(b, sizeof b, "%s:%s", host, port);
+  return Vstr(b);
+}
+
+/* ---------- 系统 ---------- */
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static lm_val lm_sys_mkdir(lm_val pv, lm_val recv_flag) {
+  char* p = lm_fw_cstr(pv);
+  int ok = 1;
+  if (recv_flag.u.i) {
+    size_t n = strlen(p);
+    for (size_t i = 1; i <= n; i++) {
+      if (i == n || p[i] == '/') {
+        char c = p[i]; p[i] = 0;
+        if (mkdir(p, 0755) != 0 && errno != EEXIST) { ok = 0; }
+        p[i] = c;
+      }
+    }
+  } else if (mkdir(p, 0755) != 0 && errno != EEXIST) ok = 0;
+  if (!ok) lm_fw_err("mkdir 失败：%s", strerror(errno)); else lm_clear_error();
+  free(p);
+  return Vbool(ok);
+}
+
+static lm_val lm_sys_remove(lm_val pv) {
+  char* p = lm_fw_cstr(pv);
+  struct stat st;
+  int ok;
+  if (stat(p, &st) != 0) { lm_fw_err("remove 失败：%s", strerror(errno)); free(p); return Vbool(0); }
+  ok = S_ISDIR(st.st_mode) ? (rmdir(p) == 0) : (unlink(p) == 0);
+  if (!ok) lm_fw_err("remove 失败：%s", strerror(errno)); else lm_clear_error();
+  free(p);
+  return Vbool(ok);
+}
+
+static lm_val lm_sys_rename(lm_val av, lm_val bv) {
+  char* a = lm_fw_cstr(av);
+  char* b = lm_fw_cstr(bv);
+  int ok = rename(a, b) == 0;
+  if (!ok) lm_fw_err("rename 失败：%s", strerror(errno)); else lm_clear_error();
+  free(a); free(b);
+  return Vbool(ok);
+}
+
+static lm_val lm_sys_list(lm_val pv) {
+  char* p = lm_fw_cstr(pv);
+  DIR* d = opendir(p);
+  if (!d) { lm_fw_err("list 打开目录失败：%s", strerror(errno)); free(p); return lm_Varr(lm_arr_new(1)); }
+  lm_arr* a = lm_arr_new(16);
+  struct dirent* e;
+  while ((e = readdir(d)) != NULL) {
+    if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+    lm_arr_push(a, Vstr(e->d_name));
+  }
+  closedir(d);
+  free(p);
+  lm_clear_error();
+  return lm_Varr(a);
+}
+
+static lm_val lm_sys_is_dir(lm_val pv) {
+  char* p = lm_fw_cstr(pv);
+  struct stat st;
+  int ok = stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+  free(p);
+  return Vbool(ok);
+}
+
+static lm_val lm_sys_size(lm_val pv) {
+  char* p = lm_fw_cstr(pv);
+  struct stat st;
+  i64 n = stat(p, &st) == 0 ? (i64)st.st_size : -1;
+  free(p);
+  return Vint(n);
+}
+
+static lm_val lm_sys_mtime_ms(lm_val pv) {
+  char* p = lm_fw_cstr(pv);
+  struct stat st;
+  i64 n = stat(p, &st) == 0 ? (i64)st.st_mtime * 1000LL : -1;
+  free(p);
+  return Vint(n);
+}
+
+static lm_val lm_sys_cwd(void) {
+  char b[PATH_MAX];
+  if (!getcwd(b, sizeof b)) return Vstrn("", 0);
+  return Vstr(b);
+}
+
+static lm_val lm_sys_sleep_ms(lm_val msv) {
+  i64 ms = msv.u.i;
+  if (ms <= 0) return;
+  struct timespec ts;
+  ts.tv_sec = (time_t)(ms / 1000);
+  ts.tv_nsec = (long)((ms % 1000) * 1000000L);
+  while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
+  return Vvoid();
+}
+
+static lm_val lm_sys_mono_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return Vint((i64)ts.tv_sec * 1000LL + (i64)ts.tv_nsec / 1000000LL);
+}
+
+static lm_val lm_sys_pid(void) { return Vint((i64)getpid()); }
+
+static lm_val lm_sys_hostname(void) {
+  char b[256];
+  if (gethostname(b, sizeof b) != 0) return Vstrn("", 0);
+  b[sizeof b - 1] = 0;
+  return Vstr(b);
+}
+
+static lm_val lm_sys_setenv(lm_val kv, lm_val vv) {
+  char* k = lm_fw_cstr(kv);
+  char* v = lm_fw_cstr(vv);
+  int ok = setenv(k, v, 1) == 0;
+  free(k); free(v);
+  return Vbool(ok);
+}
+
+static lm_val lm_sys_timefmt(lm_val fmtv, lm_val msv) {
+  char* f = lm_fw_cstr(fmtv);
+  time_t t = (time_t)(msv.u.i / 1000);
+  struct tm tmv;
+  if (!localtime_r(&t, &tmv)) { free(f); return Vstrn("", 0); }
+  char b[512];
+  size_t n = strftime(b, sizeof b, f, &tmv);
+  free(f);
+  return Vstrn(b, (i64)n);
+}
+
+#else /* _WIN32：原语不可用，返回明确错误 */
+
+static lm_val lm_net_listen(lm_val a, lm_val b) { (void)a; (void)b; lm_fw_err("网络原语不支持 Windows%s", ""); return Vint(-1); }
+static lm_val lm_net_connect(lm_val a, lm_val b) { (void)a; (void)b; return Vint(-1); }
+static lm_val lm_net_accept(lm_val a) { (void)a; return Vint(-1); }
+static lm_val lm_net_send(lm_val a, lm_val b) { (void)a; (void)b; return Vint(0); }
+static lm_val lm_net_recv(lm_val a, lm_val b) { (void)a; (void)b; return Vstrn("", 0); }
+static void lm_net_close(lm_val a) { (void)a; }
+static void lm_net_timeout(lm_val a, lm_val b) { (void)a; (void)b; }
+static lm_val lm_net_peer(lm_val a) { (void)a; return Vstrn("", 0); }
+static lm_val lm_sys_mkdir(lm_val a, lm_val b) { (void)a; (void)b; return Vbool(0); }
+static lm_val lm_sys_remove(lm_val a) { (void)a; return Vbool(0); }
+static lm_val lm_sys_rename(lm_val a, lm_val b) { (void)a; (void)b; return Vbool(0); }
+static lm_val lm_sys_list(lm_val a) { (void)a; return lm_Varr(lm_arr_new(1)); }
+static lm_val lm_sys_is_dir(lm_val a) { (void)a; return Vbool(0); }
+static lm_val lm_sys_size(lm_val a) { (void)a; return Vint(-1); }
+static lm_val lm_sys_mtime_ms(lm_val a) { (void)a; return Vint(-1); }
+static lm_val lm_sys_cwd(void) { return Vstrn("", 0); }
+static void lm_sys_sleep_ms(lm_val a) { (void)a; }
+static lm_val lm_sys_mono_ms(void) { return Vint(0); }
+static lm_val lm_sys_pid(void) { return Vint(0); }
+static lm_val lm_sys_hostname(void) { return Vstrn("", 0); }
+static lm_val lm_sys_setenv(lm_val a, lm_val b) { (void)a; (void)b; return Vbool(0); }
+static lm_val lm_sys_timefmt(lm_val a, lm_val b) { (void)a; (void)b; return Vstrn("", 0); }
+#endif
+
 "##;
 // ======================================================================
 // RT 拆分：把运行时切成「头文件」与「瘦 .o」两半，供多编译单元使用。

@@ -1419,6 +1419,24 @@ impl<'a> Interp<'a> {
                 };
                 Ok(Value::Int(since.as_millis() as i64))
             }
+            // ===== 框架原语：GUI / 网络 / 系统 =====
+            name if name.starts_with("gui_") => match name {
+                "gui_open" => {
+                    self.errbuf =
+                        "解释档不支持 gui_open：图形原语只在 C 后端实装（lumen build / lumen run）"
+                            .to_string();
+                    Ok(Value::Int(-1))
+                }
+                "gui_text_width" => {
+                    let n = arg(&args, 0)?.as_bytes().len() as i64;
+                    let big = arg(&args, 1)?.as_int()? > 0;
+                    Ok(Value::Int(n * if big { 10 } else { 6 }))
+                }
+                "gui_poll" | "gui_size" | "gui_should_close" => Ok(Value::Int(0)),
+                _ => Ok(Value::Void),
+            },
+            name if name.starts_with("net_") => self.net_builtin(name, &args),
+            name if name.starts_with("sys_") => self.sys_builtin(name, &args),
             _ => rterr!("未知内建函数 {}", name),
         }
     }
@@ -1594,4 +1612,384 @@ fn find_sub(hay: &[u8], needle: &[u8]) -> Option<usize> {
         return None;
     }
     (0..=hay.len() - needle.len()).find(|&i| &hay[i..i + needle.len()] == needle)
+}
+
+
+// ---------- 框架原语：解释档实装 ----------
+//
+// GUI 在解释档没有 X11 绑定（Rust 侧不引入显示依赖），gui_open 明确报错；
+// 网络与系统原语用 std 实装，与 C 后端语义对齐：失败写错误槽、不 panic。
+
+enum NetConn {
+    L(std::net::TcpListener),
+    S(std::net::TcpStream),
+}
+
+static NET_REG: std::sync::OnceLock<std::sync::Mutex<HashMap<i64, NetConn>>> =
+    std::sync::OnceLock::new();
+static NET_SEQ: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1000);
+
+fn net_reg() -> &'static std::sync::Mutex<HashMap<i64, NetConn>> {
+    NET_REG.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn clone_conn(id: i64, want_listener: bool) -> Result<Option<NetConn>, String> {
+    let g = match net_reg().lock() {
+        Ok(g) => g,
+        Err(e) => return Err(format!("net 注册表锁中毒：{}", e)),
+    };
+    let Some(c) = g.get(&id) else {
+        return Ok(None);
+    };
+    match (want_listener, c) {
+        (true, NetConn::L(l)) => l.try_clone().map(|x| Some(NetConn::L(x))).map_err(|e| e.to_string()),
+        (false, NetConn::S(s)) => s.try_clone().map(|x| Some(NetConn::S(x))).map_err(|e| e.to_string()),
+        _ => Ok(None),
+    }
+}
+
+#[cfg(unix)]
+#[repr(C)]
+struct CTm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+    tm_gmtoff: i64,
+    tm_zone: *const u8,
+}
+
+#[cfg(unix)]
+extern "C" {
+    fn localtime_r(t: *const i64, out: *mut CTm) -> *mut CTm;
+    fn strftime(s: *mut u8, max: usize, fmt: *const u8, tm: *const CTm) -> usize;
+}
+
+impl<'a> Interp<'a> {
+    fn fw_err(&mut self, msg: String) {
+        self.errbuf = msg;
+    }
+
+    fn net_builtin(&mut self, name: &str, args: &[Value]) -> RResult<Value> {
+        use std::io::{Read, Write};
+        match name {
+            "net_listen" => {
+                let host = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let port = arg(args, 1)?.as_int()?;
+                let addr = if host.is_empty() {
+                    format!("0.0.0.0:{}", port)
+                } else {
+                    format!("{}:{}", host, port)
+                };
+                match std::net::TcpListener::bind(&addr) {
+                    Ok(l) => {
+                        let id = NET_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if let Ok(mut g) = net_reg().lock() {
+                            g.insert(id, NetConn::L(l));
+                        }
+                        Ok(Value::Int(id))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("net_listen 绑定 {} 失败：{}", addr, e));
+                        Ok(Value::Int(-1))
+                    }
+                }
+            }
+            "net_connect" => {
+                let host = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let port = arg(args, 1)?.as_int()?;
+                let addr = format!("{}:{}", host, port);
+                match std::net::TcpStream::connect(&addr) {
+                    Ok(s) => {
+                        let id = NET_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if let Ok(mut g) = net_reg().lock() {
+                            g.insert(id, NetConn::S(s));
+                        }
+                        Ok(Value::Int(id))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("net_connect 连接 {} 失败：{}", addr, e));
+                        Ok(Value::Int(-1))
+                    }
+                }
+            }
+            "net_accept" => {
+                let fd = arg(args, 0)?.as_int()?;
+                let l = match clone_conn(fd, true) {
+                    Ok(Some(NetConn::L(l))) => l,
+                    Ok(_) => {
+                        self.fw_err(format!("net_accept 的 fd {} 不是监听套接字", fd));
+                        return Ok(Value::Int(-1));
+                    }
+                    Err(e) => {
+                        self.fw_err(e);
+                        return Ok(Value::Int(-1));
+                    }
+                };
+                match l.accept() {
+                    Ok((s, _)) => {
+                        let id = NET_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if let Ok(mut g) = net_reg().lock() {
+                            g.insert(id, NetConn::S(s));
+                        }
+                        Ok(Value::Int(id))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("net_accept 失败：{}", e));
+                        Ok(Value::Int(-1))
+                    }
+                }
+            }
+            "net_send" => {
+                let fd = arg(args, 0)?.as_int()?;
+                let data = arg(args, 1)?.as_bytes();
+                let mut s = match clone_conn(fd, false) {
+                    Ok(Some(NetConn::S(s))) => s,
+                    Ok(_) => {
+                        self.fw_err(format!("net_send 的 fd {} 不是套接字", fd));
+                        return Ok(Value::Int(0));
+                    }
+                    Err(e) => {
+                        self.fw_err(e);
+                        return Ok(Value::Int(0));
+                    }
+                };
+                match s.write_all(&data) {
+                    Ok(_) => Ok(Value::Int(data.len() as i64)),
+                    Err(e) => {
+                        self.fw_err(format!("net_send 失败：{}", e));
+                        Ok(Value::Int(0))
+                    }
+                }
+            }
+            "net_recv" => {
+                let fd = arg(args, 0)?.as_int()?;
+                let mut cap = arg(args, 1)?.as_int()?;
+                if cap <= 0 {
+                    cap = 4096;
+                }
+                if cap > 1 << 20 {
+                    cap = 1 << 20;
+                }
+                let mut s = match clone_conn(fd, false) {
+                    Ok(Some(NetConn::S(s))) => s,
+                    Ok(_) => {
+                        self.fw_err(format!("net_recv 的 fd {} 不是套接字", fd));
+                        return Ok(Value::str(Vec::new()));
+                    }
+                    Err(e) => {
+                        self.fw_err(e);
+                        return Ok(Value::str(Vec::new()));
+                    }
+                };
+                let mut buf = vec![0u8; cap as usize];
+                match s.read(&mut buf) {
+                    Ok(0) => {
+                        self.errbuf.clear();
+                        Ok(Value::str(Vec::new()))
+                    }
+                    Ok(n) => {
+                        buf.truncate(n);
+                        Ok(Value::str(buf))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("net_recv 失败：{}", e));
+                        Ok(Value::str(Vec::new()))
+                    }
+                }
+            }
+            "net_close" => {
+                let fd = arg(args, 0)?.as_int()?;
+                if let Ok(mut g) = net_reg().lock() {
+                    g.remove(&fd);
+                }
+                Ok(Value::Void)
+            }
+            "net_timeout" => {
+                let fd = arg(args, 0)?.as_int()?;
+                let ms = arg(args, 1)?.as_int()?.max(0) as u64;
+                let s = match clone_conn(fd, false) {
+                    Ok(Some(NetConn::S(s))) => s,
+                    _ => {
+                        self.fw_err(format!("net_timeout 的 fd {} 不是套接字", fd));
+                        return Ok(Value::Void);
+                    }
+                };
+                let d = if ms == 0 {
+                    None
+                } else {
+                    Some(std::time::Duration::from_millis(ms))
+                };
+                let _ = s.set_read_timeout(d);
+                let _ = s.set_write_timeout(d);
+                Ok(Value::Void)
+            }
+            "net_peer" => {
+                let fd = arg(args, 0)?.as_int()?;
+                match clone_conn(fd, false) {
+                    Ok(Some(NetConn::S(s))) => match s.peer_addr() {
+                        Ok(a) => Ok(Value::str(a.to_string().into_bytes())),
+                        Err(_) => Ok(Value::str(Vec::new())),
+                    },
+                    _ => Ok(Value::str(Vec::new())),
+                }
+            }
+            other => rterr!("未知网络原语 {}", other),
+        }
+    }
+
+    fn sys_builtin(&mut self, name: &str, args: &[Value]) -> RResult<Value> {
+        match name {
+            "sys_mkdir" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let rec = arg(args, 1)?.as_int()? != 0;
+                let r = if rec {
+                    std::fs::create_dir_all(&p)
+                } else {
+                    std::fs::create_dir(&p)
+                };
+                match r {
+                    Ok(_) => {
+                        self.errbuf.clear();
+                        Ok(Value::Bool(true))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("mkdir {} 失败：{}", p, e));
+                        Ok(Value::Bool(false))
+                    }
+                }
+            }
+            "sys_remove" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let meta = std::fs::symlink_metadata(&p);
+                let r = match meta {
+                    Ok(m) if m.is_dir() => std::fs::remove_dir(&p),
+                    Ok(_) => std::fs::remove_file(&p),
+                    Err(e) => Err(e),
+                };
+                match r {
+                    Ok(_) => {
+                        self.errbuf.clear();
+                        Ok(Value::Bool(true))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("remove {} 失败：{}", p, e));
+                        Ok(Value::Bool(false))
+                    }
+                }
+            }
+            "sys_rename" => {
+                let a = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let b = String::from_utf8_lossy(&arg(args, 1)?.as_bytes()).to_string();
+                match std::fs::rename(&a, &b) {
+                    Ok(_) => {
+                        self.errbuf.clear();
+                        Ok(Value::Bool(true))
+                    }
+                    Err(e) => {
+                        self.fw_err(format!("rename {} → {} 失败：{}", a, b, e));
+                        Ok(Value::Bool(false))
+                    }
+                }
+            }
+            "sys_list" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let mut out = Vec::new();
+                match std::fs::read_dir(&p) {
+                    Ok(it) => {
+                        for ent in it.flatten() {
+                            let n = ent.file_name();
+                            out.push(Value::str(n.to_string_lossy().as_bytes().to_vec()));
+                        }
+                        self.errbuf.clear();
+                    }
+                    Err(e) => self.fw_err(format!("list {} 失败：{}", p, e)),
+                }
+                Ok(Value::Arr(Rc::new(RefCell::new(out))))
+            }
+            "sys_is_dir" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                Ok(Value::Bool(std::fs::metadata(&p).map(|m| m.is_dir()).unwrap_or(false)))
+            }
+            "sys_size" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                Ok(Value::Int(
+                    std::fs::metadata(&p).map(|m| m.len() as i64).unwrap_or(-1),
+                ))
+            }
+            "sys_mtime_ms" => {
+                let p = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let v = std::fs::metadata(&p)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(-1);
+                Ok(Value::Int(v))
+            }
+            "sys_cwd" => match std::env::current_dir() {
+                Ok(p) => Ok(Value::str(p.to_string_lossy().as_bytes().to_vec())),
+                Err(_) => Ok(Value::str(Vec::new())),
+            },
+            "sys_sleep_ms" => {
+                let ms = arg(args, 0)?.as_int()?;
+                if ms > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+                }
+                Ok(Value::Void)
+            }
+            "sys_mono_ms" => {
+                static BASE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+                let b = BASE.get_or_init(std::time::Instant::now);
+                Ok(Value::Int(b.elapsed().as_millis() as i64))
+            }
+            "sys_pid" => Ok(Value::Int(std::process::id() as i64)),
+            "sys_hostname" => {
+                let h = std::fs::read_to_string("/etc/hostname")
+                    .map(|s| s.trim().to_string())
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| std::env::var("HOSTNAME").ok())
+                    .unwrap_or_default();
+                Ok(Value::str(h.into_bytes()))
+            }
+            "sys_setenv" => {
+                let k = String::from_utf8_lossy(&arg(args, 0)?.as_bytes()).to_string();
+                let v = String::from_utf8_lossy(&arg(args, 1)?.as_bytes()).to_string();
+                #[allow(deprecated)]
+                std::env::set_var(&k, &v);
+                Ok(Value::Bool(true))
+            }
+            "sys_timefmt" => {
+                let fmt = arg(args, 0)?.as_bytes();
+                let ms = arg(args, 1)?.as_int()?;
+                #[cfg(unix)]
+                {
+                    let mut f = fmt.clone();
+                    f.push(0);
+                    let mut buf = vec![0u8; 512];
+                    let t: i64 = ms.div_euclid(1000);
+                    let mut tm: CTm = unsafe { std::mem::zeroed() };
+                    let ok = unsafe { localtime_r(&t, &mut tm) };
+                    if ok.is_null() {
+                        return Ok(Value::str(Vec::new()));
+                    }
+                    let n = unsafe { strftime(buf.as_mut_ptr(), buf.len(), f.as_ptr(), &tm) };
+                    buf.truncate(n);
+                    Ok(Value::str(buf))
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = (fmt, ms);
+                    Ok(Value::str(Vec::new()))
+                }
+            }
+            other => rterr!("未知系统原语 {}", other),
+        }
+    }
 }
