@@ -1,6 +1,6 @@
 # Lumen v0.9.0
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
 [![Version](https://img.shields.io/badge/version-v0.9.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
@@ -224,5 +224,5 @@ v0.8.0 实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自�
 
 ## 开源协议
 
-Apache License 2.0，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。官网自托管的 MiSans 字体来自
-[`misans`](https://www.npmjs.com/package/misans)（同样 Apache-2.0）。
+MIT + NO CLAUDE License (MITNC-1.0)，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。官网自托管的 MiSans 字体来自
+[`misans`](https://www.npmjs.com/package/misans)（第三方，同样 Apache-2.0）。

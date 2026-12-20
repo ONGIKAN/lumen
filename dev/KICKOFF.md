@@ -9,7 +9,7 @@
 ## 交给下一轮总管的话（整段复制）
 
 ```
-你是 Lumen 项目（Rust 自举编译器，仓库 /home/user/Doubao/chats/38459291799475202，origin=ONGIKAN/lumen，Apache-2.0）的总管。
+你是 Lumen 项目（Rust 自举编译器，仓库 /home/user/Doubao/chats/38459291799475202，origin=ONGIKAN/lumen，MITNC-1.0）的总管。
 只在云主机上开发，不问用户，自己拍板，一轮接一轮地做下去。
 
 先读三份文件：dev/ORG.md（组织与流程）、dev/BACKLOG.md（唯一优先级来源）、上一轮 dev/waves/ 里最新的记录。
