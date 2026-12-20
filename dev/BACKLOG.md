@@ -27,7 +27,7 @@
 | S3c2 | **闭包跨边界封送**：`Value::Closure` ↔ `lm_fnobj`、闭包进容器/跨函数传递（env 回收部分已由 S24 接手） | 需要边界装箱设计，改动面大 | 排队 |
 | S9 | 泛型（`function map<T>` 或类型参数结构体） | 改动面最大，先出设计文档 | 排队 |
 | S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器，只能出代码 + CI matrix | 排队 |
-| M4 | CI 护栏归档产物在真实 runner 首跑确认（`guard-report-<run_id>-<sha>`） | 需一次 push 后看 CI artifacts 列表 | 排队（观察项） |
+| M4 | CI 护栏归档产物在真实 runner 首跑确认（`guard-report-<run_id>-<sha>`） | 已确认：run 50636616523 上传 `guard-report-50636616523-44d45f4c536ec3f79edcea3f0af3adb84595a222`（1264 B） | 已完成 |
 
 > Wave-7 落地：S17（I/O 原因码 + `std/fs` 分级文案）、S21b（hover 跨 import）、S3c2 收窄（env 统计 + IIFE 归还）。S15 / S3c（嵌套句柄 + 死入口剔除）/ S21（收窄版）已于 Wave-6 落地；S12 / S14 / S16 / S18（主体）/ S19 / S20 / `run_capture` 时钟源与墙钟 API 均已完成；S11 / S7 / S3b（阶段二）/ S13（口径主体）已于 Wave-4 落地；S1 / S2（主表部分）/ S5 / S8 已于 Wave-3 落地。
 
