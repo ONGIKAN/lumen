@@ -1443,6 +1443,8 @@ function builtin_c(n: string): string
     return "lm_exit"
   elseif n == "cpu_count" then
     return "lm_cpu_count"
+  elseif n == "time_ms" then
+    return "lm_time_ms"
   elseif n == "set_error" then
     return "lm_set_error"
   elseif n == "last_error" then

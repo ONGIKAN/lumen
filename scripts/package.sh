@@ -37,7 +37,9 @@ FORCE_PLATFORM=0
 UPLOAD_GH=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --tag) TAG="$2"; shift 2;;
+    --tag)
+      [ $# -ge 2 ] || { echo "package.sh: --tag 需要 <tag> 参数" >&2; exit 2; }
+      TAG="$2"; shift 2;;
     --force-platform) FORCE_PLATFORM=1; shift;;
     --upload-gh) UPLOAD_GH=1; shift;;
     -h|--help) show_help; exit 0;;

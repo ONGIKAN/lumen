@@ -166,14 +166,23 @@ type IntSet = struct elems: int[] end
 
 ### 2.8 `std/time.lm`（module `time`）
 
-> 单调计时最小工具。唯一时间源是 libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 `CLOCKS_PER_SEC` 计），
-> **不是墙钟时间**；在 Linux glibc 上 `CLOCKS_PER_SEC = 1,000,000`。
+> 两类时间源，语义不同，不要混用：
+> - **CPU 时钟**：libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 `CLOCKS_PER_SEC` 计），
+>   **不是墙钟时间**；在 Linux glibc 上 `CLOCKS_PER_SEC = 1,000,000`。受调度 / CPU 占用影响，不能做墙钟截止。
+> - **墙钟**：内建 `time_ms()`，返回 Unix 纪元以来的毫秒（`CLOCK_REALTIME`），表示墙上时间；可被调表 /
+>   NTP 回拨，两次调用之间不保证单调不减。
+>
+> 纯解释档（`run_capture`）已接入时钟源：extern `clock` 与内建 `time_ms` 在该档均可调用，与 JIT / C 原生
+> 后端口径一致。
 
 | 签名 | 行为 | 非法参数行为 / 限制 |
 |---|---|---|
-| `now_sec(): int` | 当前 `clock()` 读数（tick，作为 `t0` 传给下面两个函数） | 纯解释档尚未接入时钟源，extern `clock` 在该档会被明确拒绝（见 §4）；读数是 CPU 时间，受调度 / CPU 占用影响，不能做墙钟截止 |
-| `ms_since(t0: int): int` | 距 `t0` 的毫秒数 `(clock() - t0) / 1000`（沿用仓库 bench 口径） | 当前读数早于 `t0` 时返回 `0`，不产生负值；tick 差按整数处理，不做溢出检测 |
+| `now_sec(): int` | 当前 `clock()` 读数（tick，作为 `t0` 传给下面两个函数） | 读数是 CPU 时间，受调度 / CPU 占用影响，不能做墙钟截止；tick 差按整数处理，不做溢出检测 |
+| `ms_since(t0: int): int` | 距 `t0` 的毫秒数 `(clock() - t0) / 1000`（沿用仓库 bench 口径） | 当前读数早于 `t0` 时返回 `0`，不产生负值 |
 | `elapsed_str(t0: int): string` | 距 `t0` 耗时，格式定死为 `S.MMMs`（秒整数部分 + 三位毫秒小数 + 后缀 `s`） | 全程整数运算补零，不依赖浮点格式化：`0ms → "0.000s"`，`5ms → "0.005s"`，`1234ms → "1.234s"` |
+| `wall_now(): int` | 当前墙钟读数（Unix 纪元毫秒，与 CPU 时钟无关） | 墙钟可被调表回拨，不保证单调；只适合做墙上时间戳，不适合做性能计时 |
+| `wall_ms_since(t0: int): int` | 距 `t0` 的墙钟毫秒数 `time_ms() - t0` | 当前读数早于 `t0`（回拨）时返回 `0`，不产生负值 |
+| `wall_elapsed_str(t0: int): string` | 距 `t0` 的墙钟耗时，格式与 `elapsed_str` 一致：`S.MMMs` | 全程整数运算补零，不依赖浮点格式化；回拨情形按 `wall_ms_since` 钳 0 |
 
 ## 3. 错误约定
 
@@ -201,9 +210,9 @@ type IntSet = struct elems: int[] end
 - **文件 I/O 失败不再 fatal（本轮收口）**：新增非致命内建 `read_file_ok` / `write_file_ok` / `file_exists`——读失败返回 `""`、写失败返回 `false`、存在性判定失败返回 `false`，原因经全局错误槽（`set_error` / `last_error()`）暴露，进程继续运行；`fs.read` / `fs.write` / `fs.append` / `fs.exists` 全部走这一套。保留的旧内建 `read_file` / `write_file` 在打不开 / 写不进时仍走 `lm_fatal`（受控退出，不是段错误），语言没有异常或 `Result` 可在标准库层接住；标准库模块已不再调用它们。
 - **非致命内建失败文案三档一致**：`read_file_ok` / `write_file_ok` 把失败原因写进错误槽时，解释档、默认 C 后端、`--legacy` 三档文案逐字节一致；解释档不再拼接 Rust `io::Error` Display 自带的 ` (os error N)` 尾缀，原因与 C 侧 `strerror(errno)` 对齐。`file_exists` 走 `stat(2)`，本身不写错误槽。回归用例见 `lumen/tests/fs_error_text.rs`；结构体数组槽位写回的三档回归用例见 `lumen/tests/struct_array.rs`。
 - **`exists` 不再依赖 shell**：改为 `stat(2)` 判定，路径可含单引号等 shell 元字符，不区分文件 / 目录。
-- **`time` 是 CPU 时钟，不是墙钟**：时间源为 libc `clock()` 的 tick，受调度与 CPU 占用影响；纯解释档（`run_capture`）尚未接入时钟源，extern `clock` 在该档被明确拒绝，计时用例仅在 JIT / C 原生后端可运行。
+- **`time` 区分 CPU 时钟与墙钟**：`now_sec` / `ms_since` / `elapsed_str` 走 libc `clock()` 的 CPU tick，受调度与 CPU 占用影响，用于性能计时；`wall_now` / `wall_ms_since` / `wall_elapsed_str` 走墙钟 `time_ms()`（Unix 纪元毫秒），用于墙上时间戳。纯解释档（`run_capture`）已接入时钟源，extern `clock` 与内建 `time_ms` 在解释档、JIT、C 原生后端均可调用。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。
-- **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化、墙钟时间。
+- **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化。墙钟时间已由内建 `time_ms()` 与 `std/time` 的 `wall_*` 接口提供；日期 / 星期 / 时区格式化不在本轮范围。
 
 ## 5. 示例与测试
 
@@ -216,8 +225,8 @@ type IntSet = struct elems: int[] end
   - `set_demo.lm`（第二批）：增删查、升序输出、并集 / 交集、空集与自并。
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
-  - `time_demo.lm`（第三批，原生后端专用）：计时单调性、毫秒非负、`elapsed_str` 定死格式；解释档无时钟源，不提供黄金输出。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 原生后端单调性与格式断言）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+  - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

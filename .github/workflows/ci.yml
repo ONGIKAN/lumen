@@ -6,11 +6,11 @@ on:
   pull_request:
     branches: [main]
 
-# Linux 全流程：release 构建 → 单元/集成测试 → 自举固定点 → 端到端双档比对。
+# Linux 全流程：release 构建 → 单元/集成测试 → 自举固定点 → 端到端双档比对 → 双后端对拍。
 # Windows 只做 release 编译冒烟（FFI/自举在 Windows 未实现，不跑测试与自举脚本）。
 jobs:
   linux:
-    name: Linux 全流程（build / test / bootstrap / verify）
+    name: Linux 全流程（build / test / bootstrap / verify / fastcmp）
     runs-on: ubuntu-latest
     steps:
       - name: 检出仓库
@@ -49,6 +49,11 @@ jobs:
 
       - name: 端到端双档比对（FAST=1 ./verify.sh）
         run: FAST=1 ./verify.sh
+
+      # 双后端对拍：默认 typed slots vs --legacy boxed，逐字节一致（ORG.md 验收线第 4 项）。
+      # 复用 cargo test 产物的 debug 二进制；闸门是对拍一致性，脚本内速度对比仅参考、不阻断。
+      - name: 双后端对拍（bench/fastcmp.sh）
+        run: ./bench/fastcmp.sh
 
       # 护栏依赖预检：jq 缺失属于环境硬错误，必须在这里亮红，
       # 不能被下面 continue-on-error 的趋势观察步吞掉。

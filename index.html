@@ -562,7 +562,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.8.0</span>
+      <span class="nav-ver">v0.9.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
@@ -588,7 +588,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.8.0 · 自举通过 · Apache-2.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.9.0 · 自举通过 · Apache-2.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1031,6 +1031,67 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.9.0 新增 ===== -->
+<section class="sec release" id="v090">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.9.0</span>
+      <h2>时钟分成 CPU 与墙钟两条，闭包再往机器码里推一层</h2>
+      <p>这一轮五个工作点：新内建 <code>time_ms()</code> 给墙钟毫秒；解释档补齐 <code>extern clock()</code>；<code>std/time.lm</code> 加了墙钟三件套；闭包 JIT 进入阶段三；LSP hover 把调用与下标取字段、字面量元素类型和遮蔽都补全。</p>
+    </div>
+    <div class="pgrid">
+      <div class="pcard">
+        <span class="tag">内建</span>
+        <h4>墙钟毫秒 <code>time_ms()</code></h4>
+        <p>新内建 <code>time_ms(): int</code> 返回 Unix 纪元毫秒（墙钟），量的是墙上真实经过的时间。默认 C 后端、<code>--legacy</code>、自举编译器三侧都支持；和只量进程 CPU 占用的 <code>clock()</code> 分开用。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">运行时</span>
+        <h4>解释档补上时钟源</h4>
+        <p>纯解释路径（<code>lumen run</code>）此前取不到 <code>extern clock()</code> 的 CPU tick。这一版把时钟源补齐：进程 CPU tick 在解释档也能拿到，三档计时口径对齐。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">标准库</span>
+        <h4><code>std/time.lm</code> 的墙钟三件套</h4>
+        <p>新增 <code>wall_now()</code>、<code>wall_ms_since(t0)</code>、<code>wall_elapsed_str(t0)</code>，耗时格式定死为 <code>S.MMMs</code>，例如 <code>1.234s</code>。原有的 <code>now_sec()</code> / <code>ms_since()</code> / <code>elapsed_str()</code> 不动，仍是 CPU 时钟。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">JIT</span>
+        <h4>闭包 JIT 阶段三：嵌套句柄调用</h4>
+        <p>闭包体内可以再调用同一作用域里的其他闭包（嵌套句柄调用），这条路径不再退回解释执行；未被引用的闭包也不再生成合成入口。捕获容器、存进容器、跨函数传递的形状仍按既有口径安全退回解释。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">LSP</span>
+        <h4>hover 把取字段与遮蔽补全</h4>
+        <p><code>f().x</code>、<code>arr[i].x</code>、<code>map[k].x</code> 这类 base 为调用或下标的成员访问，数组 / 映射字面量的元素类型，以及块级遮蔽、闭包形参遮蔽，现在都能给出类型。词法层推不出的仍写「未知类型」，不猜。</p>
+      </div>
+    </div>
+    <div class="code">
+      <div class="code-h"><span class="path">time_demo.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+      <pre><span class="k">import</span> <span class="s">"../time.lm"</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="c">-- CPU 时钟：进程占用的 tick，量忙等合适</span>
+  <span class="k">local</span> c0 = <span class="f">now_sec</span>();
+  <span class="c">-- 墙钟：Unix 纪元毫秒，量真实经过的时间</span>
+  <span class="k">local</span> w0 = <span class="f">wall_now</span>();
+
+  <span class="k">local</span> s = 0;
+  <span class="k">local</span> i = 0;
+  <span class="k">while</span> i &lt; 200000 <span class="k">do</span>
+    s = s + i;
+    i = i + 1
+  <span class="k">end</span>;
+
+  <span class="f">print</span>(<span class="s">"cpu: "</span> .. <span class="f">elapsed_str</span>(c0));
+  <span class="f">print</span>(<span class="s">"wall: "</span> .. <span class="f">wall_elapsed_str</span>(w0));
+  <span class="f">print</span>(<span class="s">"time_ms = "</span> .. <span class="f">to_string</span>(<span class="f">time_ms</span>()));
+  <span class="k">return</span> 0
+<span class="k">end</span></pre>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -1250,7 +1311,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <p>写清楚比藏起来有用。下面每一条都在 README 和手册里有对应说明。</p>
     </div>
     <ul class="limlist">
-      <li>闭包按值捕获，不支持自引用递归；零捕获闭包的直接调用已能进 JIT，其余形状（有捕获、存进容器、跨函数传递）仍自动退回解释，结果一致。</li>
+      <li>闭包按值捕获，不支持自引用递归；零捕获闭包的直接调用、以及同作用域闭包之间的嵌套句柄调用已能进 JIT（阶段三），其余形状（有捕获、存进容器、跨函数传递）仍自动退回解释，结果一致。</li>
       <li>结构体字段顺序就是 ABI：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。</li>
       <li>导出函数名全局唯一，命名空间只隔离私有实现。</li>
       <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
@@ -1259,7 +1320,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断；还没有增量文档同步（全量同步），跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
       <li>标准库的文件 I/O 是"要么成功、要么受控退出"：读不存在的文件有兜底，写不进去则直接退出，标准库层接不住；<code>fs.exists</code> 经 <code>/bin/sh</code> 判定，路径不能含单引号。</li>
-      <li><code>std/time.lm</code> 用的是 CPU 时钟（<code>clock()</code>），不是墙钟；纯解释档还没有时钟源，计时只在 JIT 与 C 后端可用。</li>
+      <li><code>std/time.lm</code> 分两组：CPU 时钟走 <code>clock()</code> tick（<code>now_sec</code> / <code>ms_since</code> / <code>elapsed_str</code>），墙钟走 <code>time_ms()</code>（<code>wall_now</code> / <code>wall_ms_since</code> / <code>wall_elapsed_str</code>）；解释档现在也能取到 <code>clock()</code> 时钟源。</li>
     </ul>
   </div>
 </section>
@@ -1315,7 +1376,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.8.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.9.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>

@@ -1,7 +1,7 @@
-# Lumen v0.8.0
+# Lumen v0.9.0
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.8.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.9.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -41,6 +41,47 @@ cd ../demo
 ../lumen/target/release/lumen build   # 读 [build] entry，产物名取 out
 ./demo
 ```
+
+## v0.9.0 新增了什么
+
+| 能力 | 试一下 |
+|---|---|
+| 新内建 `time_ms(): int`：返回 Unix 纪元毫秒（墙钟），量墙上真实经过的时间；默认 C 后端、`--legacy`、自举编译器三侧都支持 | 在 Lumen 源码里调 `time_ms()`，和 `clock()` 的 CPU tick 对照看 |
+| `std/time.lm` 加墙钟三件套：`wall_now()` / `wall_ms_since(t0)` / `wall_elapsed_str(t0)`，耗时格式定死为 `S.MMMs`（如 `1.234s`）；原有 `now_sec` / `ms_since` / `elapsed_str` 不动，仍是 CPU 时钟 | 对照下面「CPU 时钟 vs 墙钟」的示例，分别跑忙等与等待场景 |
+| 解释档（`lumen run` 纯解释路径）补齐 `extern clock()` 时钟源：进程 CPU tick 解释档也能取到，三档计时口径对齐 | 解释档跑一段忙等后读 `clock()`，与编译档输出对照 |
+| 闭包 JIT 阶段三：闭包体内可以再调用同作用域的其他闭包（嵌套句柄调用），不再退回解释；未被引用的闭包不再生成合成入口 | `LUMEN_JIT_DEBUG=1` 跑同作用域互相调用的闭包用例，`docs/JIT-CLOSURE.md` 有阶段表 |
+| LSP hover 语义补齐：`f().x`、`arr[i].x`、`map[k].x`、数组 / 映射字面量元素类型、块级遮蔽与闭包形参遮蔽都能给出类型；拿不到仍是「未知类型」 | LSP 客户端里悬停一个 `arr[i].x` 字段访问，以及被遮蔽后的局部 |
+
+### CPU 时钟 vs 墙钟
+
+`clock()` 是 CPU 时钟 tick：只算进程占用处理器的时间，进程在等待 I/O、挂起睡觉时不计入；`time_ms()` 是墙钟：从 Unix 纪元到现在的毫秒数，量的是墙上真实经过的时间。`std/time.lm` 两组 API 分别对应这两个时钟：
+
+```lm
+import "../time.lm"
+
+function main(): int
+  -- CPU 时钟：进程占用的 tick，适合量一段忙等
+  local c0 = now_sec();
+  -- 墙钟：Unix 纪元毫秒，适合量真实经过的时间
+  local w0 = wall_now();
+
+  local s = 0;
+  local i = 0;
+  while i < 200000 do
+    s = s + i;
+    i = i + 1
+  end;
+
+  print("cpu: " .. elapsed_str(c0))          -- 例如 0.005s
+  print("wall: " .. wall_elapsed_str(w0))    -- 例如 0.006s
+  print("time_ms = " .. to_string(time_ms()))
+  return 0
+end
+```
+
+- `now_sec` / `ms_since` / `elapsed_str`：CPU 时钟（`clock()` tick）。
+- `wall_now` / `wall_ms_since` / `wall_elapsed_str`：墙钟（`time_ms()` 毫秒）。
+- 给等待外部事件的代码算超时，用墙钟；评估一段计算本身烧了多少 CPU，用 CPU 时钟。
 
 ## v0.8.0 新增了什么
 
@@ -166,17 +207,17 @@ cd lumen && cargo test      # 单元 + 集成
 FAST=1 ./verify.sh          # 21 个示例双档比对
 ```
 
-本版本实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自举固定点一致、对拍 55 个零问题、verify 21/21、护栏九内核不超阈值。
+v0.8.0 实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自举固定点一致、对拍 55 个零问题、verify 21/21、护栏九内核不超阈值。
 
 ## 已知边界
 
-- 闭包按值捕获，不支持自引用递归；捕获 `int`/`bool`/`float` 的闭包可进 JIT（按声明时快照），捕获容器、存进容器、跨函数传递的仍自动退回解释（结果一致）。
+- 闭包按值捕获，不支持自引用递归；捕获 `int`/`bool`/`float` 的闭包可进 JIT（按声明时快照），阶段三起同作用域闭包之间的嵌套句柄调用也进机器码；捕获容器、存进容器、跨函数传递的仍自动退回解释（结果一致）。
 - **结构体字段顺序是 ABI**：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。
 - 导出函数名仍全局唯一，命名空间只隔离私有实现。
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
 - `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
-- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x` 这类 base 为调用/下标的成员访问、数组与映射字面量的元素类型、闭包嵌套与块级遮蔽的精确类型都不猜，直接写「未知类型」。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x`、`map[k].x` 这类调用 / 下标取字段、数组与映射字面量元素类型、块级遮蔽与闭包形参遮蔽已能给出类型；推不出的直接写「未知类型」，不猜。
 - 紧凑结构体数组（SARR 槽位布局）只在默认 C 后端启用；`--legacy` 单 TU 一律走通用装箱数组，所以同样的结构体数组程序在 `--legacy` 下能跑但更慢——这是 v0.8.0 修掉 `--legacy` 段错误的代价，换来的是两侧语义一致。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。

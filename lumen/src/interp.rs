@@ -395,6 +395,12 @@ impl<'a> Interp<'a> {
                 Value::Int(n) => Ok(Value::Int(n.abs())),
                 v => rterr!("extern abs 期望 int，实际 {}", val_kind(v)),
             },
+            "clock" => {
+                extern "C" {
+                    fn clock() -> std::os::raw::c_long;
+                }
+                Ok(Value::Int(unsafe { clock() } as i64))
+            },
             "strdup" => match &args[0] {
                 Value::Str(s) => Ok(Value::str((**s).clone())),
                 v => rterr!("extern strdup 期望 string，实际 {}", val_kind(v)),
@@ -1378,6 +1384,13 @@ impl<'a> Interp<'a> {
                     .map(|n| n.get() as i64)
                     .unwrap_or(1),
             )),
+            "time_ms" => {
+                let since = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+                    Ok(d) => d,
+                    Err(e) => rterr!("time_ms 读取系统时间失败: {}", e),
+                };
+                Ok(Value::Int(since.as_millis() as i64))
+            }
             _ => rterr!("未知内建函数 {}", name),
         }
     }

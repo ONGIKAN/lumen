@@ -27,4 +27,4 @@ pub use interp::{run_program, RtError};
 pub use loader::{load, load_with_deps};
 pub use parser::parse_program;
 
-pub const VERSION: &str = "0.8.0";
+pub const VERSION: &str = "0.9.0";

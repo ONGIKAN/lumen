@@ -16,6 +16,7 @@
 #else
 #include <unistd.h>
 #include <dlfcn.h>
+#include <time.h>
 #endif
 #if defined(__linux__)
 #include <sys/mman.h>
@@ -1407,6 +1408,20 @@ static lm_val lm_cpu_count(void) {
   return Vint(n > 0 ? (i64)n : 1);
 #endif
 }
+static lm_val lm_time_ms(void) {
+#ifdef _WIN32
+  FILETIME ft;
+  GetSystemTimeAsFileTime(&ft);
+  i64 ft100 = (i64)ft.dwHighDateTime << 32 | (i64)ft.dwLowDateTime;
+  /* FILETIME 自 1601-01-01 起以 100 ns 为单位；Unix 纪元偏移 11644473600 秒 */
+  i64 epoch100 = (i64)11644473600 * 10000000LL;
+  return Vint((ft100 - epoch100) / 10000);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return Vint((i64)ts.tv_sec * 1000 + (i64)ts.tv_nsec / 1000000);
+#endif
+}
 
 /* ---------- 并发原语（pthread） ---------- */
 
@@ -1606,8 +1621,8 @@ static i64 lm_parfor_threads(void) {
   return lm_numi(lm_cpu_count());
 }
 
-/* fn 的签名与 pthread 启动例程一致，可直接当线程函数用 */
-static lm_val lm_parfor(void (*fn)(void*), void* ctx, i64 ctx_size, i64 nthreads) {
+/* fn 的签名与 pthread 启动例程一致（void* (*)(void*)），可直接当线程函数用 */
+static lm_val lm_parfor(void* (*fn)(void*), void* ctx, i64 ctx_size, i64 nthreads) {
   lm_pf_hdr* h = (lm_pf_hdr*)ctx;
   if (h->step == 0) lm_fatal("parfor 的步长不能为 0");
   i64 span = (h->hi - h->lo) / h->step + 1;
@@ -1625,7 +1640,7 @@ static lm_val lm_parfor(void (*fn)(void*), void* ctx, i64 ctx_size, i64 nthreads
     ((lm_pf_hdr*)c)->nth = nthreads;
     cps[k] = c;
   }
-  fn(cps[0]);
+  (void)fn(cps[0]);
   for (i64 k = 1; k < nthreads; k++) {
     if (pthread_create(&th[k], NULL, fn, cps[k]) != 0) lm_fatal("parfor 创建线程失败");
   }

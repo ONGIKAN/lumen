@@ -5,9 +5,9 @@
 //!   并在两档下断言正常读写 / 追加 / exists 真假 / 缺失读取 / join 斜杠 / lines 边界关键行。
 //! - 注意：`fs_demo` 使用固定的 `/tmp` 演示文件，fs 相关断言集中在同一个测试函数内，
 //!   避免并行测试线程共用同一临时文件互相踩踏。
-//! - `time_demo` 的时间源是 libc `clock()`（extern FFI）；纯解释档还没有时钟源，该档会明确拒绝
-//!   extern `clock`，故计时用例只在 C 原生后端（单 TU，`generate_fast`）断言单调性与 `elapsed_str`
-//!   定死格式，不锁死具体毫秒值。
+//! - `time_demo` 的时间源是 libc `clock()`（extern FFI）；纯解释档已接入时钟源，extern `clock`
+//!   与内建 `time_ms` 在解释档、JIT / C 原生后端均可调用。计时用例在两档下分别断言单调性与
+//!   `elapsed_str` 定死格式，不锁死具体毫秒值。
 //!
 //! 没有 C 编译器时原生档跳过（环境缺工具不算失败），与 `native.rs` 同一约定。
 //! 本文件只覆盖第三批；第一批由 `stdlib.rs`、第二批由 `stdlib2.rs` 负责。
@@ -214,25 +214,37 @@ fn valid_elapsed(s: &str) -> bool {
 
 #[test]
 fn stdlib3_time_native_monotonic() {
-    let _cc = match find_cc() {
-        Some(c) => c,
-        None => return, // 缺 C 编译器跳过本档，不算失败
-    };
-
     let path = examples_dir().join("time_demo.lm");
     let prog = load_checked(&path).expect("time_demo 载入失败");
 
-    // 纯解释档没有时钟源：extern clock 会被明确拒绝，这里记录并跳过解释档比对。
-    match run_interp(&prog) {
-        Ok(_) => {}
-        Err(e) => {
-            assert!(
-                e.contains("clock"),
-                "解释档拒绝 extern clock 的文案与预期不符：{}",
-                e
-            );
-        }
-    }
+    // 纯解释档已接入时钟源：extern `clock` 在该档可正常调用，两档都断言单调性与格式。
+    let interp = run_interp(&prog).expect("解释档运行 time_demo 失败");
+    assert!(
+        interp.contains("monotonic: true"),
+        "解释档计时单调性不成立：\n{}",
+        interp
+    );
+    assert!(
+        interp.contains("ms nonneg: true"),
+        "解释档毫秒数出现负值：\n{}",
+        interp
+    );
+    let interp_elapsed = interp
+        .lines()
+        .find(|l| l.starts_with("elapsed:"))
+        .expect("解释档缺少 elapsed 输出行");
+    let interp_value = interp_elapsed["elapsed:".len()..].trim();
+    assert!(
+        valid_elapsed(interp_value),
+        "解释档 elapsed_str 格式非法：`{}`（期望 S.MMMs）",
+        interp_value
+    );
+
+    let cc = match find_cc() {
+        Some(c) => c,
+        None => return, // 缺 C 编译器跳过原生档，不算失败
+    };
+    let _ = cc;
 
     let tmp = std::env::temp_dir().join(format!("lumen_std3_t_{}", std::process::id()));
     fs::create_dir_all(&tmp).unwrap();

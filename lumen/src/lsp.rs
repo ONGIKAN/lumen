@@ -20,10 +20,10 @@ use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
-use crate::ast::{Block, Exp, FuncDef, Item, Program, Stat, StructDef, Type};
+use crate::ast::{Block, Exp, FuncDef, Item, MapKey, Program, Stat, StructDef, Type};
 use crate::builtins::{BuiltinSig, BuiltinTy};
 use crate::lsp_index::{self, DefKind, Index, LineMap};
-use crate::token::{Kw, Sym, Tok};
+use crate::token::{Kw, Sym, Tok, Token};
 
 // ---------------- 迷你 JSON ----------------
 
@@ -552,72 +552,250 @@ fn builtin_ty_name(t: BuiltinTy) -> &'static str {
     }
 }
 
-/// 收集函数形参与体内局部绑定：名字 → (显式注解类型, 初始化表达式)。
-/// 类型拿不到精确注解就留 None，由展示层写「未知类型」，不假装推断。
-fn collect_scope(prog: &Program) -> HashMap<String, (Option<Type>, Option<Exp>)> {
-    let mut out: HashMap<String, (Option<Type>, Option<Exp>)> = HashMap::new();
+/// 一个词法作用域层：起止行区间 + 层内绑定（名字 → 显式注解类型 / 初始化表达式）。
+/// 函数形参层、块层、if/while/for 体层、闭包体及其形参层各自成层；
+/// 层按外层→内层顺序入栈，解析时内层同名绑定覆盖外层。
+#[derive(Debug, Clone)]
+struct ScopeLayer {
+    start_line: u32,
+    end_line: u32,
+    binds: HashMap<String, (Option<Type>, Option<Exp>)>,
+}
+
+fn block_range(b: &Block) -> (u32, u32) {
+    // poss 是 1-based 行号；LSP 光标行是 0-based，这里统一换算到 0-based。
+    let start = b.poss.first().map(|p| p.line.saturating_sub(1)).unwrap_or(0);
+    let end = b.poss.last().map(|p| p.line.saturating_sub(1)).unwrap_or(start);
+    (start, end)
+}
+
+/// 收集全文档作用域层：函数形参层在外，嵌套块 / 闭包体依次追加在内层。
+fn collect_program(prog: &Program) -> Vec<ScopeLayer> {
+    let mut layers: Vec<ScopeLayer> = Vec::new();
     for it in &prog.items {
         match it {
             Item::Func(f) => {
+                let (start, end) = block_range(&f.body);
+                let idx = layers.len();
+                layers.push(ScopeLayer {
+                    start_line: start,
+                    end_line: end,
+                    binds: HashMap::new(),
+                });
                 for p in &f.params {
-                    out.insert(p.name.clone(), (Some(p.ty.clone()), None));
+                    layers[idx].binds.insert(p.name.clone(), (Some(p.ty.clone()), None));
                 }
-                collect_block(&f.body, &mut out);
+                collect_block_into(&f.body, idx, &mut layers);
             }
             Item::Extern(e) => {
-                for p in &e.params {
-                    out.insert(p.name.clone(), (Some(p.ty.clone()), None));
-                }
+                let binds = e
+                    .params
+                    .iter()
+                    .map(|p| (p.name.clone(), (Some(p.ty.clone()), None)))
+                    .collect();
+                layers.push(ScopeLayer { start_line: 0, end_line: u32::MAX, binds });
             }
             Item::Struct(_) => {}
         }
     }
-    out
+    layers
 }
 
-fn collect_block(b: &Block, out: &mut HashMap<String, (Option<Type>, Option<Exp>)>) {
+/// 把块内直接局部绑定记入父层；嵌套块 / 闭包各自追加子层。
+fn collect_block_into(b: &Block, parent: usize, layers: &mut Vec<ScopeLayer>) {
     for s in &b.stats {
         match s {
             Stat::Local { binds, init } => {
                 for (i, bd) in binds.iter().enumerate() {
-                    out.insert(bd.name.clone(), (bd.ty.clone(), init.get(i).cloned()));
+                    layers[parent]
+                        .binds
+                        .insert(bd.name.clone(), (bd.ty.clone(), init.get(i).cloned()));
+                }
+                for e in init {
+                    scan_closures(e, layers);
                 }
             }
+            Stat::Assign { target, value } => {
+                let _ = target;
+                scan_closures(value, layers);
+            }
+            Stat::Call(e) => scan_closures(e, layers),
             Stat::If { arms, els } => {
-                for (_, blk) in arms {
-                    collect_block(blk, out);
+                for (c, blk) in arms {
+                    scan_closures(c, layers);
+                    push_child_block(blk, layers);
                 }
                 if let Some(blk) = els {
-                    collect_block(blk, out);
+                    push_child_block(blk, layers);
                 }
             }
-            Stat::While { body, .. } => collect_block(body, out),
-            Stat::ForNum { body, .. } => collect_block(body, out),
-            Stat::ForIn { body, .. } => collect_block(body, out),
-            Stat::Assign { .. } | Stat::Call(_) | Stat::Return(_) | Stat::Break | Stat::Continue => {}
+            Stat::While { cond, body } => {
+                scan_closures(cond, layers);
+                push_child_block(body, layers);
+            }
+            Stat::ForNum { var, lo, hi, step, body, .. } => {
+                scan_closures(lo, layers);
+                scan_closures(hi, layers);
+                if let Some(st) = step {
+                    scan_closures(st, layers);
+                }
+                let idx = push_child_block(body, layers);
+                layers[idx].binds.insert(var.clone(), (Some(Type::Int), None));
+            }
+            Stat::ForIn { vars, iter, body } => {
+                scan_closures(iter, layers);
+                let idx = push_child_block(body, layers);
+                for v in vars {
+                    layers[idx].binds.insert(v.clone(), (None, None));
+                }
+            }
+            Stat::Return(Some(e)) => scan_closures(e, layers),
+            Stat::Return(None) | Stat::Break | Stat::Continue => {}
         }
     }
 }
 
-/// 从初始化字面量保守推断类型；推不出来返回 None（展示层写未知类型）。
-/// 数组 / 映射字面量的元素类型不在词法层推断，不写臆测的元素类型。
-fn infer_from_init(e: &Exp) -> Option<String> {
+/// 为一个块开子层并压栈，返回新层下标。
+fn push_child_block(blk: &Block, layers: &mut Vec<ScopeLayer>) -> usize {
+    let (start, end) = block_range(blk);
+    let idx = layers.len();
+    layers.push(ScopeLayer { start_line: start, end_line: end, binds: HashMap::new() });
+    collect_block_into(blk, idx, layers);
+    idx
+}
+
+/// 递归扫描表达式里的闭包字面量：每个闭包开一层（形参 + 体内局部）。
+fn scan_closures(e: &Exp, layers: &mut Vec<ScopeLayer>) {
     match e {
-        Exp::Int(_) => Some("int".into()),
-        Exp::Float(_) => Some("float".into()),
-        Exp::Str(_) => Some("string".into()),
-        Exp::Bool(_) => Some("bool".into()),
-        Exp::StructLit(n, _) => Some(n.clone()),
+        Exp::Closure { params, body, .. } => {
+            let idx = push_child_block(body, layers);
+            for p in params {
+                layers[idx].binds.insert(p.name.clone(), (Some(p.ty.clone()), None));
+            }
+        }
+        Exp::Unary(_, a) | Exp::SharedCtor(_, a) | Exp::Index(a, _) | Exp::Question(a, _) => {
+            scan_closures(a, layers)
+        }
+        Exp::Binary(_, a, b) => {
+            scan_closures(a, layers);
+            scan_closures(b, layers);
+        }
+        Exp::Call(c, args) => {
+            scan_closures(c, layers);
+            for a in args {
+                scan_closures(a, layers);
+            }
+        }
+        Exp::Field(a, _) => scan_closures(a, layers),
+        Exp::ArrayLit(items) => {
+            for a in items {
+                scan_closures(a, layers);
+            }
+        }
+        Exp::MapLit(entries) => {
+            for en in entries {
+                scan_closures(&en.val, layers);
+            }
+        }
+        Exp::StructLit(_, fields) => {
+            for (_, v) in fields {
+                scan_closures(v, layers);
+            }
+        }
+        Exp::Spawn(_, args) => {
+            for a in args {
+                scan_closures(a, layers);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 按光标行解析名字：落在区间内的层依次覆盖，内层同名绑定胜出。
+fn resolve_binding<'a>(
+    layers: &'a [ScopeLayer],
+    line: u32,
+    name: &str,
+) -> Option<&'a (Option<Type>, Option<Exp>)> {
+    let mut hit: Option<&'a (Option<Type>, Option<Exp>)> = None;
+    for l in layers {
+        if l.start_line <= line && line <= l.end_line {
+            if let Some(b) = l.binds.get(name) {
+                hit = Some(b);
+            }
+        }
+    }
+    hit
+}
+
+/// 从表达式保守推断静态类型；推不出返回 None（展示层写「未知类型」，不臆测）。
+fn infer_exp(prog: &Program, layers: &[ScopeLayer], line: u32, e: &Exp) -> Option<Type> {
+    match e {
+        Exp::Int(_) => Some(Type::Int),
+        Exp::Float(_) => Some(Type::Float),
+        Exp::Str(_) => Some(Type::Str),
+        Exp::Bool(_) => Some(Type::Bool),
+        Exp::StructLit(n, _) => Some(Type::Named(n.clone())),
+        Exp::ArrayLit(items) => items
+            .first()
+            .and_then(|x| infer_exp(prog, layers, line, x))
+            .map(|elem| Type::Array(Box::new(elem))),
+        Exp::MapLit(entries) => entries.first().and_then(|en| {
+            let k = match &en.key {
+                // 名字键按 checker 口径记为 string；表达式键推不出时保守回退 string，不猜其他类型
+                MapKey::Name(_) => Type::Str,
+                MapKey::Expr(e) => infer_exp(prog, layers, line, e).unwrap_or(Type::Str),
+            };
+            let v = infer_exp(prog, layers, line, &en.val)?;
+            Some(Type::Map(Box::new(k), Box::new(v)))
+        }),
+        Exp::Call(callee, _) => match callee.as_ref() {
+            Exp::Name(n) => prog.items.iter().find_map(|it| match it {
+                Item::Func(f) if f.name == *n => Some(f.ret.clone()),
+                _ => None,
+            }),
+            _ => None,
+        },
+        Exp::Index(container, _) => {
+            let t = infer_exp(prog, layers, line, container)?;
+            match t {
+                Type::Array(inner) => Some(*inner),
+                Type::Map(_, v) => Some(*v),
+                Type::Str => Some(Type::Int),
+                _ => None,
+            }
+        }
+        Exp::Field(base, f) => {
+            let t = infer_exp(prog, layers, line, base)?;
+            let n = field_struct_name(&t)?;
+            field_type(prog, n, f)
+        }
+        Exp::Name(n) => resolve_base(prog, layers, line, n),
         _ => None,
     }
 }
 
-fn local_content(name: &str, info: &(Option<Type>, Option<Exp>)) -> String {
+/// 基点名字解析：优先显式注解，无注解再从初始化表达式推断。
+fn resolve_base(prog: &Program, layers: &[ScopeLayer], line: u32, name: &str) -> Option<Type> {
+    let b = resolve_binding(layers, line, name)?;
+    match &b.0 {
+        Some(ty) => Some(ty.clone()),
+        None => b.1.as_ref().and_then(|e| infer_exp(prog, layers, line, e)),
+    }
+}
+
+fn local_content(
+    prog: &Program,
+    layers: &[ScopeLayer],
+    line: u32,
+    name: &str,
+    info: &(Option<Type>, Option<Exp>),
+) -> String {
     match &info.0 {
         Some(ty) => format!("{name}: {}", ty_name(ty)),
         None => match &info.1 {
-            Some(e) => match infer_from_init(e) {
-                Some(t) => format!("{name}: {t}（由初始化字面量推断）"),
+            Some(e) => match infer_exp(prog, layers, line, e) {
+                Some(t) => format!("{name}: {}（由初始化表达式推断）", ty_name(&t)),
                 None => format!("{name}: 未知类型"),
             },
             None => format!("{name}: 未知类型"),
@@ -658,9 +836,120 @@ fn field_type(prog: &Program, struct_name: &str, field: &str) -> Option<Type> {
     })
 }
 
-/// 成员访问 `p.x` 与构造字面量 `Point { x = ... }` 里的字段 hover。
+/// 取一个类型对应的结构体名：直接命名类型，或结构体数组的元素类型；其余返回 None。
+fn field_struct_name(t: &Type) -> Option<&str> {
+    match t {
+        Type::Named(n) => Some(n.as_str()),
+        Type::Array(inner) => match &**inner {
+            Type::Named(n) => Some(n.as_str()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// 后缀链节点：`Name ( Call )? ( [ Index ] )? ( . Field )*` 的语法树。
+enum Chain {
+    Base(String),
+    Call(Box<Chain>),
+    Index(Box<Chain>),
+    Field(Box<Chain>, String),
+}
+
+/// 从右括号 / 右方括号向左配到对应的开括号；不配平返回 None。
+fn match_close(toks: &[Token], close: usize, open: Sym, close_sym: Sym) -> Option<usize> {
+    let mut depth: i32 = 0;
+    let mut i = close;
+    loop {
+        match toks[i].tok {
+            Tok::Sym(o) if o == open => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            Tok::Sym(c) if c == close_sym => depth += 1,
+            _ => {}
+        }
+        if i == 0 {
+            return None;
+        }
+        i -= 1;
+    }
+}
+
+/// 解析以 `k` 为最右 token 的表达式后缀链；链头不是合法基点返回 None。
+fn parse_chain(toks: &[Token], k: usize) -> Option<Chain> {
+    match &toks[k].tok {
+        Tok::Name(n) => match toks.get(k - 1).map(|t| &t.tok) {
+            Some(Tok::Sym(Sym::Dot)) => {
+                let base = parse_chain(toks, k - 2)?;
+                Some(Chain::Field(Box::new(base), n.clone()))
+            }
+            Some(Tok::Sym(Sym::RParen)) => {
+                let li = match_close(toks, k - 1, Sym::LParen, Sym::RParen)?;
+                let callee = parse_chain(toks, li - 1)?;
+                Some(Chain::Call(Box::new(callee)))
+            }
+            Some(Tok::Sym(Sym::RBracket)) => {
+                let li = match_close(toks, k - 1, Sym::LBracket, Sym::RBracket)?;
+                let base = parse_chain(toks, li - 1)?;
+                Some(Chain::Index(Box::new(base)))
+            }
+            _ => Some(Chain::Base(n.clone())),
+        },
+        Tok::Sym(Sym::RParen) => {
+            let li = match_close(toks, k, Sym::LParen, Sym::RParen)?;
+            let callee = parse_chain(toks, li - 1)?;
+            Some(Chain::Call(Box::new(callee)))
+        }
+        Tok::Sym(Sym::RBracket) => {
+            let li = match_close(toks, k, Sym::LBracket, Sym::RBracket)?;
+            let base = parse_chain(toks, li - 1)?;
+            Some(Chain::Index(Box::new(base)))
+        }
+        _ => None,
+    }
+}
+
+/// 逐段求链类型：任一段拿不到类型就整体返回 None（展示层写未知类型，不臆测）。
+fn eval_chain(prog: &Program, layers: &[ScopeLayer], line: u32, chain: &Chain) -> Option<Type> {
+    match chain {
+        Chain::Base(n) => resolve_base(prog, layers, line, n),
+        Chain::Call(callee) => match callee.as_ref() {
+            Chain::Base(n) => prog.items.iter().find_map(|it| match it {
+                Item::Func(f) if f.name == *n => Some(f.ret.clone()),
+                _ => None,
+            }),
+            _ => None,
+        },
+        Chain::Index(base) => {
+            let t = eval_chain(prog, layers, line, base)?;
+            match t {
+                Type::Array(inner) => Some(*inner),
+                Type::Map(_, v) => Some(*v),
+                Type::Str => Some(Type::Int),
+                _ => None,
+            }
+        }
+        Chain::Field(base, f) => {
+            let t = eval_chain(prog, layers, line, base)?;
+            let n = field_struct_name(&t)?;
+            field_type(prog, n, f)
+        }
+    }
+}
+
+/// 成员访问链 `p.x` / `f().x` / `arr[i].x.y` 与构造字面量 `Point { x = ... }` 里的字段 hover。
 /// 只能定位到定义结构体时给字段类型；定位不到写「未知类型」，不臆测。
-fn field_access_content(prog: &Program, text: &str, ident: &str, start: usize) -> Option<String> {
+fn field_access_content(
+    prog: &Program,
+    layers: &[ScopeLayer],
+    line: u32,
+    text: &str,
+    ident: &str,
+    start: usize,
+) -> Option<String> {
     let toks = crate::lexer::lex(text).ok()?;
     let map = LineMap::new(text);
     let ti = toks.iter().position(|t| {
@@ -675,34 +964,6 @@ fn field_access_content(prog: &Program, text: &str, ident: &str, start: usize) -
     })?;
     let prev = toks.get(ti.saturating_sub(1));
 
-    // 成员访问：`base.field`（base 为带注解的局部 / 形参，结构体或其数组）
-    if let Some(prev_t) = prev {
-        if matches!(prev_t.tok, Tok::Sym(Sym::Dot)) {
-            let base = toks.get(ti.checked_sub(2)?)?;
-            let base_name = match &base.tok {
-                Tok::Name(n) => n.as_str(),
-                _ => return None,
-            };
-            let scope = collect_scope(prog);
-            let base_ty = match scope.get(base_name) {
-                Some((Some(ty), _)) => ty.clone(),
-                _ => return None,
-            };
-            let struct_name = match &base_ty {
-                Type::Named(n) => n.as_str(),
-                Type::Array(inner) => match &**inner {
-                    Type::Named(n) => n.as_str(),
-                    _ => return None,
-                },
-                _ => return None,
-            };
-            return Some(match field_type(prog, struct_name, ident) {
-                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
-                None => format!("{ident}: 未知类型"),
-            });
-        }
-    }
-
     // 构造字面量：`Ctor { field = ... }`
     if let Some(prev_t) = prev {
         if matches!(prev_t.tok, Tok::Sym(Sym::LBrace)) {
@@ -712,6 +973,17 @@ fn field_access_content(prog: &Program, text: &str, ident: &str, start: usize) -
                 _ => return None,
             };
             return Some(match field_type(prog, ctor_name, ident) {
+                Some(ty) => format!("{ident}: {}", ty_name(&ty)),
+                None => format!("{ident}: 未知类型"),
+            });
+        }
+    }
+
+    // 成员访问：`base.field`，base 可以是局部 / 形参、函数调用、下标链或其嵌套组合
+    if let Some(prev_t) = prev {
+        if matches!(prev_t.tok, Tok::Sym(Sym::Dot)) {
+            let chain = parse_chain(&toks, ti)?;
+            return Some(match eval_chain(prog, layers, line, &chain) {
                 Some(ty) => format!("{ident}: {}", ty_name(&ty)),
                 None => format!("{ident}: 未知类型"),
             });
@@ -743,7 +1015,6 @@ fn hover(
         None => return J::Null,
     };
 
-    let idx = lsp_index::build(text);
     let prog = crate::parse_program(text).ok();
 
     let range = {
@@ -767,21 +1038,19 @@ fn hover(
         ])
     };
 
+    let layers: Vec<ScopeLayer> = prog.as_ref().map(collect_program).unwrap_or_default();
+
     let content: Option<String> = (|| {
-        // 1) 当前作用域内的形参 / local
-        let in_scope = lsp_index::scope_at(&idx, line)
-            .map(|s| {
-                s.params.iter().any(|p| p == &ident) || s.locals.iter().any(|l| l == &ident)
-            })
-            .unwrap_or(false);
-        if in_scope {
-            if let Some(p) = &prog {
-                let scope = collect_scope(p);
-                if let Some(info) = scope.get(&ident) {
-                    return Some(local_content(&ident, info));
-                }
+        if let Some(p) = &prog {
+            // 5) 成员访问链 / 构造字面量字段：优先于局部同名绑定判定；
+            //    非成员上下文（局部 / 形参 / 函数名 / 类型名）这里返回 None 继续往下走。
+            if let Some(c) = field_access_content(p, &layers, line, text, &ident, start) {
+                return Some(c);
             }
-            return Some(format!("{ident}: 未知类型"));
+            // 1) 当前作用域层内的形参 / local（内层遮蔽优先，出块回退外层）
+            if let Some(info) = resolve_binding(&layers, line, &ident) {
+                return Some(local_content(p, &layers, line, &ident, info));
+            }
         }
         // 2) 内建名：签名 + builtins.rs 的 doc 文案
         if let Some(sig) = crate::builtins::find(&ident) {
@@ -801,10 +1070,6 @@ fn hover(
                 _ => None,
             }) {
                 return Some(struct_content(s));
-            }
-            // 5) 结构体字段访问 / 构造字面量字段
-            if let Some(c) = field_access_content(p, text, &ident, start) {
-                return Some(c);
             }
         }
         // 6) import 进来的模块里的函数 / 类型（跨文件兜底）

@@ -4,7 +4,6 @@
 //! 再拼装上层表达式，绝不依赖 C 的函数实参求值顺序。
 
 use crate::ast::*;
-use crate::rt::RT;
 use crate::value::StructTable;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -1346,7 +1345,9 @@ impl<'a> Cg<'a> {
         }
         hdr.push_str(&format!(" }} lm_pf_{}_ctx;
 ", id));
-        hdr.push_str(&format!("static void lm_pf_{}(void* cp) {{
+        // pthread 启动例程必须是 void* (*)(void*)：返回 void 的函数指针在新 GCC 上
+        // 是硬错误（-Wincompatible-pointer-types 升级为 error），这里按 pthread 口径生成。
+        hdr.push_str(&format!("static void* lm_pf_{}(void* cp) {{
 ", id));
         self.body.push_str(&hdr);
 
@@ -1369,10 +1370,10 @@ impl<'a> Cg<'a> {
         self.kinds = vec![ksc];
 
         self.emit("i64 _span = (c->hi - c->lo) / c->step + 1;");
-        self.emit("if (_span <= 0) return;");
+        self.emit("if (_span <= 0) return NULL;");
         self.emit("i64 _per = (_span + c->nth - 1) / c->nth;");
         self.emit("i64 _base = c->tid * _per;");
-        self.emit("if (_base >= _span) return;");
+        self.emit("if (_base >= _span) return NULL;");
         self.emit("i64 _n = _span - _base < _per ? _span - _base : _per;");
         self.emit("for (i64 _k = 0; _k < _n; _k++) {");
         self.indent += 1;
@@ -1384,6 +1385,7 @@ impl<'a> Cg<'a> {
         self.indent -= 1;
         self.emit("}");
         self.indent = 0;
+        self.emit("return NULL;");
         self.emit("}");
 
         self.helpers.push(self.body.clone());

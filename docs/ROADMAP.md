@@ -353,6 +353,16 @@ A 方案把非 inline 函数搬进 `rt.c` 走外部链接，热点 `lm_farr_getf
 - **`lumen new <name>` 脚手架**：生成 `lumen.toml` / `src/main.lm` / `.gitignore`；目录已存在退出 1，非法工程名退出 2。
 - **CI 与打包**：Linux 上 build / test / 自举固定点 / `verify.sh` 四个独立 step，Windows 仅 release 编译冒烟；`scripts/package.sh` 产出带 SHA256SUMS 的发行包。
 
+## v0.9.0 · Wave-6（2026-12-20）
+
+三个代码工作包（S15 墙钟 / S3c 闭包 JIT 阶段三 / S21 收窄版 hover）+ 工程闸门 + 官网 v0.9.0 并行，Rust 程序员当日 3 名（理由：S17 与 P1 抢 `rt.rs`/`interp.rs`，S22 只剩测试文件边际价值低且 4 核要留给编译与复核，真正互不重叠的实质包只有三个）。刻薄项目经理在干净基线 `2e4889b` 上逐包复跑，四包通过、w6sys 因 M1 打回，修掉后合并。审查原文 `dev/reviews/2026-12-20-wave6.md`，派单与收工记录 `dev/waves/2026-12-20.md`。
+
+- **S15 墙钟与解释档时钟源**：新内建 `time_ms()` 进 `builtins.rs` 单一表 → 解释档 `SystemTime`、C 后端 `lm_time_ms`（`CLOCK_REALTIME` / Win32 `GetSystemTimeAsFileTime`）、`selfhost/codegen_part.lm` 映射；解释档 `call_extern` 补 `clock()`；`std/time` 增 `wall_now/wall_ms_since/wall_elapsed_str`。四档探针（解释 / 默认 C / `--legacy` / lumenc2）实测一致。
+- **S3c 闭包 JIT 阶段三**：根因是「副本的副本」——合成函数体再次克隆后，内层闭包字面量地址与 `clo_map` 对不上。改为 `build()` 开头深克隆一次 `Program`，提升/扫描/代码生成共用同一份 AST；新增 `CapTy::EnvPtr` 表示被捕获的闭包句柄（env 槽存内层 env 指针，编译期解析合成名直接 `FuncRef`）；传递闭包后剔除无引用的死入口。`jit_closure3.rs` 9 形状三档一致，v2 内核 JIT 集合逐个不掉。
+- **S21 hover 收窄版**：后缀链（调用 / 索引 / 字段）逐段求类型 + 位置分层作用域；`f().x`、`arr[i].x`、`map[k].x`、多段链、字面量推断、块级与闭包形参遮蔽全部覆盖；未知保持「未知类型」，不编造。`lsp_hover_scope.rs` 11 用例 / 14 断言，既有 LSP 测试零改动。
+- **工程**：CI Linux job 补 fastcmp；`fastcmp.sh` 修掉「缺产物/问题恒 exit 0」两处闸门缺陷，并显式跳过 7 个设计性不可原生构建的语法 fixtures；`package.sh --tag` 缺参防护；`lm_parfor` 线程函数改为 pthread 口径的 `void* (*)(void*)`，修 ubuntu 新 GCC 下 CI 红。
+- **验收**：`cargo test` 142/0；自举固定点成立 + 21 示例；verify 21/21 双档；fastcmp 55 一致 / 7 跳过 / 0 问题；guard 九内核全在 25% 内。
+
 ## v0.8.0 · Wave-5（2026-12-19，当日第二轮）
 
 三个代码工作包（S12 / S19 / S14+S16）+ 工程闸门（S18）+ 官网站内搜索并行，Rust 程序员当日 3 名（理由：S15 `time()` 与 S3c 都必须动 `builtins.rs` / `jit.rs`，与 S12 抢同一批文件；真正文件互不重叠的只剩 S12、LSP hover、运行时语义回归三个包）。刻薄项目经理逐包在干净基线 `a4ce05d` 上复跑，五包通过；合并后总管修掉审查发现的预存在缺陷。审查原文 `dev/reviews/2026-12-19-wave5.md`，派单与收工记录 `dev/waves/2026-12-19-wave5.md`。

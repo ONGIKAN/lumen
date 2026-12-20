@@ -272,6 +272,15 @@ pub const BUILTINS: &[BuiltinSig] = &[
         doc: "取字符串 [lo, hi) 区间子串（下标取非负并截断到长度）",
     },
     BuiltinSig {
+        name: "time_ms",
+        min_args: 0,
+        max_args: 0,
+        params: &[],
+        ret: BuiltinTy::Int,
+        c_name: "lm_time_ms",
+        doc: "返回 Unix 纪元以来的墙钟毫秒数",
+    },
+    BuiltinSig {
         name: "to_string",
         min_args: 1,
         max_args: 1,

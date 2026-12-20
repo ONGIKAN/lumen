@@ -2,6 +2,38 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.9.0] - 2026-12-20（Wave-6）
+
+Wave-6：3 个 Rust 代码工作包（S15 / S3c / S21 收窄版）+ 工程闸门 + 官网 v0.9.0 并行，Rust 程序员当日 3 名（依据：真正文件互不重叠且有实质改动的包只有三个）。刻薄项目经理在干净基线 `2e4889b` 上逐包独立复跑：w6p1 / w6p2 / w6p3 / w6ui 通过，w6sys 打回一条必修 M1（`fastcmp.sh` 把 7 个按设计不可原生构建的语法 fixtures 当成真实失败），修掉 M1 后合并。派单与收工记录见 `dev/waves/2026-12-20.md`，审查原文见 `dev/reviews/2026-12-20-wave6.md`。
+
+### 新增
+
+- **墙钟内建 `time_ms()`**：返回 Unix 纪元毫秒（Linux `clock_gettime(CLOCK_REALTIME)`，Windows `GetSystemTimeAsFileTime`）；进 `builtins.rs` 单一来源表、解释档、C 后端 `rt.rs`（经 `sync_rt.py` 同步到 `selfhost/rt.c`）与 `selfhost/codegen_part.lm` 的内建映射，默认 C、`--legacy`、自举编译器三条路径一致。
+- **解释档时钟源**：纯解释档（`run_capture` / `lumen run` 的解释路径）现在支持 `extern fn clock(): int64`（进程 CPU tick），`std/time` 的 `now_sec` / `ms_since` / `elapsed_str` 在解释档可跑，不再被明确拒绝。
+- **`std/time` 墙钟 API**：`wall_now()` / `wall_ms_since(t0)` / `wall_elapsed_str(t0)`（`S.MMMs` 格式，回拨时钳 0），与 CPU 时钟 API 分列；`docs/std.md` §2.8 同步，`sleep`、日期/星期/时区格式化仍不做。
+- **闭包 JIT 阶段三**：`build()` 改为单次深克隆 `Program`，消除「副本的副本」导致的裸地址错配；闭包体内可再次调用同外层作用域提升出的闭包（A→B、A→B→C 链、循环体内创建后调用），新增 `CapTy::EnvPtr` 句柄捕获，仍走直接 `FuncRef`、不引入 `call_indirect`；只声明不调用的闭包不再生成合成入口。容器捕获、闭包进容器、跨函数传递、句柄整体重绑仍安全退回解释。回归 `lumen/tests/jit_closure3.rs`（9 形状三档逐字节一致）。
+- **LSP hover 语义补齐**：`. ` 前的后缀链逐段求类型——`f().x`（用户函数返回结构体）、`arr[i].x`、`map[k].x`、`arr[i].x.y` 多段；无注解局部可从结构体 / 数组 / 映射字面量与函数返回、索引结果推断；作用域改为按位置分层的块级精确查找，同名遮蔽命中内层、出块回退外层，闭包形参可遮蔽。拿不到仍是「未知类型」，不臆测。回归 `lumen/tests/lsp_hover_scope.rs`（11 用例 / 14 断言）。
+- **官网与 README v0.9.0**：新增 `#v090` 版本区块（五张卡片）、版本标记全站同步、README 补「CPU 时钟 vs 墙钟」示例。
+
+### 修复
+
+- **`bench/fastcmp.sh` 两处闸门缺陷**：缺 debug 二进制此前被 `|| continue` 吞掉、可输出「一致 0 个；问题:无」并 exit 0；对拍问题记入 `bad` 但恒 exit 0。现在缺产物与非零问题均非零退出；同时对 `grammar-tests/valid/` 中 7 个按设计不可原生构建的纯语法/类型 fixtures 显式跳过并打印原因（跳过不是失败）。
+- **`lm_parfor` 线程函数签名与新 GCC 兼容**：`selfhost/rt.c`（真源 `rt.rs`）的线程启动例程参数由 `void (*)(void*)` 改为 `void* (*)(void*)`，`codegen` 生成的 `lm_pf_*` 同步改为返回 `void*`（`return NULL;`）；修复 ubuntu 新 GCC 下把不兼容函数指针当错误、导致 CI `barr_three_modes_agree` 红的问题。
+- **`scripts/package.sh`**：`--tag` 位于末位时不再因 `set -u` 未绑定变量报错，缺参统一 exit 2。
+
+### 工程
+
+- **CI**：Linux job 补 `bench/fastcmp.sh` 对拍步骤（原先只在本地验收脚本里跑）；`bench/AB-PLAN.md` 记录干净基线树 vs 合并树的交替采样方案与 `--update` 触发条件。
+- **护栏**：合并后单轮 `./bench/guard.sh` 九内核全部在 25% 容差内（fib 3.719 / loop 59.467 / sieve 5.495 / arr 7.875 / float 10.749 / map 2.606 / sort 6.881 / struct 4.446 / matmul 7.342 ms），无回退；A/B 重录决定另记系统优化报告。
+
+### 验收（本次实跑）
+
+- `cargo build --release --offline` 通过；`cargo test --offline` **142 passed / 0 failed**（34 个测试目标）。
+- `./selfhost/bootstrap.sh`：固定点成立（C1 == C2），21 个示例输出与黄金值一致。
+- `FAST=1 ./verify.sh`：解释档 21/21、编译档 21/21。
+- `./bench/fastcmp.sh`：一致 55 个、跳过 7 个（设计性不可构建）、问题 0，exit 0。
+- `./bench/guard.sh`：九内核全部通过（数字见上）。
+
 ## [0.8.0] - 2026-12-19（Wave-5，当日第二轮）
 
 Wave-5：3 个代码工作包（S12 / S19 / S14+S16）+ 工程闸门（S18）+ 官网站内搜索并行开发，刻薄项目经理在干净基线 `a4ce05d` 上逐包独立复跑（五包全部通过，其中 w5p3 附带一条预存在缺陷的复现证据），总管合并后自己修掉该缺陷并补回归。派单与收工记录见 `dev/waves/2026-12-19-wave5.md`，审查原文见 `dev/reviews/2026-12-19-wave5.md`。

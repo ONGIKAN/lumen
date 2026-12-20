@@ -1,18 +1,20 @@
--- std/time.lm —— 单调计时最小工具（标准库第三批）
+-- std/time.lm —— 计时最小工具（标准库第三批）
 -- 边界（务必阅读）：
--- 1. 唯一时间源是 libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 CLOCKS_PER_SEC 计），
---    不是墙钟时间；在 Linux glibc 上 CLOCKS_PER_SEC = 1,000,000。tick 受调度 / CPU 占用影响，
---    不适合做墙钟截止时间。
--- 2. 纯解释档（run_capture）运行时还没有时钟源，extern `clock` 在该档会被明确拒绝；
---    本模块在 JIT / C 原生后端可运行。该运行时缺口已记入 docs/std.md §2.8。
--- 3. 本模块不提供：sleep、本地日期 / 星期 / 时区格式化、墙钟时间——运行时没有对应能力，不硬造。
--- 4. 毫秒换算沿用仓库 bench 口径：毫秒 = (t1 - t0) / 1000；tick 差为负（回绕 / 异常）时钳为 0，
---    不做负溢出。
+-- 1. 本模块有两类时间源，语义不同，不要混用：
+--    - CPU 时钟：libc `clock()`（extern FFI），返回进程 CPU 时钟 tick（按 CLOCKS_PER_SEC 计，
+--      Linux glibc 上 = 1,000,000），不是墙钟；受调度 / CPU 占用影响，不适合做墙钟截止时间。
+--    - 墙钟：内建 `time_ms()`，返回 Unix 纪元以来的毫秒（CLOCK_REALTIME），表示墙上时间，
+--      可被用户调表或 NTP 回拨；两次调用之间不保证单调不减。
+-- 2. 纯解释档（run_capture）现已接入时钟源：extern `clock` 与内建 `time_ms` 在该档均可调用；
+--    JIT / C 原生后端走真实 libc / 运行时，三档口径一致。
+-- 3. 本模块仍不提供：sleep、本地日期 / 星期 / 时区格式化——运行时没有对应能力，不硬造。
+-- 4. CPU tick 的毫秒换算沿用仓库 bench 口径：毫秒 = (t1 - t0) / 1000；tick 差为负（回绕 / 异常）
+--    时钳为 0，不做负溢出。
 
 extern fn clock(): int64
 
 module time
-  -- 当前时钟读数（tick，非墙钟秒）。调用方把它作为 t0 传给 ms_since / elapsed_str。
+  -- 当前 CPU 时钟读数（tick，非墙钟秒）。调用方把它作为 t0 传给 ms_since / elapsed_str。
   export function now_sec(): int
     return clock()
   end
@@ -30,6 +32,35 @@ module time
   -- 全程整数运算，不依赖浮点格式化；例：0ms → "0.000s"，5ms → "0.005s"，1234ms → "1.234s"。
   export function elapsed_str(t0: int): string
     local ms = ms_since(t0);
+    local sec = ms / 1000;
+    local rem = ms % 1000;
+    local pad = "";
+    if rem < 10 then
+      pad = "00"
+    elseif rem < 100 then
+      pad = "0"
+    end;
+    return to_string(sec) .. "." .. pad .. to_string(rem) .. "s"
+  end
+
+  -- 墙钟当前读数：Unix 纪元以来的毫秒（与 CPU 时钟无关）。作为 t0 传给下面两个墙钟函数。
+  export function wall_now(): int
+    return time_ms()
+  end
+
+  -- 距 t0 的墙钟毫秒数；当前读数早于 t0（调表回拨）时返回 0，不产生负值。
+  export function wall_ms_since(t0: int): int
+    local diff = time_ms() - t0;
+    if diff < 0 then
+      return 0
+    end;
+    return diff
+  end
+
+  -- 距 t0 的墙钟耗时，格式与 elapsed_str 一致：`S.MMMs`（秒整数部分 + 三位毫秒小数 + 后缀 `s`）。
+  -- 全程整数运算补零，不依赖浮点格式化。
+  export function wall_elapsed_str(t0: int): string
+    local ms = wall_ms_since(t0);
     local sec = ms / 1000;
     local rem = ms % 1000;
     local pad = "";
