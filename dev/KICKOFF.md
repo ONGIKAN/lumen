@@ -43,5 +43,6 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 3 | v0.6.0 | `bool[]` 三档打通、内建名单单一来源、`[deps]` 传递性、`std/` 第三批（fs/time）、零捕获闭包进 JIT、多段编译 extern 去重、验收接入护栏 | 已合并并推送 |
 | Wave 4 | v0.7.0 | 非致命文件内建（`read_file_ok`/`write_file_ok`/`file_exists`）+ `std/fs` 真返回失败、LSP 增量同步（UTF-16）、闭包 JIT 标量捕获进机器码、护栏 5 子轮×3 次稳健口径、官网交互收口 | 已合并并推送 |
 | Wave 5 | v0.8.0 | 内建名单真单源（`BuiltinSig.c_name`，codegen/jit 手抄表删除）、LSP `hover`、结构体数组 8 形状回归、`--legacy` 结构体数组 SIGSEGV 修复、三档错误文案统一、`package.sh` 五类闸门、官网站内搜索 | 已合并并推送 |
+| Wave 6 | v0.9.0 | 墙钟 `time_ms()` + 解释档 `clock` 时钟源 + `std/time.wall_*`、闭包 JIT 阶段三（单次克隆 + EnvPtr 嵌套句柄 + 死入口剔除）、LSP hover 后缀链与分层作用域、fastcmp 闸门修复与 7 个语法 fixture 跳过、CI 补 fastcmp、`lm_parfor` 新 GCC 兼容 | 已合并并推送 |
 
-排队区见 `dev/BACKLOG.md`。下一轮首选 **S15**「`std/time.lm` 墙钟 + 解释档时钟源」（`builtins.rs` 已是唯一真源，加内建只改一张表），其次 **S13b**「安静机器 A/B 后决定是否重录 baseline」与 **S3c**「闭包 JIT 嵌套句柄调用 / 死入口剔除 / env 回收」。S12 / S14 / S16 / S18（主体）/ S19 / S20 已完成，别再重提。
+排队区见 `dev/BACKLOG.md`。下一轮首选 **S20b2**「push 后确认 CI 上新 GCC 的 `barr_three_modes_agree` 转绿」（本机 gcc 11 复现不了新版硬错误），其次 **S13b**「安静机器 A/B 后决定是否重录 baseline（方案见 `bench/AB-PLAN.md`）」与 **S3c2**「闭包 env 缓冲回收 + `lm_fnobj` 跨边界封送」。S15 / S3c（主体）/ S21（收窄）/ S16 / S19 / S20 已完成，别再重提。
