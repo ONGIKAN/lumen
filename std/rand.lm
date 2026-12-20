@@ -1,0 +1,61 @@
+-- std/rand.lm —— 确定性伪随机数（标准库 P3 服务包）
+-- 边界（务必阅读）：
+-- 1. 算法：64 位内状态的 32 取模 LCG（Numerical Recipes 常数：A=1664525, C=1013904223,
+--    M=2^32）。确定性：同一种子产生同一序列，跨 build / 跨运行一致。
+-- 2. 【替代说明】契约原列 xorshift64* / splitmix64；但本语言词法 / 语法层没有位运算
+--    （无 XOR / AND / OR / 移位，见 lexer / parser 符号集），纯算术无法实现异或与移位，
+--    故降级为仅用乘加取模的 LCG。统计质量（低阶位周期性）弱于 xorshift，不用于密码学场景。
+-- 3. 语言值语义限制：结构体标量字段修改不回写调用方。rd_next 返回推进后的新 Rng，
+--    调用方必须接回：`r = rd_next(r)`。取值函数（below / range / float / pick）读当前状态，
+--    不推进；要取序列值时每步先接回 rd_next。
+-- 4. 种子为 0 时状态回退到 1（避免 LCG 锁死在 0）；负种子先对 M 取模归一到非负。
+
+module rand
+  -- 结构体字段顺序即 ABI：state 为当前 LCG 状态（[1, M-1]）。
+  type Rng = struct state: int end
+
+  -- 由种子构造 Rng；种子 0 → 状态 1；负种子对 M 取模。
+  export function rd_seed(seed: int): Rng
+    local s = seed % 4294967296;
+    if s < 0 then
+      s = s + 4294967296
+    end;
+    if s == 0 then
+      s = 1
+    end;
+    return Rng { state = s }
+  end
+
+  -- 推进一格状态，返回新 Rng（调用方接回）。
+  export function rd_next(r: Rng): Rng
+    local s = (1664525 * r.state + 1013904223) % 4294967296;
+    return Rng { state = s }
+  end
+
+  -- 取 [0, n) 整数；n <= 0 返回 0。读当前状态，不推进。
+  export function rd_below(r: Rng, n: int): int
+    if n <= 0 then
+      return 0
+    end;
+    return r.state % n
+  end
+
+  -- 取闭区间 [lo, hi] 整数；hi < lo 时返回 lo。
+  export function rd_range(r: Rng, lo: int, hi: int): int
+    if hi < lo then
+      return lo
+    end;
+    return lo + rd_below(r, hi - lo + 1)
+  end
+
+  -- 取 [0,1) 浮点；读当前状态，不推进。
+  export function rd_float(r: Rng): float
+    local denom: float = 4294967296.0;
+    return r.state / denom
+  end
+
+  -- 从 [0, n) 中挑一个下标（rd_below 的别名，便于集合抽样语义）。
+  export function rd_pick(r: Rng, n: int): int
+    return rd_below(r, n)
+  end
+end

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Lumen Consoled</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1626;
+    --line: #1b2740;
+    --text: #e2e8f0;
+    --muted: #8fa0b8;
+    --accent: #8b5cf6;
+    --accent2: #22d3ee;
+    --ok: #34d399;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background:
+      radial-gradient(1200px 600px at 80% -10%, #17203a 0%, transparent 60%),
+      radial-gradient(900px 500px at 0% 110%, #1a1430 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    min-height: 100vh; padding: 32px 24px 48px;
+  }
+  header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: .18em; font-weight: 700; }
+  .tag { color: var(--accent2); font-size: 12px; letter-spacing: .08em; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+         display: inline-block; margin-right: 6px; box-shadow: 0 0 12px var(--ok); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: linear-gradient(180deg, #101a2c 0%, #0b1322 100%);
+          border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .card h2 { margin: 0 0 12px; font-size: 11px; letter-spacing: .22em; color: var(--muted);
+             font-weight: 600; text-transform: uppercase; }
+  .big { font-size: 34px; font-weight: 700; letter-spacing: .02em; }
+  .unit { font-size: 14px; color: var(--muted); margin-left: 6px; }
+  .kv { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed #16213a; }
+  .kv:last-child { border-bottom: 0; }
+  .kv span:first-child { color: var(--muted); }
+  .bar { height: 10px; border-radius: 6px; background: #0a1120; border: 1px solid var(--line); overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2)); width: 0%; transition: width .4s ease; }
+  canvas { width: 100%; height: 120px; display: block; }
+  pre { margin: 0; color: var(--muted); font-size: 12px; max-height: 180px; overflow: auto; }
+  .foot { margin-top: 28px; color: #55647c; font-size: 12px; display: flex; justify-content: space-between; }
+  .pill { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>LUMEN CONSOLED</h1>
+  <div class="tag"><span class="dot"></span><span id="ver">connecting…</span></div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>CPU</h2>
+    <div class="big"><span id="cpu">–</span><span class="unit">%</span></div>
+    <canvas id="spark" width="600" height="120"></canvas>
+  </div>
+  <div class="card">
+    <h2>Memory</h2>
+    <div class="big"><span id="mem">–</span><span class="unit">%</span></div>
+    <div class="bar" style="margin-top:14px"><i id="membar"></i></div>
+    <div class="kv" style="margin-top:14px"><span>uptime</span><span id="uptime">–</span></div>
+    <div class="kv"><span>pid</span><span id="pid">–</span></div>
+  </div>
+  <div class="card">
+    <h2>Traffic</h2>
+    <div class="big"><span id="reqs">–</span><span class="unit">requests</span></div>
+    <div class="kv" style="margin-top:14px"><span>host</span><span id="host">–</span></div>
+    <div class="kv"><span>port</span><span id="port">–</span></div>
+    <div class="kv"><span>proto</span><span>HTTP/1.1 · TCP · X11</span></div>
+  </div>
+  <div class="card">
+    <h2>Log tail</h2>
+    <pre id="logs">–</pre>
+  </div>
+</div>
+
+<div class="foot">
+  <span class="pill">built-in framework · std/gui.lm + std/http.lm + std/log.lm</span>
+  <span id="ts">–</span>
+</div>
+
+<script>
+const hist = [];
+const cv = document.getElementById('spark');
+const ctx = cv.getContext('2d');
+
+function drawSpark() {
+  const w = cv.width, h = cv.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = '#16213a';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    const y = h * i / 4;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+  }
+  if (hist.length < 2) return;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, 'rgba(139,92,246,.45)');
+  grad.addColorStop(1, 'rgba(139,92,246,0)');
+  ctx.beginPath();
+  hist.forEach((v, i) => {
+    const x = w * i / (hist.length - 1);
+    const y = h - (Math.min(v, 100) / 100) * (h - 6) - 3;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  const lx = w, ly = h - (Math.min(hist[hist.length - 1], 100) / 100) * (h - 6) - 3;
+  ctx.lineTo(lx, h); ctx.lineTo(0, h); ctx.closePath();
+  ctx.fillStyle = grad; ctx.fill();
+  ctx.beginPath();
+  hist.forEach((v, i) => {
+    const x = w * i / (hist.length - 1);
+    const y = h - (Math.min(v, 100) / 100) * (h - 6) - 3;
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = '#8b5cf6'; ctx.lineWidth = 2; ctx.stroke();
+}
+
+async function tick() {
+  try {
+    const s = await (await fetch('/api/status', {cache: 'no-store'})).json();
+    document.getElementById('ver').textContent = s.name + ' ' + s.version;
+    document.getElementById('cpu').textContent = Math.round(s.cpu_permille / 10);
+    document.getElementById('mem').textContent = s.mem_pct;
+    document.getElementById('membar').style.width = s.mem_pct + '%';
+    document.getElementById('uptime').textContent = s.uptime;
+    document.getElementById('pid').textContent = s.pid;
+    document.getElementById('reqs').textContent = s.requests;
+    document.getElementById('host').textContent = s.host;
+    document.getElementById('port').textContent = s.port;
+    hist.push(s.cpu_permille / 10);
+    while (hist.length > 120) hist.shift();
+    drawSpark();
+    const logs = await (await fetch('/api/logs?n=12', {cache: 'no-store'})).json();
+    document.getElementById('logs').textContent = logs.join('\n');
+    document.getElementById('ts').textContent = new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById('ts').textContent = 'offline';
+  }
+}
+tick();
+setInterval(tick, 800);
+</script>
+</body>
+</html>

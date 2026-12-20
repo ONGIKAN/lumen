@@ -1,4 +1,4 @@
-# Lumen 标准库 `std/`（第一批 + 第二批 + 第三批）
+# Lumen 标准库 `std/`（第一批 + 第二批 + 第三批 + 第四批：框架层）
 
 > 版本基线：编译器 v0.5.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
@@ -215,6 +215,31 @@ type IntSet = struct elems: int[] end
 - **`time` 区分 CPU 时钟与墙钟**：`now_sec` / `ms_since` / `elapsed_str` 走 libc `clock()` 的 CPU tick，受调度与 CPU 占用影响，用于性能计时；`wall_now` / `wall_ms_since` / `wall_elapsed_str` 走墙钟 `time_ms()`（Unix 纪元毫秒），用于墙上时间戳。纯解释档（`run_capture`）已接入时钟源，extern `clock` 与内建 `time_ms` 在解释档、JIT、C 原生后端均可调用。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。
 - **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化。墙钟时间已由内建 `time_ms()` 与 `std/time` 的 `wall_*` 接口提供；日期 / 星期 / 时区格式化不在本轮范围。
+
+## 4.5 第四批：框架层（v0.11.0）
+
+第四批不是「更多小工具」，而是一整层**框架**：GUI、HTTP、日志、配置、调度。它们建立在编译器内置
+原语（`gui_*` / `net_*` / `sys_*`）之上，函数清单与边界在 **`docs/framework.md`** 里逐个列出，
+这里只给索引：
+
+| 模块 | 前缀 | 导出数 | 用途 |
+|---|---|---|---|
+| `std/gui.lm` | `g` | 27 | 窗口、事件解码、主题、矩形切分、柱/线/仪表/迷你趋势图 |
+| `std/widgets.lm` | `wg` | 9 | 标题栏、面板、标签、按钮、进度条、徽章、键值行、分隔线、表头 |
+| `std/net.lm` | `ne` | 11 | TCP 封装 + HTTP 客户端（`ne_client_get/post`） |
+| `std/http.lm` | `ht` | 17 | HTTP/1.1 服务端：解析、路由、序列化、静态文件 + MIME + 逃逸防护 |
+| `std/path.lm` | `pt` | 9 | 纯字符串路径运算 + 递归列文件 |
+| `std/log.lm` | `lg` | 9 | 分级日志、时间戳、尾部读取 |
+| `std/config.lm` | `cf` | 8 | `key = value` + `[section]` + 环境变量优先 |
+| `std/rand.lm` | `rd` | 6 | 确定性伪随机（32 位 LCG） |
+| `std/task.lm` | `tk` | 11 | 周期调度器 + 基于 `chan`/`shared` 的线程池 |
+| `std/app.lm` | `ap` | 7 | 应用容器：装机信息、uptime、ASCII 横幅、状态 JSON |
+
+写框架层代码时必须记住的三条（血泪）：
+
+- `substr` 是**严格越界**语义（`hi > #s` 返回空串并写错误槽），截断必须自己夹长度。
+- 错误槽是**全局且粘滞**的：读文件前先 `clear_error()`，否则上一处失败会污染判断。
+- 同一程序里 `std/fs.lm` 与 `std/string.lm` 都导出 `join`，同时 import 会重名报错——二选一。
 
 ## 5. 示例与测试
 

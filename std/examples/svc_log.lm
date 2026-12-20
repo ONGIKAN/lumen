@@ -1,0 +1,106 @@
+-- std/examples/svc_log.lm —— std/log.lm 断言式自测
+-- 覆盖：分级写入过滤、追加落盘、尾部读回、行数与最后一行内容、时间戳格式、count 计数。
+import "../log.lm"
+
+function check(name: string, cond: bool): int
+  if cond then
+    print("PASS", name);
+    return 1
+  end;
+  print("FAIL", name);
+  return 0
+end
+
+-- 行是否符合 "YYYY-MM-DD HH:MM:SS [LEVEL] tag: msg" 的时间戳外形。
+function looks_like_ts(line: string): bool
+  if #line < 20 then
+    return false
+  end;
+  -- 前 10 位日期：YYYY-MM-DD；11 位空格；12..19 时间 HH:MM:SS
+  local i = 0;
+  while i < 10 do
+    local c = char_at(line, i);
+    local date_sep = i == 4 or i == 7;
+    if not date_sep and not (c >= 48 and c <= 57) then
+      return false
+    end;
+    i = i + 1
+  end;
+  if char_at(line, 10) != 32 then
+    return false
+  end;
+  i = 11;
+  while i < 19 do
+    local c = char_at(line, i);
+    local time_sep = i == 13 or i == 16;
+    if not time_sep and not (c >= 48 and c <= 57) then
+      return false
+    end;
+    i = i + 1
+  end;
+  return find(line, " [") == 19
+end
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+  local r = 0;
+
+  local path = "/tmp/lumen_svc_log.log";
+  sys_remove(path);
+
+  -- level=1（INFO）：DEBUG 被过滤，INFO/WARN/ERROR 写出
+  local lg = lg_open(path, 1, false);
+  lg = lg_debug(lg, "svc", "debug line");
+  lg = lg_info(lg, "svc", "info line");
+  lg = lg_warn(lg, "svc", "warn line");
+  lg = lg_err(lg, "svc", "err line");
+
+  local tail = lg_read_tail(path, 10);
+  r = check("tail lines", #tail == 3);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("count", lg_count(lg) == 3);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  local last = "";
+  if #tail > 0 then
+    last = tail[#tail - 1]
+  end;
+  r = check("last line err", find(last, "[ERROR]") >= 0 and find(last, "err line") >= 0);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("timestamp format", looks_like_ts(last));
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 级别名映射
+  r = check("level debug", lg_level_name(0) == "DEBUG");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("level info", lg_level_name(1) == "INFO");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("level warn", lg_level_name(2) == "WARN");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("level error", lg_level_name(3) == "ERROR");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 更高阈值 level=3（ERROR）：debug/info/warn 全部过滤，只留 err
+  local lg2 = lg_open(path, 3, false);
+  lg2 = lg_debug(lg2, "svc", "d");
+  lg2 = lg_info(lg2, "svc", "i");
+  lg2 = lg_warn(lg2, "svc", "w");
+  lg2 = lg_err(lg2, "svc", "e");
+  r = check("high threshold count", lg_count(lg2) == 1);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- echo=true 路径仅做 exercising（stdout 不在断言范围）
+  local lg3 = lg_open(path, 0, true);
+  lg3 = lg_info(lg3, "svc", "echo line");
+  r = check("echo count", lg_count(lg3) == 1);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 不存在文件：读回空数组
+  local none = lg_read_tail("/tmp/lumen_svc_log_missing_xyz.log", 5);
+  r = check("missing file empty", #none == 0);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  print("PASS=" .. to_string(pass) .. " FAIL=" .. to_string(fail));
+  return fail
+end

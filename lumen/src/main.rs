@@ -494,6 +494,8 @@ fn build(
 
     // 运行时：胖头 + 瘦 .o
     let split = lumen::rt::split_rt();
+    // 运行时内容的哈希：进入模块 .o 缓存键（头里的 static inline 内建是编进各模块 .o 的）
+    let rt_hash = lumen::manifest::content_hash(&format!("{}\n##BODY##\n{}", split.header, split.body));
     let hdr = dir.join("lm_rt.h");
     let rtc = dir.join("rt.c");
     let rto = dir.join("rt.o");
@@ -637,6 +639,7 @@ fn build(
                             && e.obj == obj_name
                             && e.cargs == cargs_s
                             && cache.cc == cc
+                            && cache.rt_hash == rt_hash
                     }
                     None => false,
                 };
@@ -670,6 +673,7 @@ fn build(
             cfiles.push(cfile);
         }
         cache.cc = cc.clone();
+        cache.rt_hash = rt_hash.clone();
         cache.modules = rebuilt;
         if let Err(e) = lumen::manifest::save(&manifest_path, &cache) {
             eprintln!("{}", e);

@@ -1,0 +1,118 @@
+-- apps/widget-gallery/main.lm —— P1 组件演示画廊
+-- 运行方式（无头）：
+--   Xvfb :101 -screen 0 1280x800x24 &
+--   DISPLAY=:101 ../../lumen/target/release/lumen build main.lm -o gallery_app
+--   DISPLAY=:101 ./gallery_app &
+-- 事件约定：收到 expose(5)/configure(6) 重绘；收到 kind=7（WM 关窗）、
+-- gui_should_close 置位或 Esc（keycode 9）时退出。
+
+import "../../std/gui.lm"
+import "../../std/widgets.lm"
+
+-- 绘制一帧整体界面；主题由调用方传入。
+function draw_frame(win: int, th: UiTheme)
+  local w = gwidth(win);
+  local h = gheight(win);
+  gclear(win, th.bg);
+
+  -- 顶部标题栏
+  local bar = UiRect { x = 0, y = 0, w = w, h = 36 };
+  wg_titlebar(win, bar, "Lumen Widget Gallery", "P1 demo", th);
+
+  -- 内容区：左右两组面板
+  local content = UiRect { x = 12, y = 48, w = w - 24, h = h - 60 };
+  local left = gsplit_row(content, 2, 12, 0);
+  local right = gsplit_row(content, 2, 12, 1);
+
+  -- 左面板：控件区
+  wg_panel(win, left, "Controls", th);
+  local li = UiRect { x = left.x + 12, y = left.y + 30, w = left.w - 24, h = left.h - 42 };
+
+  -- 按钮行（三枚）
+  local btnrow = UiRect { x = li.x, y = li.y, w = li.w, h = 34 };
+  local b1 = gsplit_row(btnrow, 3, 10, 0);
+  local b2 = gsplit_row(btnrow, 3, 10, 1);
+  local b3 = gsplit_row(btnrow, 3, 10, 2);
+  wg_button(win, b1, "Primary", true, th);
+  wg_button(win, b2, "Ghost", false, th);
+  wg_button(win, b3, "Close", false, th);
+
+  -- 进度条两枚
+  local p1 = UiRect { x = li.x, y = li.y + 46, w = li.w, h = 26 };
+  local p2 = UiRect { x = li.x, y = li.y + 82, w = li.w, h = 26 };
+  wg_progress(win, p1, "Engine load", 64, 100, th);
+  wg_progress(win, p2, "Battery", 82, 100, th);
+
+  -- 徽章行
+  local badge_y = li.y + 118;
+  local bx = li.x;
+  local w1 = wg_badge(win, bx, badge_y, "OK", th.ok, 0xFFFFFF);
+  bx = bx + w1 + 8;
+  local w2 = wg_badge(win, bx, badge_y, "WARN", th.warn, 0x1E293B);
+  bx = bx + w2 + 8;
+  wg_badge(win, bx, badge_y, "NEW", th.accent, 0xFFFFFF);
+
+  -- 键值行
+  local kv1 = UiRect { x = li.x, y = li.y + 150, w = li.w, h = 20 };
+  local kv2 = UiRect { x = li.x, y = li.y + 172, w = li.w, h = 20 };
+  local kv3 = UiRect { x = li.x, y = li.y + 194, w = li.w, h = 20 };
+  wg_kv(win, kv1, "Mode", "FSAE", th);
+  wg_kv(win, kv2, "Team", "Huauto", th);
+  wg_kv(win, kv3, "Status", "Running", th);
+
+  -- 表头示例
+  local head = UiRect { x = li.x, y = li.y + 224, w = li.w, h = 24 };
+  wg_table_head(win, head, ["Name", "Role", "No."], th);
+
+  -- 右面板：图表区
+  wg_panel(win, right, "Charts", th);
+  local ri = UiRect { x = right.x + 12, y = right.y + 30, w = right.w - 24, h = right.h - 42 };
+  local third = ri.h / 3;
+  local bar_r = UiRect { x = ri.x, y = ri.y, w = ri.w, h = third };
+  local ser_r = UiRect { x = ri.x, y = ri.y + third + 8, w = ri.w, h = third };
+  local spa_r = UiRect { x = ri.x, y = ri.y + 2 * third + 16, w = ri.w, h = third };
+
+  gbars(win, bar_r, [35, 70, 48, 90, 62, 28], 100, th.accent);
+  gseries(win, ser_r, [12, 30, 22, 45, 38, 60, 52, 74], 100, th.accent2);
+  gspark(win, spa_r, [5, 9, 7, 12, 10, 14, 11, 16], 20, th.ok);
+
+  gpresent(win)
+end
+
+function main(): int
+  local th = gtheme_dark();
+  local win = gopen(1000, 680, "Lumen Widget Gallery");
+  if win < 0 then
+    print("open failed: " .. last_error());
+    return 1
+  end;
+
+  draw_frame(win, th);
+
+  local running = true;
+  while running do
+    local ev = gpoll(win);
+    if ev.kind == 7 then
+      running = false
+    elseif ev.kind == 1 or ev.kind == 2 or ev.kind == 3 then
+      -- 带 key 的事件：键盘 kind=1（key=keycode）、鼠标按下/松开 kind=2/3（key=按钮号）。
+      -- Esc=X11 keycode 9；顺手对 2/3 也判一次，兼容历史上运行时的口径偏差。
+      if ev.key == 9 then
+        running = false
+      end
+    elseif ev.kind == 5 or ev.kind == 6 then
+      -- 曝光 / 尺寸变化：重绘一帧
+      draw_frame(win, th)
+    end;
+    if gclosed(win) then
+      running = false
+    end;
+    -- 无事件时让出 CPU，避免空转烧满核
+    if ev.kind == 0 then
+      sys_sleep_ms(16)
+    end
+  end;
+
+  gclose(win);
+  return 0
+end

@@ -1,0 +1,140 @@
+-- std/examples/http_parse_test.lm —— std/http.lm 离线解析自测（不联网）
+-- 覆盖：正常请求 / 缺 Host / 畸形请求行 / CL 超限 / 超长头部 / body 含 CRLF /
+--       路由匹配 / MIME / 序列化 / 静态文件防逃逸。打印 PASS/FAIL 计数。
+import "../http.lm"
+import "../fs.lm"
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+
+  -- 1. 正常 GET：路径、query、头字段、query 参数解析
+  local r1 = "GET /health?x=1&y=2 HTTP/1.1\r\nHost: 127.0.0.1:18400\r\nAccept: */*\r\n\r\n";
+  local q1 = ht_parse(r1, "127.0.0.1:12345");
+  if q1.method == "GET" and q1.path == "/health" and q1.query == "x=1&y=2" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 1 method/path/query: " .. q1.method .. " " .. q1.path .. " " .. q1.query)
+  end;
+  if ht_get_header(q1, "Host") == "127.0.0.1:18400" and ht_get_header(q1, "ACCEPT") == "*/*" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 1 header case-insensitive")
+  end;
+  if ht_query_param(q1, "x") == "1" and ht_query_param(q1, "y") == "2" and ht_query_param(q1, "z") == "" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 1 query param")
+  end;
+
+  -- 2. 缺 Host → 400
+  local r2 = "GET /health HTTP/1.1\r\n\r\n";
+  local q2 = ht_parse(r2, "127.0.0.1:12345");
+  if q2.method == "" and ht_get_header(q2, "Lumen-Reject") == "400" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 2 missing host: " .. ht_get_header(q2, "Lumen-Reject"))
+  end;
+
+  -- 3. 畸形请求行（字段数不对）→ 400
+  local r3 = "GARBAGE LINE WITHOUT PROTOCOL TOKEN\r\nHost: x\r\n\r\n";
+  local q3 = ht_parse(r3, "127.0.0.1:12345");
+  if q3.method == "" and ht_get_header(q3, "Lumen-Reject") == "400" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 3 malformed line")
+  end;
+
+  -- 4. Content-Length 超内部上限 → 413
+  local r4 = "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999\r\n\r\n";
+  local q4 = ht_parse(r4, "127.0.0.1:12345");
+  if q4.method == "" and ht_get_header(q4, "Lumen-Reject") == "413" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 4 too large CL: " .. ht_get_header(q4, "Lumen-Reject"))
+  end;
+
+  -- 5. 头部块超过 8KB → 431
+  local pad = "";
+  local k = 0;
+  while k < 9000 do
+    pad = pad .. "a";
+    k = k + 1
+  end;
+  local r5 = "GET / HTTP/1.1\r\nHost: x\r\nX-Pad: " .. pad .. "\r\n\r\n";
+  local q5 = ht_parse(r5, "127.0.0.1:12345");
+  if q5.method == "" and ht_get_header(q5, "Lumen-Reject") == "431" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 5 oversized header: " .. ht_get_header(q5, "Lumen-Reject"))
+  end;
+
+  -- 6. body 含 \r\n 按字节保留
+  local r6 = "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\na\r\nb";
+  local q6 = ht_parse(r6, "127.0.0.1:12345");
+  if q6.body == "a\r\nb" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 6 body CRLF: [" .. q6.body .. "]")
+  end;
+
+  -- 7. 路由精确匹配：方法 / 路径都必须相等
+  local rt = ht_route_new();
+  rt = ht_route_add(rt, "GET", "/a", 10);
+  rt = ht_route_add(rt, "POST", "/b", 20);
+  if ht_route_find(rt, "GET", "/a") == 10 and ht_route_find(rt, "POST", "/b") == 20 and ht_route_find(rt, "GET", "/b") == -1 and ht_route_find(rt, "POST", "/a") == -1 then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 7 router match")
+  end;
+
+  -- 8. MIME 扩展名
+  if ht_mime("index.html") == "text/html; charset=utf-8" and ht_mime("logo.PNG") == "image/png" and ht_mime("x.bin") == "application/octet-stream" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 8 mime: " .. ht_mime("index.html") .. " / " .. ht_mime("logo.PNG") .. " / " .. ht_mime("x.bin"))
+  end;
+
+  -- 9. 序列化：状态行 + Content-Length + Connection: close
+  local s9 = ht_serialize(ht_res_json(200, "{\"a\":1}"));
+  if find(s9, "HTTP/1.1 200 OK") == 0 and find(s9, "Content-Length: 7") >= 0 and find(s9, "Connection: close") >= 0 then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 9 serialize:\n" .. s9)
+  end;
+
+  -- 10. reason 短语
+  if ht_reason(404) == "Not Found" and ht_reason(413) == "Payload Too Large" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 10 reason")
+  end;
+
+  -- 11. 静态文件：防逃逸 403、缺失 404、根路径 index.html 200
+  local root = "/tmp/lumen_http_static_test";
+  sys_mkdir(root, 1);
+  write(root .. "/index.html", "<h1>static index</h1>");
+  local e1 = ht_static(root, "../etc/passwd");
+  local e2 = ht_static(root, "missing.html");
+  local e3 = ht_static(root, "/");
+  if e1.status == 403 and e2.status == 404 and e3.status == 200 and e3.body == "<h1>static index</h1>" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 11 static: " .. to_string(e1.status) .. " " .. to_string(e2.status) .. " " .. to_string(e3.status))
+  end;
+
+  -- 12. ht_res_file：缺失 404，存在 200 且带 MIME
+  local f1 = ht_res_file(root .. "/missing.html");
+  local f2 = ht_res_file(root .. "/index.html");
+  if f1.status == 404 and f2.status == 200 and f2.ctype == "text/html; charset=utf-8" then
+    pass = pass + 1
+  else
+    fail = fail + 1; print("FAIL 12 res_file: " .. to_string(f1.status) .. " " .. to_string(f2.status) .. " " .. f2.ctype)
+  end;
+
+  print("http_parse_test: pass=" .. to_string(pass) .. " fail=" .. to_string(fail));
+  if fail > 0 then
+    return 1
+  end;
+  return 0
+end

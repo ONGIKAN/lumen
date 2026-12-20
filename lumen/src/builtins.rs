@@ -56,6 +56,15 @@ pub struct BuiltinSig {
 /// `tests/builtins_table.rs` 的一致性测试会拦住「只加表不实现」或「实现了没进表」。
 pub const BUILTINS: &[BuiltinSig] = &[
     BuiltinSig {
+        name: "append_file_ok",
+        min_args: 2,
+        max_args: 2,
+        params: &[BuiltinTy::Str, BuiltinTy::Str],
+        ret: BuiltinTy::Bool,
+        c_name: "lm_append_file_ok",
+        doc: "向文件末尾追加内容；成功 true，失败 false 并写错误槽",
+    },
+    BuiltinSig {
         name: "char_at",
         min_args: 2,
         max_args: 2,

@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-pub const MANIFEST_VERSION: u64 = 1;
+pub const MANIFEST_VERSION: u64 = 2;
 
 #[derive(Debug, Clone, Default)]
 pub struct ModuleEntry {
@@ -22,6 +22,10 @@ pub struct ModuleEntry {
 #[derive(Debug, Clone, Default)]
 pub struct Manifest {
     pub cc: String,
+    /// 运行时头（lm_rt.h）的内容哈希。`gui_*` 这类 `static inline` 内建是直接编进
+    /// 每个模块 .o 的，运行时一改、头一变，所有模块 .o 都必须失效——否则「改了运行时
+    /// 却没生效」这种最阴的 bug 就会藏在增量缓存里（v0.11.0 真的踩到了）。
+    pub rt_hash: String,
     pub modules: Vec<ModuleEntry>,
 }
 
@@ -58,9 +62,10 @@ fn json_str(s: &str) -> String {
 pub fn save(path: &Path, m: &Manifest) -> Result<(), String> {
     let mut s = String::new();
     s.push_str(&format!(
-        "{{\"version\":{},\"cc\":{},\"modules\":[",
+        "{{\"version\":{},\"cc\":{},\"rt\":{},\"modules\":[",
         MANIFEST_VERSION,
-        json_str(&m.cc)
+        json_str(&m.cc),
+        json_str(&m.rt_hash)
     ));
     for (i, e) in m.modules.iter().enumerate() {
         if i > 0 {
@@ -238,6 +243,10 @@ pub fn load(path: &Path) -> Option<Manifest> {
         Some(J::Str(s)) => s.clone(),
         _ => String::new(),
     };
+    let rt_hash = match get(&o, "rt") {
+        Some(J::Str(s)) => s.clone(),
+        _ => String::new(),
+    };
 
     let mut modules = Vec::new();
     if let Some(J::Arr(arr)) = get(&o, "modules") {
@@ -262,5 +271,5 @@ pub fn load(path: &Path) -> Option<Manifest> {
             modules.push(ModuleEntry { file, hash, obj, cargs });
         }
     }
-    Some(Manifest { cc, modules })
+    Some(Manifest { cc, rt_hash, modules })
 }

@@ -28,6 +28,8 @@
 | S9 | 泛型（`function map<T>` 或类型参数结构体） | 改动面最大，先出设计文档 | 排队 |
 | S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器，只能出代码 + CI matrix | 排队 |
 | M4 | CI 护栏归档产物在真实 runner 首跑确认（`guard-report-<run_id>-<sha>`） | 已确认：run 50636616523 上传 `guard-report-50636616523-44d45f4c536ec3f79edcea3f0af3adb84595a222`（1264 B） | 已完成 |
+| M5 | 跨模块结构体的「未初始化类型化局部变量」（`local r: Res;`）codegen 引用未跨单元导出的 `lm_fld_` 表，链接期报符号缺失 | Wave-8 由调用侧以占位初值绕过（`local r = ht_res_text(...)`）；根因在 `zero_of(Named)` 路径，需让字段表随模块导出或改为 memset | 排队 |
+| M6 | GUI 文本仅 ASCII（X11 核心字体无 CJK） | 要中文界面得换 Xft/Pango 后端（额外 dlopen + 字体配置），本版未做，文档已声明 | 排队 |
 
 > Wave-7 落地：S17（I/O 原因码 + `std/fs` 分级文案）、S21b（hover 跨 import）、S3c2 收窄（env 统计 + IIFE 归还）。S15 / S3c（嵌套句柄 + 死入口剔除）/ S21（收窄版）已于 Wave-6 落地；S12 / S14 / S16 / S18（主体）/ S19 / S20 / `run_capture` 时钟源与墙钟 API 均已完成；S11 / S7 / S3b（阶段二）/ S13（口径主体）已于 Wave-4 落地；S1 / S2（主表部分）/ S5 / S8 已于 Wave-3 落地。
 

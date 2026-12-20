@@ -1,0 +1,106 @@
+-- std/net.lm —— 阻塞 TCP 封装与最小 HTTP/1.1 客户端
+-- 边界（务必阅读）：
+-- 1. 全部原语为阻塞调用；本语言没有线程池 / 异步模型，服务端串行 accept 连接。
+-- 2. 不实现 keep-alive：每个请求一次连接，响应头固定 Connection: close，读到对端 EOF 即结束。
+-- 3. ne_recv_all 停止条件：对端 EOF、读超时（idle_ms）、累计字节达到 max。EOF 不写错误槽；
+--    超时或收发错误写错误槽，调用方用 has_error() 区分。
+-- 4. 客户端只拼明文 HTTP/1.1 请求；不做 TLS、不解析 chunked Transfer-Encoding、不跟随重定向。
+
+module net
+
+  -- 监听 host:port；host 空串 = 0.0.0.0。失败返回 -1，原因见错误槽。
+  export function ne_listen(host: string, port: int): int
+    return net_listen(host, port)
+  end
+
+  -- 接受下一个连接，返回新 fd；失败 -1。
+  export function ne_accept(fd: int): int
+    return net_accept(fd)
+  end
+
+  -- 主动连接 host:port；返回 fd，失败 -1。
+  export function ne_connect(host: string, port: int): int
+    return net_connect(host, port)
+  end
+
+  -- 发送全部字节，返回已发送字节数；0 表示链路已断。
+  export function ne_send(fd: int, data: string): int
+    return net_send(fd, data)
+  end
+
+  -- 最多读 max 字节；EOF 返回空串（不写错误槽），出错返回空串并写错误槽。
+  export function ne_recv(fd: int, max: int): string
+    return net_recv(fd, max)
+  end
+
+  -- 读到 EOF / 超时 / 上限为止的累计读取。
+  -- idle_ms 为单次读超时（传给 net_timeout）；max 为累计字节上限（max <= 0 表示不额外限制）。
+  export function ne_recv_all(fd: int, max: int, idle_ms: int): string
+    net_timeout(fd, idle_ms);
+    local out = "";
+    local total = 0;
+    while true do
+      local chunk = net_recv(fd, 4096);
+      if chunk == "" then
+        break
+      end;
+      out = out .. chunk;
+      total = total + #chunk;
+      if max > 0 and total >= max then
+        break
+      end
+    end;
+    return out
+  end
+
+  -- 关闭 fd（重复关闭由运行时兜底）。
+  export function ne_close(fd: int)
+    net_close(fd)
+  end
+
+  -- 设置收发超时 ms；0 = 不超时。
+  export function ne_timeout(fd: int, ms: int)
+    net_timeout(fd, ms)
+  end
+
+  -- 对端地址 "ip:port"；失败返回空串。
+  export function ne_peer(fd: int): string
+    return net_peer(fd)
+  end
+
+  -- HTTP/1.1 GET 客户端：返回原始响应全文（状态行 + 头 + body）。
+  -- 连接失败 / 收发错误返回空串，原因见错误槽。
+  export function ne_client_get(host: string, port: int, path: string): string
+    local fd = net_connect(host, port);
+    if fd < 0 then
+      return ""
+    end;
+    local req = "GET " .. path .. " HTTP/1.1\r\nHost: " .. host .. "\r\nConnection: close\r\n\r\n";
+    local n = net_send(fd, req);
+    if n <= 0 then
+      net_close(fd);
+      return ""
+    end;
+    local res = ne_recv_all(fd, 1048576, 10000);
+    net_close(fd);
+    return res
+  end
+
+  -- HTTP/1.1 POST 客户端：ctype 为 Content-Type（如 application/json; charset=utf-8），
+  -- body 按字节透传；Content-Length 由本函数按 body 字节数填写。
+  export function ne_client_post(host: string, port: int, path: string, ctype: string, body: string): string
+    local fd = net_connect(host, port);
+    if fd < 0 then
+      return ""
+    end;
+    local req = "POST " .. path .. " HTTP/1.1\r\nHost: " .. host .. "\r\nContent-Type: " .. ctype .. "\r\nContent-Length: " .. to_string(#body) .. "\r\nConnection: close\r\n\r\n" .. body;
+    local n = net_send(fd, req);
+    if n <= 0 then
+      net_close(fd);
+      return ""
+    end;
+    local res = ne_recv_all(fd, 1048576, 10000);
+    net_close(fd);
+    return res
+  end
+end

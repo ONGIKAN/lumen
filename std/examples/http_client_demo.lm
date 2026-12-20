@@ -1,0 +1,24 @@
+-- std/examples/http_client_demo.lm —— ne_client_get / ne_client_post 演示
+-- 前置：先启动 apps/http-lab（默认监听 127.0.0.1:18400）。
+-- 本示例只做联调演示，不做断言；连接失败会打印错误槽原因。
+import "../net.lm"
+
+function main(): int
+  local g = ne_client_get("127.0.0.1", 18400, "/health");
+  if g == "" then
+    print("GET /health 失败（服务未启动？）: " .. last_error());
+    return 1
+  end;
+  print("=== GET /health ===");
+  print(g);
+
+  local body = "hello lumen";
+  local p = ne_client_post("127.0.0.1", 18400, "/echo", "text/plain; charset=utf-8", body);
+  if p == "" then
+    print("POST /echo 失败: " .. last_error());
+    return 1
+  end;
+  print("=== POST /echo ===");
+  print(p);
+  return 0
+end

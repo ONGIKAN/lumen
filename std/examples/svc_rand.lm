@@ -1,0 +1,92 @@
+-- std/examples/svc_rand.lm —— std/rand.lm 断言式自测
+-- 覆盖：固定种子序列、确定性（同种子同序列）、取值区间、float 范围。
+import "../rand.lm"
+
+function check(name: string, cond: bool): int
+  if cond then
+    print("PASS", name);
+    return 1
+  end;
+  print("FAIL", name);
+  return 0
+end
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+  local r = 0;
+
+  local seed = 20261220;
+  local rng = rd_seed(seed);
+
+  -- 固定种子前 8 个状态值（每步接回 rd_next）
+  local outs: int[] = [];
+  local i = 0;
+  while i < 8 do
+    rng = rd_next(rng);
+    push(outs, rng.state);
+    i = i + 1
+  end;
+
+  local line = "seq8:";
+  i = 0;
+  while i < 8 do
+    line = line .. " " .. to_string(outs[i]);
+    i = i + 1
+  end;
+  print(line);
+
+  -- 8 个值互不相同（LCG 短周期内不应重复）
+  local distinct = true;
+  i = 0;
+  while i < 8 do
+    local j = i + 1;
+    while j < 8 do
+      if outs[i] == outs[j] then
+        distinct = false
+      end;
+      j = j + 1
+    end;
+    i = i + 1
+  end;
+  r = check("distinct 8", distinct);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 全部落在 [0, 2^32)
+  local in_range = true;
+  i = 0;
+  while i < 8 do
+    if outs[i] < 0 or outs[i] >= 4294967296 then
+      in_range = false
+    end;
+    i = i + 1
+  end;
+  r = check("range 2^32", in_range);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 确定性：同种子两个 Rng，首个状态相同
+  local a = rd_seed(seed);
+  local b = rd_seed(seed);
+  a = rd_next(a);
+  b = rd_next(b);
+  r = check("deterministic", a.state == b.state);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 取值区间
+  local r2 = rd_seed(777);
+  local below = rd_below(r2, 100);
+  r = check("below range", below >= 0 and below < 100);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  local rv = rd_range(r2, 5, 8);
+  r = check("range closed", rv >= 5 and rv <= 8);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  local fv = rd_float(r2);
+  r = check("float range", fv >= 0.0 and fv < 1.0);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  local pk = rd_pick(r2, 10);
+  r = check("pick range", pk >= 0 and pk < 10);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  print("PASS=" .. to_string(pass) .. " FAIL=" .. to_string(fail));
+  return fail
+end

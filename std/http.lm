@@ -1,0 +1,512 @@
+-- std/http.lm —— HTTP/1.1 服务端：请求解析、路由、响应序列化、静态文件、MIME
+-- 边界（务必阅读）：
+-- 1. 只实现 HTTP/1.1 明文短连接：每个请求一次 TCP 连接，响应头固定 Connection: close，
+--    不实现 keep-alive、不支持管线化（pipelining）。
+-- 2. 请求解析只做 Content-Length 定长 body；不解析 chunked Transfer-Encoding、不解析
+--    multipart 表单。URL 百分号解码（%XX）不在本模块范围，query 参数按原始字节比对。
+-- 3. 拒绝口径：解析不通过时返回的 HttpReq.method 为空串；拒绝原因码写在一个伪请求头
+--    "Lumen-Reject: <code>" 里（code 为 400 / 403 / 413 / 431），调用方用 ht_get_header
+--    读出后选状态码。这是契约结构之外的内部约定，不改变 §4 的字段名与顺序。
+-- 4. 静态文件防逃逸：路径段里出现 ".." 直接判 403；不做符号链接跟踪，不解码 %2e%2e。
+-- 5. 头部块上限 8192 字节；body 内部 sanity 上限 16 MiB，超过判 413。
+
+module http
+
+  type HttpReq = struct method: string, path: string, query: string, version: string, headers: string[], body: string, peer: string end
+  type HttpRes = struct status: int, ctype: string, body: string, extra: string[] end
+  type Router = struct names: string[], ids: int[] end
+
+  -- 私有：ASCII 空白判断（空格 / tab / CR / LF）。
+  function h_is_ws(c: int): bool
+    if c == 32 or c == 9 or c == 13 or c == 10 then
+      return true
+    end;
+    return false
+  end
+
+  -- 私有：去掉首尾 ASCII 空白，中间保留。
+  function h_trim(s: string): string
+    local n = #s;
+    local lo = 0;
+    local hi = n;
+    while lo < n and h_is_ws(char_at(s, lo)) do
+      lo = lo + 1
+    end;
+    while hi > lo and h_is_ws(char_at(s, hi - 1)) do
+      hi = hi - 1
+    end;
+    return substr(s, lo, hi)
+  end
+
+  -- 私有：ASCII 转小写（用于头字段名不敏感比对）。
+  function h_lower(s: string): string
+    local out = "";
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local c = char_at(s, i);
+      if c >= 65 and c <= 90 then
+        c = c + 32
+      end;
+      out = out .. chr(c);
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 私有：按空格切请求行，连续空白跳过；空串返回空数组。
+  function h_split_spaces(s: string): string[]
+    local out: string[] = [];
+    local n = #s;
+    local i = 0;
+    while i < n do
+      while i < n and h_is_ws(char_at(s, i)) do
+        i = i + 1
+      end;
+      local start = i;
+      while i < n and not h_is_ws(char_at(s, i)) do
+        i = i + 1
+      end;
+      if start < i then
+        push(out, substr(s, start, i))
+      end
+    end;
+    return out
+  end
+
+  -- 私有：按 CRLF 切头部块；末尾换行不产生空尾行。
+  function h_split_crlf(s: string): string[]
+    local out: string[] = [];
+    local n = #s;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(s, i) == 13 and i + 1 < n and char_at(s, i + 1) == 10 then
+        push(out, substr(s, start, i));
+        start = i + 2;
+        i = i + 2
+      else
+        i = i + 1
+      end
+    end;
+    push(out, substr(s, start, n));
+    return out
+  end
+
+  -- 私有：按 "/" 切路径段，跳过 "."；空段忽略。
+  function h_split_slash(s: string): string[]
+    local out: string[] = [];
+    local n = #s;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(s, i) == 47 then
+        local seg = substr(s, start, i);
+        if seg != "." and seg != "" then
+          push(out, seg)
+        end;
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    local seg = substr(s, start, n);
+    if seg != "." and seg != "" then
+      push(out, seg)
+    end;
+    return out
+  end
+
+  -- 私有：从头部数组按不敏感名字取值；找不到返回空串。
+  function h_header_get(headers: string[], name: string): string
+    local want = h_lower(name);
+    local n = #headers;
+    local i = 0;
+    while i < n do
+      local line = headers[i];
+      local colon = find(line, ":");
+      if colon > 0 then
+        local hname = h_lower(h_trim(substr(line, 0, colon)));
+        if hname == want then
+          return h_trim(substr(line, colon + 1, #line))
+        end
+      end;
+      i = i + 1
+    end;
+    return ""
+  end
+
+  -- 私有：取 Content-Length；缺失返回 0；非法（非数字）返回 -1。
+  function h_content_length(headers: string[]): int
+    local v = h_header_get(headers, "Content-Length");
+    if v == "" then
+      return 0
+    end;
+    local n = #v;
+    local i = 0;
+    local digits = 0;
+    while i < n do
+      local c = char_at(v, i);
+      if c >= 48 and c <= 57 then
+        digits = digits + 1
+      else
+        return -1
+      end;
+      i = i + 1
+    end;
+    if digits == 0 then
+      return -1
+    end;
+    return parse_int(v)
+  end
+
+  -- 私有：构造拒绝响应（method 为空串 + 伪拒绝头）。
+  function h_reject(peer: string, code: string): HttpReq
+    local h: string[] = [];
+    push(h, "Lumen-Reject: " .. code);
+    return HttpReq { method = "", path = "", query = "", version = "", headers = h, body = "", peer = peer }
+  end
+
+  -- 状态码 reason 短语；未收录返回空串（序列化时状态行不带短语）。
+  export function ht_reason(code: int): string
+    if code == 200 then return "OK"
+    elseif code == 201 then return "Created"
+    elseif code == 204 then return "No Content"
+    elseif code == 301 then return "Moved Permanently"
+    elseif code == 302 then return "Found"
+    elseif code == 304 then return "Not Modified"
+    elseif code == 400 then return "Bad Request"
+    elseif code == 401 then return "Unauthorized"
+    elseif code == 403 then return "Forbidden"
+    elseif code == 404 then return "Not Found"
+    elseif code == 405 then return "Method Not Allowed"
+    elseif code == 409 then return "Conflict"
+    elseif code == 413 then return "Payload Too Large"
+    elseif code == 431 then return "Request Header Fields Too Large"
+    elseif code == 500 then return "Internal Server Error"
+    elseif code == 501 then return "Not Implemented"
+    end;
+    return ""
+  end
+
+  -- 构造响应：status 状态码，ctype Content-Type，body 响应体（按字节）。
+  export function ht_res(status: int, ctype: string, body: string): HttpRes
+    local e: string[] = [];
+    return HttpRes { status = status, ctype = ctype, body = body, extra = e }
+  end
+
+  -- text/plain 响应（UTF-8 声明）。
+  export function ht_res_text(status: int, body: string): HttpRes
+    return ht_res(status, "text/plain; charset=utf-8", body)
+  end
+
+  -- application/json 响应（UTF-8 声明）；body 由调用方序列化成 JSON 片段。
+  export function ht_res_json(status: int, body: string): HttpRes
+    return ht_res(status, "application/json; charset=utf-8", body)
+  end
+
+  -- 读文件并按扩展名给 Content-Type；文件缺失 / 读失败返回 404。
+  export function ht_res_file(path: string): HttpRes
+    clear_error();
+    local data = read_file_ok(path);
+    if has_error() == 1 then
+      return ht_res_text(404, "404 Not Found")
+    end;
+    return ht_res(200, ht_mime(path), data)
+  end
+
+  -- 追加一条响应头（原始行，如 "X-Request-Id: 7"）；返回更新后的响应。
+  export function ht_add_header(res: HttpRes, line: string): HttpRes
+    push(res.extra, line);
+    return res
+  end
+
+  -- 序列化为待发送字节：状态行 + 头 + 空行 + body。Connection 固定 close。
+  export function ht_serialize(res: HttpRes): string
+    local out = "HTTP/1.1 " .. to_string(res.status) .. " " .. ht_reason(res.status) .. "\r\n";
+    out = out .. "Content-Type: " .. res.ctype .. "\r\n";
+    out = out .. "Content-Length: " .. to_string(#res.body) .. "\r\n";
+    out = out .. "Connection: close\r\n";
+    local n = #res.extra;
+    local i = 0;
+    while i < n do
+      out = out .. res.extra[i] .. "\r\n";
+      i = i + 1
+    end;
+    out = out .. "\r\n" .. res.body;
+    return out
+  end
+
+  -- 序列化并发送；全部字节发出返回 true，否则 false（链路断或写不足）。
+  export function ht_send(fd: int, res: HttpRes): bool
+    local data = ht_serialize(res);
+    local n = net_send(fd, data);
+    return n == #data
+  end
+
+  -- 解析一段完整原始请求（请求行 + 头 + Content-Length body）。
+  -- 解析不通过时 method 为空串，原因码见伪头 Lumen-Reject。
+  export function ht_parse(raw: string, peer: string): HttpReq
+    if #raw == 0 then
+      return h_reject(peer, "400")
+    end;
+    local sep = find(raw, "\r\n\r\n");
+    if sep < 0 then
+      return h_reject(peer, "400")
+    end;
+    local head = substr(raw, 0, sep);
+    local body = substr(raw, sep + 4, #raw);
+    if #head > 8192 then
+      return h_reject(peer, "431")
+    end;
+    local lines = h_split_crlf(head);
+    if #lines == 0 then
+      return h_reject(peer, "400")
+    end;
+    local tokens = h_split_spaces(lines[0]);
+    if #tokens != 3 then
+      return h_reject(peer, "400")
+    end;
+    local method = tokens[0];
+    local target = tokens[1];
+    local version = tokens[2];
+    if method == "" or target == "" then
+      return h_reject(peer, "400")
+    end;
+    local ver_ok = #version >= 5 and substr(version, 0, 5) == "HTTP/";
+    if ver_ok == false then
+      return h_reject(peer, "400")
+    end;
+    local q = find(target, "?");
+    local path = "";
+    local query = "";
+    if q >= 0 then
+      path = substr(target, 0, q);
+      query = substr(target, q + 1, #target)
+    else
+      path = target
+    end;
+    local headers: string[] = [];
+    local hi = 1;
+    while hi < #lines do
+      push(headers, lines[hi]);
+      hi = hi + 1
+    end;
+    -- HTTP/1.1 要求 Host；缺失判 400。
+    if h_header_get(headers, "Host") == "" then
+      return h_reject(peer, "400")
+    end;
+    local cl = h_content_length(headers);
+    if cl < 0 then
+      return h_reject(peer, "400")
+    end;
+    if cl > 16777216 then
+      return h_reject(peer, "413")
+    end;
+    if #body < cl then
+      return h_reject(peer, "400")
+    end;
+    if #body > cl then
+      body = substr(body, 0, cl)
+    end;
+    return HttpReq { method = method, path = path, query = query, version = version, headers = headers, body = body, peer = peer }
+  end
+
+  -- 从 fd 读一个完整请求：先攒到头部块结束，再按 Content-Length 收 body。
+  -- maxbytes 为本次请求 body + 头部的累计硬上限；超限判 413。
+  export function ht_read_request(fd: int, maxbytes: int): HttpReq
+    local peer = net_peer(fd);
+    local buf = "";
+    local sep = -1;
+    while true do
+      local chunk = net_recv(fd, 4096);
+      if chunk == "" then
+        break
+      end;
+      buf = buf .. chunk;
+      sep = find(buf, "\r\n\r\n");
+      if sep >= 0 then
+        break
+      end;
+      if #buf > maxbytes then
+        break
+      end
+    end;
+    if buf == "" then
+      -- 对端直接关闭：000 为内部 EOF 标记，调用方不应回响应。
+      return h_reject(peer, "000")
+    end;
+    sep = find(buf, "\r\n\r\n");
+    local head = "";
+    local body = "";
+    if sep >= 0 then
+      head = substr(buf, 0, sep);
+      body = substr(buf, sep + 4, #buf)
+    else
+      head = buf
+    end;
+    if #head > 8192 then
+      return h_reject(peer, "431")
+    end;
+    local lines = h_split_crlf(head);
+    local headers: string[] = [];
+    local hi = 1;
+    while hi < #lines do
+      push(headers, lines[hi]);
+      hi = hi + 1
+    end;
+    local cl = h_content_length(headers);
+    if cl < 0 then
+      return h_reject(peer, "400")
+    end;
+    if cl > maxbytes then
+      return h_reject(peer, "413")
+    end;
+    while #body < cl do
+      local chunk = net_recv(fd, 4096);
+      if chunk == "" then
+        break
+      end;
+      body = body .. chunk
+    end;
+    if #body > cl then
+      body = substr(body, 0, cl)
+    end;
+    local raw = head .. "\r\n\r\n" .. body;
+    return ht_parse(raw, peer)
+  end
+
+  -- 按不敏感名字取请求头值；找不到返回空串。
+  export function ht_get_header(req: HttpReq, name: string): string
+    return h_header_get(req.headers, name)
+  end
+
+  -- 从 query（k=v&k=v）按名取值；找不到返回空串。大小写敏感比对。
+  export function ht_query_param(req: HttpReq, name: string): string
+    local q = req.query;
+    local n = #q;
+    local start = 0;
+    local i = 0;
+    while i <= n do
+      if i == n or char_at(q, i) == 38 then
+        local seg = substr(q, start, i);
+        local eq = find(seg, "=");
+        local k = "";
+        local v = "";
+        if eq < 0 then
+          k = seg
+        else
+          k = substr(seg, 0, eq);
+          v = substr(seg, eq + 1, #seg)
+        end;
+        if k == name then
+          return v
+        end;
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    return ""
+  end
+
+  -- 新建空路由表。
+  export function ht_route_new(): Router
+    local n: string[] = [];
+    local ids: int[] = [];
+    return Router { names = n, ids = ids }
+  end
+
+  -- 注册一条路由：method 如 "GET"，path 如 "/health"，id 为命中后返回的编号。
+  -- 返回更新后的路由表。
+  export function ht_route_add(rt: Router, method: string, path: string, id: int): Router
+    push(rt.names, method .. " " .. path);
+    push(rt.ids, id);
+    return rt
+  end
+
+  -- 精确匹配路由；命中返回 id，否则 -1。方法与路径都必须完全相等。
+  export function ht_route_find(rt: Router, method: string, path: string): int
+    local key = method .. " " .. path;
+    local n = #rt.names;
+    local i = 0;
+    while i < n do
+      if rt.names[i] == key then
+        return rt.ids[i]
+      end;
+      i = i + 1
+    end;
+    return -1
+  end
+
+  -- 按扩展名给 Content-Type；未知扩展名返回 application/octet-stream。
+  export function ht_mime(path: string): string
+    local n = #path;
+    local dot = -1;
+    local i = 0;
+    while i < n do
+      if char_at(path, i) == 46 then
+        dot = i
+      end;
+      i = i + 1
+    end;
+    if dot < 0 then
+      return "application/octet-stream"
+    end;
+    local ext = h_lower(substr(path, dot + 1, n));
+    if ext == "html" or ext == "htm" then return "text/html; charset=utf-8"
+    elseif ext == "css" then return "text/css; charset=utf-8"
+    elseif ext == "js" then return "application/javascript; charset=utf-8"
+    elseif ext == "json" then return "application/json; charset=utf-8"
+    elseif ext == "txt" or ext == "lm" then return "text/plain; charset=utf-8"
+    elseif ext == "md" then return "text/markdown; charset=utf-8"
+    elseif ext == "png" then return "image/png"
+    elseif ext == "jpg" or ext == "jpeg" then return "image/jpeg"
+    elseif ext == "gif" then return "image/gif"
+    elseif ext == "svg" then return "image/svg+xml"
+    elseif ext == "ico" then return "image/x-icon"
+    elseif ext == "xml" then return "application/xml; charset=utf-8"
+    elseif ext == "wasm" then return "application/wasm"
+    elseif ext == "woff" then return "font/woff"
+    elseif ext == "woff2" then return "font/woff2"
+    end;
+    return "application/octet-stream"
+  end
+
+  -- 静态文件服务：root 为静态根目录，path 为请求路径（带前导 "/"）。
+  -- "/" 或空路径 → index.html；路径段含 ".." 判 403；文件缺失判 404。
+  export function ht_static(root: string, path: string): HttpRes
+    local rel = path;
+    if rel == "" or rel == "/" then
+      rel = "index.html"
+    end;
+    while #rel > 0 and char_at(rel, 0) == 47 do
+      rel = substr(rel, 1, #rel)
+    end;
+    local segs = h_split_slash(rel);
+    local i = 0;
+    while i < #segs do
+      if segs[i] == ".." then
+        return ht_res_text(403, "403 Forbidden")
+      end;
+      i = i + 1
+    end;
+    local safe = "";
+    i = 0;
+    while i < #segs do
+      if i > 0 then
+        safe = safe .. "/"
+      end;
+      safe = safe .. segs[i];
+      i = i + 1
+    end;
+    local file = root .. "/" .. safe;
+    if file_exists(file) == false then
+      return ht_res_text(404, "404 Not Found")
+    end;
+    clear_error();
+    local data = read_file_ok(file);
+    if has_error() == 1 then
+      return ht_res_text(404, "404 Not Found")
+    end;
+    return ht_res(200, ht_mime(file), data)
+  end
+end

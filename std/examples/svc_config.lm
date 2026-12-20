@@ -1,0 +1,86 @@
+-- std/examples/svc_config.lm —— std/config.lm 断言式自测
+-- 覆盖：注释 / 空行 / section 前缀 / 重复 key 后者覆盖 / 含空格 value / 引号 value /
+--       环境变量覆盖优先级 / 类型解析 / cf_load 文件读取。
+import "../config.lm"
+
+function check(name: string, cond: bool): int
+  if cond then
+    print("PASS", name);
+    return 1
+  end;
+  print("FAIL", name);
+  return 0
+end
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+  local r = 0;
+
+  local text = "# 顶层注释\n" ..
+    "; 分号注释\n" ..
+    "\n" ..
+    "host = example.com\n" ..
+    "port = 8080\n" ..
+    "port = 9090\n" ..
+    "\n" ..
+    "[server]\n" ..
+    "name = \"Alpha Server\"\n" ..
+    "greeting = hello world\n" ..
+    "mode = production\n" ..
+    "debug = yes\n" ..
+    "features = \"a;b\"\n";
+
+  local c = cf_parse(text, "inline-test");
+
+  r = check("get host", cf_get(c, "host", "") == "example.com");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("dup key overwritten", cf_get_int(c, "port", 0) == 9090);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("section quoted", cf_get(c, "server.name", "") == "Alpha Server");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("space value", cf_get(c, "server.greeting", "") == "hello world");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("quote semicolon kept", cf_get(c, "server.features", "") == "a;b");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("bool yes", cf_get_bool(c, "server.debug", false) == true);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("bool non-bool def", cf_get_bool(c, "server.mode", false) == false);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("has key", cf_has(c, "host") == true);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("missing no has", cf_has(c, "nope") == false);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("missing int def", cf_get_int(c, "nope", 42) == 42);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("missing bool def", cf_get_bool(c, "nope", true) == true);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("keys count", #cf_keys(c) == 7);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 环境变量覆盖：env 优先；变量名 = 大写键名，. → _
+  sys_setenv("SERVER_HOST", "env-host");
+  sys_setenv("PORT", "7777");
+  r = check("env override host", cf_get_env(c, "server.host", "fb") == "env-host");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("env override port", cf_get_env(c, "port", "fb") == "7777");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- cf_load：先落盘再读回
+  local fpath = "/tmp/lumen_svc_config.ini";
+  sys_remove(fpath);
+  append_file_ok(fpath, "host = file-host\nworkers = 4\n");
+  local cf = cf_load(fpath);
+  r = check("load host", cf_get(cf, "host", "") == "file-host");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("load int", cf_get_int(cf, "workers", 0) == 4);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 读不到文件：空 Cfg，source 记错误
+  local miss = cf_load("/tmp/lumen_svc_config_missing_xyz.ini");
+  r = check("load missing empty", #cf_keys(miss) == 0);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  print("PASS=" .. to_string(pass) .. " FAIL=" .. to_string(fail));
+  return fail
+end

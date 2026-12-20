@@ -1,0 +1,110 @@
+-- std/app.lm —— 应用容器最小件：装机信息、运行时长、状态 JSON、启动横幅
+--
+-- 边界（务必阅读）：
+-- 1. 本语言没有全局变量，应用状态一律由调用方持有 AppState 并按值传递；
+--    需要跨线程写的计数请用 shared[int]，不要指望 AppState 自增会回写。
+-- 2. 本模块不做进程管理、不做信号处理、不读命令行——参数解析留给应用自己。
+-- 3. 依赖 std/json.lm（json_str / json_int / json_bool / json_obj）。
+-- 4. 时间一律用墙钟 time_ms()，受系统调表影响；单调时长请用 sys_mono_ms()。
+
+import "json.lm"
+
+module app
+  type AppState = struct name: string, version: string, root: string, port: int,
+                          log_path: string, started_ms: int end
+
+  -- 新建应用状态；started_ms 取当前墙钟毫秒。
+  export function ap_new(name: string, version: string, root: string, port: int, log_path: string): AppState
+    return AppState {
+      name = name,
+      version = version,
+      root = root,
+      port = port,
+      log_path = log_path,
+      started_ms = time_ms(),
+    }
+  end
+
+  -- 已运行毫秒数。
+  export function ap_uptime_ms(a: AppState): int
+    return time_ms() - a.started_ms
+  end
+
+  -- 毫秒 → "1h02m03s" / "2m03s" / "7s" / "412ms"。
+  export function ap_fmt_ms(ms: int): string
+    if ms < 0 then
+      return "0ms"
+    end;
+    if ms < 1000 then
+      return to_string(ms) .. "ms"
+    end;
+    local s = ms / 1000;
+    local h = s / 3600;
+    local m = (s % 3600) / 60;
+    local sec = s % 60;
+    if h > 0 then
+      return to_string(h) .. "h" .. ap_pad2(m) .. "m" .. ap_pad2(sec) .. "s"
+    end;
+    if m > 0 then
+      return to_string(m) .. "m" .. ap_pad2(sec) .. "s"
+    end;
+    return to_string(sec) .. "s"
+  end
+
+  -- 两位补零（0..99）；越界原样输出。
+  export function ap_pad2(v: int): string
+    if v < 0 or v > 99 then
+      return to_string(v)
+    end;
+    if v < 10 then
+      return "0" .. to_string(v)
+    end;
+    return to_string(v)
+  end
+
+  -- 启动横幅：纯 ASCII，便于 X11 核心字体与控制台同时显示。
+  export function ap_banner(a: AppState): string
+    local bar = "=" .. ap_repeat("=", 54) .. "=";
+    return bar .. "\n" ..
+      "  " .. a.name .. " " .. a.version .. "\n" ..
+      "  监听 127.0.0.1:" .. to_string(a.port) .. "  根目录 " .. a.root .. "\n" ..
+      "  日志 " .. a.log_path .. "\n" ..
+      bar
+  end
+
+  -- 私有：字符串重复（不依赖 std/string，避免引入 join 之类重名导出）。
+  function ap_repeat(s: string, n: int): string
+    local out = "";
+    local i = 0;
+    while i < n do
+      out = out .. s;
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 状态 JSON：字段顺序固定，便于前端与测试断言。
+  export function ap_status_json(a: AppState, host: string, cpu_permille: int, mem_pct: int, reqs: int): string
+    local pairs: string[] = [
+      "name", json_str(a.name),
+      "version", json_str(a.version),
+      "host", json_str(host),
+      "pid", json_int(sys_pid()),
+      "port", json_int(a.port),
+      "uptime_ms", json_int(ap_uptime_ms(a)),
+      "uptime", json_str(ap_fmt_ms(ap_uptime_ms(a))),
+      "cpu_permille", json_int(cpu_permille),
+      "mem_pct", json_int(mem_pct),
+      "requests", json_int(reqs),
+      "log", json_str(a.log_path),
+      "ok", json_bool(true),
+    ];
+    return json_obj(pairs)
+  end
+
+  -- 关机摘要行（写日志与 stdout 共用）。
+  export function ap_shutdown_line(a: AppState, reqs: int): string
+    return "shutdown " .. a.name .. " requests=" .. to_string(reqs) ..
+      " uptime=" .. ap_fmt_ms(ap_uptime_ms(a))
+  end
+end

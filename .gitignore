@@ -44,3 +44,10 @@ stress/data/*.out
 
 # 并行开发工作区（worktree + 补丁，不入库）
 .work/
+
+# 框架演示应用的本地产物（二进制、运行期日志、临时截图）
+apps/widget-gallery/gallery_app
+apps/*/var/
+apps/*/.tmp/
+std/examples/.tmp/
+

@@ -1347,6 +1347,31 @@ impl<'a> Interp<'a> {
                     }
                 }
             }
+            "append_file_ok" => {
+                let p = arg(&args, 0)?.as_bytes();
+                let path = String::from_utf8_lossy(&p).to_string();
+                let data = arg(&args, 1)?.as_bytes();
+                use std::io::Write;
+                match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+                    Ok(mut f) => match f.write_all(&data) {
+                        Ok(_) => {
+                            self.errbuf.clear();
+                            self.io_err_code = 0;
+                            Ok(Value::Bool(true))
+                        }
+                        Err(e) => {
+                            self.errbuf = format!("append_file 写入失败: {}: {}", path, e);
+                            self.io_err_code = 1;
+                            Ok(Value::Bool(false))
+                        }
+                    },
+                    Err(e) => {
+                        self.errbuf = format!("append_file 打开失败: {}: {}", path, e);
+                        self.io_err_code = 1;
+                        Ok(Value::Bool(false))
+                    }
+                }
+            }
             "write_file_ok" => {
                 let p = arg(&args, 0)?.as_bytes();
                 let path = String::from_utf8_lossy(&p).to_string();

@@ -89,7 +89,9 @@ fn unchanged_second_build_hits_cache() {
 
     // manifest 落盘且哈希是 16 位十六进制
     let mf = std::fs::read_to_string(manifest_path(&root)).expect("manifest.json 应存在");
-    assert!(mf.contains("\"version\":1"), "manifest 版本字段: {}", mf);
+    assert!(mf.contains("\"version\":2"), "manifest 版本字段: {}", mf);
+    // v0.11.0：运行时头哈希必须进 manifest，否则改了 static inline 内建会命中旧 .o
+    assert!(mf.contains("\"rt\":\""), "manifest 缺运行时哈希: {}", mf);
     assert!(mf.matches(|c: char| c == '"').count() >= 8, "manifest 结构异常: {}", mf);
 
     let _ = std::fs::remove_dir_all(&root);

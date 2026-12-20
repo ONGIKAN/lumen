@@ -1,0 +1,76 @@
+-- std/examples/gui_charts.lm —— 图表边界自测（需 X 显示，Xvfb :101 上运行）
+-- 覆盖数据集：全 0、单元素、元素个数超过绘图宽度、空数组、超过 maxv 与负值。
+-- 每个数据集分别走 gbars / gseries / gspark；ggauge 另测 pct 0/50/100/越界(-20/150)。
+-- 边界约定：空数组只画网格/轨道；maxv<=0 回退数组最大值；负值按 0；超 maxv 夹满格；
+-- 单元素画点；元素超宽按比例压缩。本用例只要不崩、能出图即通过。
+
+import "../gui.lm"
+import "../widgets.lm"
+
+-- 一行三列：左柱状、中折线、右迷你趋势，同一组边界数据。
+function draw_row(win: int, r: UiRect, vals: int[], th: UiTheme)
+  local b = gsplit_row(r, 3, 10, 0);
+  local s = gsplit_row(r, 3, 10, 1);
+  local p = gsplit_row(r, 3, 10, 2);
+  gbars(win, b, vals, 100, th.accent);
+  gseries(win, s, vals, 100, th.accent2);
+  gspark(win, p, vals, 100, th.ok)
+end
+
+function main(): int
+  local th = gtheme_dark();
+  local win = gopen(680, 380, "gui-charts-test");
+  if win < 0 then
+    print("open failed: " .. last_error());
+    return 1
+  end;
+
+  gclear(win, th.bg);
+
+  -- 五组边界数据，逐行绘制
+  local zero: int[] = [0, 0, 0, 0];
+  local single: int[] = [42];
+  local many: int[] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 80, 70, 60, 50, 40, 30, 20];
+  local empty: int[] = [];
+  local over: int[] = [150, -10, 80];
+
+  local top = 40;
+  local rh = 60;
+  local gap = 10;
+
+  local r1 = UiRect { x = 12, y = top, w = 656, h = rh };
+  draw_row(win, r1, zero, th);
+
+  local r2 = UiRect { x = 12, y = top + (rh + gap), w = 656, h = rh };
+  draw_row(win, r2, single, th);
+
+  local r3 = UiRect { x = 12, y = top + 2 * (rh + gap), w = 656, h = rh };
+  draw_row(win, r3, many, th);
+
+  local r4 = UiRect { x = 12, y = top + 3 * (rh + gap), w = 656, h = rh };
+  draw_row(win, r4, empty, th);
+
+  local r5 = UiRect { x = 12, y = top + 4 * (rh + gap), w = 656, h = rh };
+  draw_row(win, r5, over, th);
+
+  -- 进度条边界：0、50、100、-20（夹 0）、150（夹 100）
+  local gbar = UiRect { x = 12, y = 330, w = 656, h = 18 };
+  local g0 = gsplit_row(gbar, 5, 8, 0);
+  local g1 = gsplit_row(gbar, 5, 8, 1);
+  local g2 = gsplit_row(gbar, 5, 8, 2);
+  local g3 = gsplit_row(gbar, 5, 8, 3);
+  local g4 = gsplit_row(gbar, 5, 8, 4);
+  ggauge(win, g0, 0, th.accent);
+  ggauge(win, g1, 50, th.accent);
+  ggauge(win, g2, 100, th.accent);
+  ggauge(win, g3, -20, th.warn);
+  ggauge(win, g4, 150, th.danger);
+
+  gpresent(win);
+
+  -- 停留片刻便于截图；随后正常退出。
+  sys_sleep_ms(1500);
+  gclose(win);
+  print("charts boundary ok");
+  return 0
+end

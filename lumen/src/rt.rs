@@ -1284,9 +1284,23 @@ static char* read_entire(const char* path, i64* outlen) {
   if (!f) return NULL;
   long sz = (long)st.st_size;
   if (sz < 0) { fclose(f); return NULL; }
-  char* buf = (char*)malloc((size_t)sz + 1);
+  /* st_size 只是容量提示：/proc、/sys 这类伪文件报 0 字节却仍有内容，
+     所以按块读到 EOF，不依赖 stat 的大小。 */
+  size_t cap = (sz > 0 ? (size_t)sz : 65536u) + 1u;
+  char* buf = (char*)malloc(cap);
   if (!buf) { fclose(f); return NULL; }
-  size_t got = fread(buf, 1, (size_t)sz, f);
+  size_t got = 0;
+  for (;;) {
+    if (got + 8192u + 1u > cap) {
+      size_t ncap = cap * 2u + 8192u;
+      char* nb = (char*)realloc(buf, ncap);
+      if (!nb) { free(buf); fclose(f); return NULL; }
+      buf = nb; cap = ncap;
+    }
+    size_t r = fread(buf + got, 1, cap - got - 1u, f);
+    got += r;
+    if (r == 0) break;
+  }
   fclose(f);
   buf[got] = 0;
   *outlen = (i64)got;
@@ -1708,11 +1722,11 @@ typedef struct {
   int x, y, x_root, y_root; unsigned state; unsigned keycode;
 } LmXInputEv;
 
+/* XClientMessageEvent 的真实布局：window 之后紧跟 message_type、format、data。
+   （曾经把它照按键事件的样子写，data[0] 读到了错的偏移，WM_DELETE_WINDOW 永远匹配不上） */
 typedef struct {
   int type; unsigned long serial; int send_event; void* display;
-  unsigned long window, root, subwindow; unsigned long time;
-  int x, y, x_root, y_root; unsigned state; unsigned keycode;
-  int same_screen; unsigned long message_type; int format; long data[5];
+  unsigned long window, message_type; int format; long data[5];
 } LmXClientEv;
 
 typedef struct {
@@ -1985,18 +1999,22 @@ static lm_val lm_gui_poll(lm_val idv) {
     int slot = -1;
     for (int i = 0; i < LM_FW_MAX_WIN; i++) if (lm_fwx.w[i].alive && lm_fwx.w[i].win == win) slot = i;
     if (slot < 0) continue;
-    if (type == 2) {
-      if (win != W->win) continue;
-      return Vint(lm_gui_pack(2, ie->keycode, ie->x, ie->y));
-    } else if (type == 3) {
-      if (win != W->win) continue;
-      return Vint(lm_gui_pack(3, ie->keycode, ie->x, ie->y));
-    } else if (type == 4) {
-      if (win != W->win) continue;
-      return Vint(lm_gui_pack(4, 0, ie->x, ie->y));
-    } else if (type == 1) {
+    /* X11 原始事件号 → Lumen 事件号（对外契约：1 键盘按下 / 2 鼠标按下 / 3 鼠标松开 /
+       4 移动 / 5 曝光 / 6 尺寸 / 7 关窗）。键盘松开(X 的 3)不对外报，直接丢弃。 */
+    if (type == 2) {              /* X KeyPress */
       if (win != W->win) continue;
       return Vint(lm_gui_pack(1, ie->keycode, ie->x, ie->y));
+    } else if (type == 3) {       /* X KeyRelease：不对外 */
+      continue;
+    } else if (type == 4) {       /* X ButtonPress */
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(2, ie->keycode, ie->x, ie->y)); /* 同偏移：XButtonEvent.button */
+    } else if (type == 5) {       /* X ButtonRelease */
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(3, ie->keycode, ie->x, ie->y)); /* 同上 */
+    } else if (type == 6) {       /* X MotionNotify */
+      if (win != W->win) continue;
+      return Vint(lm_gui_pack(4, 0, ie->x, ie->y));
     } else if (type == 12) {
       if (win != W->win) continue;
       /* 重铺最后一帧：静态界面在 expose 后不会自己重画，这里兜住 */
@@ -2328,6 +2346,25 @@ static lm_val lm_sys_hostname(void) { return Vstrn("", 0); }
 static lm_val lm_sys_setenv(lm_val a, lm_val b) { (void)a; (void)b; return Vbool(0); }
 static lm_val lm_sys_timefmt(lm_val a, lm_val b) { (void)a; (void)b; return Vstrn("", 0); }
 #endif
+
+static lm_val lm_append_file_ok(lm_val p, lm_val d) {
+  lm_val ps = lm_to_string(p);
+  lm_val ds = lm_to_string(d);
+  char* path = (char*)malloc((size_t)ps.u.s->len + 1);
+  memcpy(path, ps.u.s->data, (size_t)ps.u.s->len);
+  path[ps.u.s->len] = 0;
+  FILE* f = fopen(path, "ab");
+  if (!f) { free(path); lm_errbuf[0] = 0; snprintf(lm_errbuf, sizeof lm_errbuf, "append_file 打开失败: %s", strerror(errno)); lm_io_err_code = lm_fs_classify(errno); return Vbool(0); }
+  size_t n = fwrite(ds.u.s->data, 1, (size_t)ds.u.s->len, f);
+  int ok = n == (size_t)ds.u.s->len;
+  if (fclose(f) != 0) ok = 0;
+  if (!ok) { lm_errbuf[0] = 0; snprintf(lm_errbuf, sizeof lm_errbuf, "append_file 写入失败: %s", strerror(errno)); lm_io_err_code = lm_fs_classify(errno); }
+  else { lm_clear_error(); }
+  free(path);
+  return Vbool(ok);
+}
+
+/* ---------- end lumen runtime framework primitives ---------- */
 
 "##;
 // ======================================================================

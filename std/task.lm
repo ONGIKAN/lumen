@@ -1,0 +1,125 @@
+-- std/task.lm —— 周期任务调度器与线程池辅助（标准库 P3 服务包）
+-- 边界（务必阅读）：
+-- 1. 调度为纯数据结构：now 由调用方传入（可注入测试），不内部取时钟；tick 只返回本轮到期
+--    任务的下标数组，不自动标记；派发后由调用方 tk_mark 记录执行时间与次数。
+-- 2. 到期判定：now >= last_ms 且 now - last_ms >= every_ms。now 回退（早于上次执行）不算到期，
+--    不会重复触发；周期必须为正整数。
+-- 3. 线程池辅助：spawn 起 N 个工人从 chan[int] 取任务，shared[int] 原子计数；chan 关闭后
+--    工人排空剩余任务再退出。
+-- 4. 【限制说明】语言值语义下没有返回 join / wait-all 的 future 收集 API；本模块起完工人后
+--    不做屏障等待。调用方需要确认完成时，轮询 shared 计数到达目标（自测即按此口径）。
+-- 5. Sched 按值传递：标量字段修改不回写；写调度器的函数返回更新后的 Sched，必须接回。
+
+module task
+  -- 结构体字段顺序即 ABI：names 任务名，every_ms 周期，last_ms 上次执行时刻，runs 已执行次数。
+  type Sched = struct names: string[], every_ms: int[], last_ms: int[], runs: int[] end
+
+  -- 空调度器。
+  export function tk_sched(): Sched
+    return Sched { names = [], every_ms = [], last_ms = [], runs = [] }
+  end
+
+  -- 注册周期任务；now 为注册时刻（同时记为上次执行时刻）。返回更新后的调度器。
+  export function tk_every(s: Sched, name: string, period_ms: int, now: int): Sched
+    push(s.names, name);
+    push(s.every_ms, period_ms);
+    push(s.last_ms, now);
+    push(s.runs, 0);
+    return s
+  end
+
+  -- 任务 i 在 now 是否到期。越界下标返回 false。
+  export function tk_due(s: Sched, i: int, now: int): bool
+    local n = #s.names;
+    if i < 0 or i >= n then
+      return false
+    end;
+    local period = s.every_ms[i];
+    if period <= 0 then
+      return false
+    end;
+    if now < s.last_ms[i] then
+      return false
+    end;
+    return now - s.last_ms[i] >= period
+  end
+
+  -- 记录任务 i 本轮已执行：更新时刻、次数 +1。返回更新后的调度器。
+  export function tk_mark(s: Sched, i: int, now: int): Sched
+    local n = #s.names;
+    if i < 0 or i >= n then
+      return s
+    end;
+    s.last_ms[i] = now;
+    s.runs[i] = s.runs[i] + 1;
+    return s
+  end
+
+  -- 本轮（now）到期的任务下标数组，按注册顺序；未到期的不在其中。
+  export function tk_tick(s: Sched, now: int): int[]
+    local out: int[] = [];
+    local n = #s.names;
+    local i = 0;
+    while i < n do
+      if tk_due(s, i, now) then
+        push(out, i)
+      end;
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 全部任务名（注册顺序）。
+  export function tk_names(s: Sched): string[]
+    return s.names
+  end
+
+  -- 任务 i 已执行次数；越界返回 0。
+  export function tk_runs(s: Sched, i: int): int
+    local n = #s.names;
+    if i < 0 or i >= n then
+      return 0
+    end;
+    return s.runs[i]
+  end
+
+  -- 私有：工人主循环。阻塞取任务；chan 关闭后排空剩余任务，再收到 EOF（零值）退出。
+  -- 协议约定：下发的任务编号恒为正整数，因此 recv 到 0 只可能是关闭后的 EOF；
+  -- 不把零值计为任务。关闭瞬间队列未排空时，继续取完剩余任务再退出。
+  function tk_worker(jobs: chan[int], done: shared[int]): void
+    local running = true;
+    while running do
+      local v = jobs.recv();
+      if v == 0 and jobs.is_closed() then
+        running = false
+      else
+        done.fetch_add(1)
+      end
+    end
+  end
+
+  -- 建一个容量为 cap 的 int 通道（cap=0 为无缓冲）。
+  export function tk_chan(cap: int): chan[int]
+    return chan[int](cap)
+  end
+
+  -- 建一个初值 0 的共享 int 计数。
+  export function tk_counter(): shared[int]
+    return shared[int](0)
+  end
+
+  -- 起 n 个工人消费 jobs；返回 n。工人在 chan 关闭后排空剩余任务退出。
+  export function tk_spawn_workers(n: int, jobs: chan[int], done: shared[int]): int
+    local i = 0;
+    while i < n do
+      local f: future[void] = spawn tk_worker(jobs, done);
+      i = i + 1
+    end;
+    return n
+  end
+
+  -- 关闭通道：关闭后不再可发送，工人排空剩余任务后退出。
+  export function tk_close(jobs: chan[int]): void
+    jobs.close()
+  end
+end

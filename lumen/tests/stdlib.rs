@@ -99,6 +99,22 @@ fn run_native(
 /// 表外来路不明的新示例会在这里直接判失败，防止有人靠漏写 expected 悄悄逃过对拍。
 const NATIVE_ONLY: &[&str] = &["time_demo"];
 
+/// 自断言示例（v0.11.0 框架层）：输出里带 cwd、主机名、时间戳、线程调度顺序或
+/// 依赖图形环境，天然不可能有稳定的黄金输出。它们的正确性由「退出码 + PASS/FAIL 计数」
+/// 判定（dev/verify-framework.sh 全量跑一遍），因此不进黄金对拍。
+/// 与 NATIVE_ONLY 的区别：这些示例在**两档都跑得起来**，只是输出不稳定。
+const SELF_ASSERT: &[&str] = &[
+    "gui_geometry",
+    "gui_charts",
+    "http_parse_test",
+    "http_client_demo",
+    "svc_path",
+    "svc_log",
+    "svc_config",
+    "svc_rand",
+    "svc_task",
+];
+
 fn collect_examples() -> Vec<PathBuf> {
     // 收集口径：examples/*.lm 全部纳入黄金对拍（解释档 == 编译档 == expected/<名>.out）；
     // 只有 NATIVE_ONLY 里点名的示例豁免，且豁免项必须**存在**对应的 .lm，否则同样判失败。
@@ -113,7 +129,7 @@ fn collect_examples() -> Vec<PathBuf> {
         }
         let stem = p.file_stem().unwrap().to_string_lossy().to_string();
         let golden = examples_dir().join("expected").join(format!("{}.out", stem));
-        if NATIVE_ONLY.contains(&stem.as_str()) {
+        if NATIVE_ONLY.contains(&stem.as_str()) || SELF_ASSERT.contains(&stem.as_str()) {
             continue;
         }
         assert!(
@@ -123,6 +139,14 @@ fn collect_examples() -> Vec<PathBuf> {
             golden.display()
         );
         files.push(p);
+    }
+    // 自断言表同样不许有僵尸条目
+    for name in SELF_ASSERT {
+        assert!(
+            examples_dir().join(format!("{}.lm", name)).exists(),
+            "SELF_ASSERT 里的 {} 没有对应示例文件（名字写错或示例已被删）",
+            name
+        );
     }
     // 豁免表不许有僵尸条目：点名了却找不到文件，说明名字写错或示例被删
     for name in NATIVE_ONLY {

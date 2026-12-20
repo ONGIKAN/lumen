@@ -1,0 +1,229 @@
+-- std/config.lm —— key=value / INI 配置解析与环境变量覆盖（标准库 P3 服务包）
+-- 边界（务必阅读）：
+-- 1. 语法：每行 `key = value`；`#` 与 `;` 为注释起始（引号之外）；空行跳过；
+--    `[section]` 声明区段，该区段内的键前缀为 `section.`（如 `server.host`）。
+-- 2. 重复键后者覆盖前者（原地更新，不产生两条同名记录）。
+-- 3. value 两侧空白会被 trim；成对的双引号 / 单引号会被剥离（引号内空格保留）。
+-- 4. 环境变量覆盖：cf_get_env 先查环境变量（变量名 = 大写键名，`.` 换成 `_`），
+--    环境变量非空则优先返回；否则回落文件值。env 读取不到时按未设置处理。
+-- 5. 本模块不做类型校验、不展开变量引用（${VAR}）、不支持多行字符串。
+
+import "string.lm"
+
+module config
+  -- 结构体字段顺序即 ABI：keys 键名数组，vals 对应值数组，source 来源（文件路径 / 错误说明）。
+  type Cfg = struct keys: string[], vals: string[], source: string end
+
+  -- 私有：去掉首尾 ASCII 空白。
+  function trim_ws(s: string): string
+    local n = #s;
+    local lo = 0;
+    local hi = n;
+    while lo < n and is_ws(char_at(s, lo)) do
+      lo = lo + 1
+    end;
+    while hi > lo and is_ws(char_at(s, hi - 1)) do
+      hi = hi - 1
+    end;
+    return substr(s, lo, hi)
+  end
+
+  -- 私有：是否 ASCII 空白（空格 / tab / CR / LF）。
+  function is_ws(c: int): bool
+    return c == 32 or c == 9 or c == 13 or c == 10
+  end
+
+  -- 私有：剥离成对引号。value 已 trim；若首尾为同种引号则返回内部内容。
+  function strip_quotes(v: string): string
+    local n = #v;
+    if n < 2 then
+      return v
+    end;
+    local first = char_at(v, 0);
+    local last = char_at(v, n - 1);
+    if (first == 34 and last == 34) or (first == 39 and last == 39) then
+      return substr(v, 1, n - 1)
+    end;
+    return v
+  end
+
+  -- 私有：返回去掉行内注释后的内容（# / ; 在引号外才视为注释起始）。
+  function strip_comment(line: string): string
+    local n = #line;
+    local in_q = false;
+    local i = 0;
+    while i < n do
+      local c = char_at(line, i);
+      if c == 34 then
+        in_q = not in_q
+      elseif not in_q and (c == 35 or c == 59) then
+        return substr(line, 0, i)
+      end;
+      i = i + 1
+    end;
+    return line
+  end
+
+  -- 私有：键所在槽位；不存在返回 -1。
+  function slot_of(c: Cfg, key: string): int
+    local n = #c.keys;
+    local i = 0;
+    while i < n do
+      if c.keys[i] == key then
+        return i
+      end;
+      i = i + 1
+    end;
+    return -1
+  end
+
+  -- 解析一段配置文本。source 记录来源（文件路径或描述），随 Cfg 带出。
+  export function cf_parse(text: string, source: string): Cfg
+    local c = Cfg { keys = [], vals = [], source = source };
+    local n = #text;
+    if n == 0 then
+      return c
+    end;
+    local section = "";
+    local start = 0;
+    local i = 0;
+    while i <= n do
+      if i == n or char_at(text, i) == 10 then
+        local raw = substr(text, start, i);
+        local line = trim_ws(strip_comment(raw));
+        if #line > 0 then
+          local ln = #line;
+          if char_at(line, 0) == 91 and char_at(line, ln - 1) == 93 then
+            -- [section]：内部内容 trim 后作为区段名
+            section = trim_ws(substr(line, 1, ln - 1))
+          else
+            local eq = find(line, "=");
+            if eq >= 0 then
+              local key = trim_ws(substr(line, 0, eq));
+              local value = strip_quotes(trim_ws(substr(line, eq + 1, ln)));
+              local full = key;
+              if #section > 0 then
+                full = section .. "." .. key
+              end;
+              local slot = slot_of(c, full);
+              if slot >= 0 then
+                c.vals[slot] = value
+              else
+                push(c.keys, full);
+                push(c.vals, value)
+              end
+            end
+          end
+        end;
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    return c
+  end
+
+  -- 从文件加载配置；读不到文件时返回空 Cfg，source 记录错误原因，进程不退出。
+  export function cf_load(path: string): Cfg
+    -- 错误槽是全局的：上一次失败的 accept/poll 会把它留脏，读文件前先清
+    clear_error();
+    local text = read_file_ok(path);
+    if has_error() == 1 then
+      clear_error();
+      return Cfg { keys = [], vals = [], source = "config: 读取失败: " .. path }
+    end;
+    return cf_parse(text, path)
+  end
+
+  -- 读字符串值；键不存在返回 def。
+  export function cf_get(c: Cfg, key: string, def: string): string
+    local slot = slot_of(c, key);
+    if slot < 0 then
+      return def
+    end;
+    return c.vals[slot]
+  end
+
+  -- 读整数值；解析失败或键不存在返回 def。
+  export function cf_get_int(c: Cfg, key: string, def: int): int
+    local v = cf_get(c, key, "");
+    if #v == 0 then
+      return def
+    end;
+    local r = to_int(v);
+    if has_error() == 1 then
+      clear_error();
+      return def
+    end;
+    return r
+  end
+
+  -- 读布尔值：true/yes/on/1 为真，false/no/off/0 为假；其余或解析失败返回 def。
+  export function cf_get_bool(c: Cfg, key: string, def: bool): bool
+    local v = cf_get(c, key, "");
+    if #v == 0 then
+      return def
+    end;
+    local lv = lower_ascii(v);
+    if lv == "true" or lv == "yes" or lv == "on" or lv == "1" then
+      return true
+    end;
+    if lv == "false" or lv == "no" or lv == "off" or lv == "0" then
+      return false
+    end;
+    return def
+  end
+
+  -- 是否包含键。
+  export function cf_has(c: Cfg, key: string): bool
+    return slot_of(c, key) >= 0
+  end
+
+  -- 私有：环境变量名 = 大写键名，`.` 换成 `_`。
+  function env_name(key: string): string
+    local out = "";
+    local n = #key;
+    local i = 0;
+    while i < n do
+      local c = char_at(key, i);
+      if c == 46 then
+        out = out .. "_"
+      elseif c >= 97 and c <= 122 then
+        out = out .. chr(c - 32)
+      else
+        out = out .. chr(c)
+      end;
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 环境变量优先读取：环境变量非空返回环境变量值；否则回落 cf_get。
+  export function cf_get_env(c: Cfg, key: string, def: string): string
+    local ev = env(env_name(key));
+    if #ev > 0 then
+      return ev
+    end;
+    return cf_get(c, key, def)
+  end
+
+  -- 全部键名（顺序为插入 / 覆盖顺序）。
+  export function cf_keys(c: Cfg): string[]
+    return c.keys
+  end
+
+  -- 私有：ASCII 小写化（其余字节原样透传）。
+  function lower_ascii(s: string): string
+    local out = "";
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local c = char_at(s, i);
+      if c >= 65 and c <= 90 then
+        c = c + 32
+      end;
+      out = out .. chr(c);
+      i = i + 1
+    end;
+    return out
+  end
+end

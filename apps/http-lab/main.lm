@@ -1,0 +1,103 @@
+-- apps/http-lab/main.lm —— std/http.lm 演示服务（HTTP/1.1 短连接）
+-- 路由：
+--   GET  /health        200 JSON：{"status":"ok","pid":...,"peer":...}
+--   GET  /static/<f>    静态文件（root 目录，默认 ./static）
+--   POST /echo          回显 body，Content-Type 透传
+--   其余路径            404 纯文本
+-- 启动参数：
+--   --host <h>     监听地址（默认 127.0.0.1）
+--   --port <p>     端口（默认 18400）
+--   --root <dir>   静态根目录（默认 static）
+--   --requests N   处理 N 个请求后退出（0 = 不限制）
+-- 边界：不实现 keep-alive；每个请求一条连接，响应一律 Connection: close。
+
+import "../../std/net.lm"
+import "../../std/http.lm"
+import "../../std/json.lm"
+
+function main(): int
+  local host = "127.0.0.1";
+  local port = 18400;
+  local root = "static";
+  local requests = 0;
+
+  local args: string[] = get_args();
+  local i = 0;
+  while i < #args do
+    local a = args[i];
+    if a == "--requests" or a == "-r" then
+      i = i + 1;
+      if i < #args then requests = parse_int(args[i]) end
+    elseif a == "--port" then
+      i = i + 1;
+      if i < #args then port = parse_int(args[i]) end
+    elseif a == "--host" then
+      i = i + 1;
+      if i < #args then host = args[i] end
+    elseif a == "--root" then
+      i = i + 1;
+      if i < #args then root = args[i] end
+    end;
+    i = i + 1
+  end;
+
+  local rt = ht_route_new();
+  rt = ht_route_add(rt, "GET", "/health", 1);
+  rt = ht_route_add(rt, "POST", "/echo", 3);
+
+  local fd = ne_listen(host, port);
+  if fd < 0 then
+    print("listen failed: " .. last_error());
+    return 1
+  end;
+  print("http-lab listening on " .. host .. ":" .. to_string(port) .. " root=" .. root .. " pid=" .. to_string(sys_pid()));
+
+  local served = 0;
+  while true do
+    local c = ne_accept(fd);
+    if c < 0 then
+      break
+    end;
+    ne_timeout(c, 5000);
+    local req = ht_read_request(c, 1048576);
+    local res = ht_res_text(404, "");
+    if req.method == "" then
+      local code = ht_get_header(req, "Lumen-Reject");
+      if code == "000" then
+        ne_close(c);
+        continue
+      end;
+      res = ht_res_text(parse_int(code), "Bad Request")
+    else
+      local id = ht_route_find(rt, req.method, req.path);
+      if id == -1 and #req.path >= 8 and substr(req.path, 0, 8) == "/static/" then
+        id = 2
+      end;
+      if id == 1 then
+        local pid = to_string(sys_pid());
+        local pairs: string[] = ["status", json_str("ok"), "pid", json_str(pid), "peer", json_str(req.peer)];
+        res = ht_res_json(200, json_obj(pairs))
+      elseif id == 2 then
+        local rel = substr(req.path, 8, #req.path);
+        res = ht_static(root, rel)
+      elseif id == 3 then
+        local ctype = ht_get_header(req, "Content-Type");
+        if ctype == "" then
+          ctype = "text/plain; charset=utf-8"
+        end;
+        res = ht_res(200, ctype, req.body)
+      else
+        res = ht_res_text(404, "404 Not Found: " .. req.path)
+      end
+    end;
+    ht_send(c, res);
+    ne_close(c);
+    served = served + 1;
+    if requests > 0 and served >= requests then
+      break
+    end
+  end;
+  ne_close(fd);
+  print("http-lab closed, served=" .. to_string(served));
+  return 0
+end

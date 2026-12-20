@@ -1,0 +1,216 @@
+-- std/path.lm —— 路径工具与递归列文件（标准库 P3 服务包）
+-- 边界（务必阅读）：
+-- 1. 所有路径按原始字节透传，不做 UTF-8 字符边界处理；分隔符统一为 `/`（POSIX 口径）。
+-- 2. normalize() 只做纯字符串折叠：合并重复斜杠、消除 `.`、回退 `..`；不解析符号链接，
+--    不检查目标是否存在，跨平台盘符 / UNC 路径不在本模块支持范围。
+-- 3. files() 递归收集普通文件（相对 dir 的相对路径），递归深度上限 8 层；目录本身不计入。
+--    条目排序为字节序升序（与 locale 无关）。读取目录失败（不存在 / 权限不足）时返回空数组，
+--    原因见 last_error()，进程不退出。
+-- 4. 本模块不提供：通配符展开、路径存在性判断、文件删除 / 重命名（见 sys_* 原语与 fs.lm）。
+
+module path
+  -- 私有：字节序比较 a < b（逐字节，不依赖编译器字符串比较快路径）。
+  function str_lt(a: string, b: string): bool
+    local na = #a;
+    local nb = #b;
+    local n = na;
+    if nb < n then
+      n = nb
+    end;
+    local i = 0;
+    while i < n do
+      local ca = char_at(a, i);
+      local cb = char_at(b, i);
+      if ca != cb then
+        return ca < cb
+      end;
+      i = i + 1
+    end;
+    return na < nb
+  end
+
+  -- 私有：字符串数组就地冒泡排序（字节序升序）；空数组 / 单元素原样返回。
+  function sort_strs(a: string[]): void
+    local n = #a;
+    local i = 0;
+    while i < n - 1 do
+      local j = 0;
+      while j < n - 1 - i do
+        if str_lt(a[j + 1], a[j]) then
+          local t = a[j];
+          a[j] = a[j + 1];
+          a[j + 1] = t
+        end;
+        j = j + 1
+      end;
+      i = i + 1
+    end
+  end
+
+  -- 私有：递归收集。dir 为当前目录绝对 / 相对路径，prefix 为相对 dir 的前缀（用于拼相对路径），
+  -- out 为累积结果数组，depth 为当前深度（0 起）。
+  function collect(dir: string, prefix: string, out: string[], depth: int): void
+    local entries = sys_list(dir);
+    if has_error() == 1 then
+      clear_error();
+      return
+    end;
+    local k = #entries;
+    local i = 0;
+    while i < k do
+      local entry = entries[i];
+      local full = pt_join(dir, entry);
+      local rel = pt_join(prefix, entry);
+      if sys_is_dir(full) then
+        if depth < 8 then
+          collect(full, rel, out, depth + 1)
+        end
+      else
+        push(out, rel)
+      end;
+      i = i + 1
+    end
+  end
+
+  -- 拼接两段路径：去掉 a 末尾与 b 开头的重复斜杠，中间补一个 `/`。
+  -- 纯拼接，不规范化（不解析 `.` / `..`）。
+  export function pt_join(a: string, b: string): string
+    local x = a;
+    local y = b;
+    while #x > 0 and char_at(x, #x - 1) == 47 do
+      x = substr(x, 0, #x - 1)
+    end;
+    while #y > 0 and char_at(y, 0) == 47 do
+      y = substr(y, 1, #y)
+    end;
+    if #x == 0 then
+      return y
+    end;
+    if #y == 0 then
+      return x
+    end;
+    return x .. "/" .. y
+  end
+
+  -- 拼接三段路径。
+  export function pt_join3(a: string, b: string, c: string): string
+    return pt_join(a, pt_join(b, c))
+  end
+
+  -- 取基名（最后一个 `/` 之后的部分）；"/" → ""；"a/" → ""（尾部斜杠后为空段）。
+  export function pt_base(p: string): string
+    local n = #p;
+    local i = n - 1;
+    while i >= 0 do
+      if char_at(p, i) == 47 then
+        return substr(p, i + 1, n)
+      end;
+      i = i - 1
+    end;
+    return p
+  end
+
+  -- 取目录名（最后一个 `/` 之前的部分）；无斜杠返回 ""；"/" → "/"。
+  export function pt_dir(p: string): string
+    local n = #p;
+    local i = n - 1;
+    while i >= 0 do
+      if char_at(p, i) == 47 then
+        if i == 0 then
+          return "/"
+        end;
+        return substr(p, 0, i)
+      end;
+      i = i - 1
+    end;
+    return ""
+  end
+
+  -- 扩展名（含点），如 "a/b.c" → ".c"；无扩展名返回 ""。
+  -- 点在基名首字符（如 ".bashrc"）视为无扩展名。
+  export function pt_ext(p: string): string
+    local base = pt_base(p);
+    local n = #base;
+    local i = n - 1;
+    while i >= 1 do
+      if char_at(base, i) == 46 then
+        return substr(base, i, n)
+      end;
+      i = i - 1
+    end;
+    return ""
+  end
+
+  -- 主干名（基名去掉扩展名）。
+  export function pt_stem(p: string): string
+    local base = pt_base(p);
+    local ext = pt_ext(p);
+    if #ext == 0 then
+      return base
+    end;
+    return substr(base, 0, #base - #ext)
+  end
+
+  -- 是否绝对路径（以 `/` 开头）。
+  export function pt_is_abs(p: string): bool
+    return #p > 0 and char_at(p, 0) == 47
+  end
+
+  -- 纯字符串规范化：折叠重复 `/`、消除 `.`、回退 `..`。
+  -- 保留前导 `/`；超出根的 `..` 被丢弃（不产生负目录）。
+  export function pt_normalize(p: string): string
+    if #p == 0 then
+      return ""
+    end;
+    local abs = char_at(p, 0) == 47;
+    local segs: string[] = [];
+    local n = #p;
+    local start = 0;
+    local i = 0;
+    while i <= n do
+      if i == n or char_at(p, i) == 47 then
+        local seg = substr(p, start, i);
+        if seg == ".." then
+          local k = #segs;
+          if k > 0 then
+            -- 弹出最后一段：整体收缩到前 k-1 段
+            local kept: string[] = [];
+            local j = 0;
+            while j < k - 1 do
+              push(kept, segs[j]);
+              j = j + 1
+            end;
+            segs = kept
+          end
+        elseif seg != "." and #seg > 0 then
+          push(segs, seg)
+        end;
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    local out = "";
+    local k = #segs;
+    local j = 0;
+    while j < k do
+      if j > 0 then
+        out = out .. "/"
+      end;
+      out = out .. segs[j];
+      j = j + 1
+    end;
+    if abs then
+      return "/" .. out
+    end;
+    return out
+  end
+
+  -- 递归收集 dir 下全部普通文件的相对路径；深度上限 8，结果字节序升序。
+  -- dir 不存在 / 不可读时返回空数组。
+  export function pt_files(dir: string): string[]
+    local out: string[] = [];
+    collect(dir, "", out, 0);
+    sort_strs(out);
+    return out
+  end
+end

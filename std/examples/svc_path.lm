@@ -1,0 +1,102 @@
+-- std/examples/svc_path.lm —— std/path.lm 断言式自测
+-- 覆盖：join/join3/base/dir/ext/stem/is_abs/normalize 纯字符串口径，以及 files 递归收集 + 排序。
+import "../path.lm"
+
+function check(name: string, cond: bool): int
+  if cond then
+    print("PASS", name);
+    return 1
+  end;
+  print("FAIL", name);
+  return 0
+end
+
+-- 两个字符串数组是否逐元素相等。
+function arr_eq(a: string[], b: string[]): bool
+  if #a != #b then
+    return false
+  end;
+  local i = 0;
+  while i < #a do
+    if a[i] != b[i] then
+      return false
+    end;
+    i = i + 1
+  end;
+  return true
+end
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+  local r = 0;
+
+  -- 纯字符串口径
+  r = check("join 1", pt_join("/usr", "local") == "/usr/local");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("join 2", pt_join("/usr/", "/local") == "/usr/local");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("join 3", pt_join("usr", "") == "usr");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("join 4", pt_join("", "x") == "x");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("join3", pt_join3("a", "b", "c") == "a/b/c");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("base 1", pt_base("/a/b/c.txt") == "c.txt");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("base 2", pt_base("a") == "a");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("base 3", pt_base("/") == "");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("dir 1", pt_dir("/a/b/c.txt") == "/a/b");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("dir 2", pt_dir("a/b") == "a");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("ext 1", pt_ext("a/b.c") == ".c");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("ext 2", pt_ext("a/b") == "");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("ext 3", pt_ext(".bashrc") == "");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("stem", pt_stem("a/b.c") == "b");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("is_abs 1", pt_is_abs("/x"));
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("is_abs 2", not pt_is_abs("x"));
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  r = check("norm 1", pt_normalize("a//b/./c/../d") == "a/b/d");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("norm 2", pt_normalize("/a/../b") == "/b");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("norm 3", pt_normalize("a/../../b") == "b");
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 递归列文件：构造 /tmp 下的目录树
+  local root = "/tmp/lumen_svc_path_tree";
+  sys_mkdir(root .. "/sub/deep", 1);
+  append_file_ok(root .. "/a.txt", "a\n");
+  append_file_ok(root .. "/other.md", "m\n");
+  append_file_ok(root .. "/sub/b.txt", "b\n");
+  append_file_ok(root .. "/sub/deep/c.txt", "c\n");
+
+  local got = pt_files(root);
+  local want: string[] = ["a.txt", "other.md", "sub/b.txt", "sub/deep/c.txt"];
+  r = check("files count", #got == 4);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+  r = check("files sorted", arr_eq(got, want));
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  -- 不存在目录：返回空数组，不崩溃
+  local empty = pt_files("/tmp/lumen_svc_path_missing_dir_xyz");
+  r = check("files missing", #empty == 0);
+  if r == 0 then fail = fail + 1 else pass = pass + 1 end;
+
+  print("PASS=" .. to_string(pass) .. " FAIL=" .. to_string(fail));
+  return fail
+end

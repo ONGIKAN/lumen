@@ -1,0 +1,365 @@
+-- std/gui.lm —— Lumen 图形应用框架的语言侧封装（P1，前缀 g）
+-- 边界（务必阅读）：
+-- 1. 本模块只做内建 gui_* 原语的薄封装与排版/几何辅助；真正的开窗、事件取流、
+--    位图提交都来自编译器内置运行时，本文件不实现 X11 调用本身。
+-- 2. 颜色统一为 int，格式 0xRRGGBB（24 位 TrueColor）；本语言没有位运算，
+--    gcolor 用乘法（r*65536 + g*256 + b）组色，分量先夹到 0..255。
+-- 3. 事件解码与内建打包格式一致：type<<56 | key<<48 | x<<24 | y<<24；
+--    kind=1 键盘 / 2 鼠标按下 / 3 鼠标松开 / 4 移动 / 5 曝光 / 6 尺寸变化 / 7 关窗请求。
+-- 4. 图表（gbars/gseries/gspark/ggauge）的边界约定：
+--    - 空数组：只画网格/轨道，不崩；
+--    - maxv <= 0：自动取数组最大值，数组全 0 或为空时按 1 处理，避免除零；
+--    - 负值按 0 处理，超过 maxv 的值夹到满格；
+--    - 元素个数超过绘图宽度时按比例压缩到每格，单元素画成点；宽度/高度不足 0 时画不出东西但不崩。
+-- 5. 文本只支持 ASCII，非 ASCII 字节由运行时画成 `?`；本模块不做编码转换。
+
+module gui
+  -- 矩形（屏幕坐标，w/h 为宽高而不是右下角坐标）。字段顺序即 ABI，后续只能追加在末尾。
+  type UiRect = struct x: int, y: int, w: int, h: int end
+
+  -- 解包后的 UI 事件；x/y 为窗口坐标，键盘事件的 key 是 X11 keycode。
+  type UiEvent = struct kind: int, key: int, x: int, y: int end
+
+  -- 主题调色板；面板/背景/文本/强调色等集中在这里，widgets 按字段取色。
+  type UiTheme = struct bg: int, panel: int, panel2: int, text: int, muted: int,
+                       accent: int, accent2: int, ok: int, warn: int, danger: int,
+                       border: int end
+
+  -- 私有：把分量夹到 0..255（避免越界颜色导致不可预期的低位污染）。
+  function byte(v: int): int
+    if v < 0 then
+      return 0
+    end;
+    if v > 255 then
+      return 255
+    end;
+    return v
+  end
+
+  -- 私有：图表纵向归一化基准；passed <= 0 时回退到数组最大值，全 0/空数组取 1。
+  function chart_max(vals: int[], passed: int): int
+    local n = #vals;
+    if passed > 0 then
+      return passed
+    end;
+    if n == 0 then
+      return 1
+    end;
+    local m = vals[0];
+    local i = 1;
+    while i < n do
+      if vals[i] > m then
+        m = vals[i]
+      end;
+      i = i + 1
+    end;
+    if m <= 0 then
+      return 1
+    end;
+    return m
+  end
+
+  -- 私有：把矩形内缩 pad 像素（四周同值），宽高不足时收到 0，不允许负宽高。
+  function pad_rect(r: UiRect, pad: int): UiRect
+    local x = r.x + pad;
+    local y = r.y + pad;
+    local w = r.w - pad * 2;
+    local h = r.h - pad * 2;
+    if w < 0 then w = 0 end;
+    if h < 0 then h = 0 end;
+    return UiRect { x = x, y = y, w = w, h = h }
+  end
+
+  -- 私有：把数组元素夹到 [0, mv]；负值按 0，满格按 mv。
+  function clamp_val(v: int, mv: int): int
+    if v < 0 then
+      return 0
+    end;
+    if v > mv then
+      return mv
+    end;
+    return v
+  end
+
+  -- 深色主题（契约参考色值）。
+  export function gtheme_dark(): UiTheme
+    return UiTheme {
+      bg = 0x0B1220, panel = 0x111C2E, panel2 = 0x16233A,
+      text = 0xE2E8F0, muted = 0x94A3B8, accent = 0x8B5CF6,
+      accent2 = 0x22D3EE, ok = 0x34D399, warn = 0xFBBF24,
+      danger = 0xF87171, border = 0x1E293B
+    }
+  end
+
+  -- 浅色主题；与深色同字段，便于 widgets 直接换肤。
+  export function gtheme_light(): UiTheme
+    return UiTheme {
+      bg = 0xF1F5F9, panel = 0xFFFFFF, panel2 = 0xE2E8F0,
+      text = 0x0F172A, muted = 0x64748B, accent = 0x7C3AED,
+      accent2 = 0x0891B2, ok = 0x059669, warn = 0xD97706,
+      danger = 0xDC2626, border = 0xCBD5E1
+    }
+  end
+
+  -- 由 r/g/b 分量组色；分量自动夹到 0..255。
+  export function gcolor(r: int, g: int, b: int): int
+    return byte(r) * 65536 + byte(g) * 256 + byte(b)
+  end
+
+  -- 开窗，返回句柄；失败返回 -1，错误原因见 last_error()。
+  export function gopen(w: int, h: int, title: string): int
+    return gui_open(w, h, title)
+  end
+
+  -- 关窗并释放运行时资源。
+  export function gclose(win: int)
+    gui_close(win)
+  end
+
+  -- 整窗清底色。
+  export function gclear(win: int, color: int)
+    gui_clear(win, color)
+  end
+
+  -- 后台位图提交到窗口；每帧画完调用一次。
+  export function gpresent(win: int)
+    gui_present(win)
+  end
+
+  -- 窗口宽（来自 gui_size 打包值的高 32 位）。
+  export function gwidth(win: int): int
+    return gui_size(win) / 4294967296
+  end
+
+  -- 窗口高（低 32 位）。
+  export function gheight(win: int): int
+    return gui_size(win) % 4294967296
+  end
+
+  -- 窗口是否已关闭（WM 关闭或内置关闭标志置位都算）。
+  export function gclosed(win: int): bool
+    return gui_should_close(win) != 0
+  end
+
+  -- 取一个事件并解包；无事件返回 kind=0 的空事件。
+  export function gpoll(win: int): UiEvent
+    local e = gui_poll(win);
+    local kind = e / 72057594037927936;
+    local key = (e / 281474976710656) % 256;
+    local x = (e / 16777216) % 16777216;
+    local y = e % 16777216;
+    return UiEvent { kind = kind, key = key, x = x, y = y }
+  end
+
+  -- 直接转发内建文本绘制；size 0=小(6x12) 1=大(10x18)，只支持 ASCII。
+  export function gtext(win: int, x: int, y: int, s: string, color: int, size: int)
+    gui_text(win, x, y, s, color, size)
+  end
+
+  -- 文本像素宽（排版用）；size 0=小 1=大。
+  export function gtext_w(s: string, size: int): int
+    return gui_text_width(s, size)
+  end
+
+  -- 右对齐：right 为文本右边界，y 为基线锚点。
+  export function gtext_right(win: int, right: int, y: int, s: string, color: int, size: int)
+    local x = right - gui_text_width(s, size);
+    gui_text(win, x, y, s, color, size)
+  end
+
+  -- 居中：cx 为水平中心，y 为基线锚点。
+  export function gtext_center(win: int, cx: int, y: int, s: string, color: int, size: int)
+    local x = cx - gui_text_width(s, size) / 2;
+    gui_text(win, x, y, s, color, size)
+  end
+
+  -- 填充矩形（按 UiRect）。
+  export function gfill(win: int, r: UiRect, color: int)
+    gui_fill(win, r.x, r.y, r.w, r.h, color)
+  end
+
+  -- 矩形描边（按 UiRect），thick 线宽。
+  export function gstroke(win: int, r: UiRect, color: int, thick: int)
+    gui_stroke(win, r.x, r.y, r.w, r.h, color, thick)
+  end
+
+  -- 直线（两点坐标）。
+  export function gline(win: int, x0: int, y0: int, x1: int, y1: int, color: int, thick: int)
+    gui_line(win, x0, y0, x1, y1, color, thick)
+  end
+
+  -- 圆；fill=true 填充，false 只描边。
+  export function gcircle(win: int, cx: int, cy: int, r: int, color: int, fill: bool)
+    local f = 0;
+    if fill then
+      f = 1
+    end;
+    gui_circle(win, cx, cy, r, color, f)
+  end
+
+  -- 矩形四周内缩 dx/dy；宽高不足收到 0。
+  export function ginset(r: UiRect, dx: int, dy: int): UiRect
+    local x = r.x + dx;
+    local y = r.y + dy;
+    local w = r.w - dx * 2;
+    local h = r.h - dy * 2;
+    if w < 0 then w = 0 end;
+    if h < 0 then h = 0 end;
+    return UiRect { x = x, y = y, w = w, h = h }
+  end
+
+  -- 私有：n 格均分（横/竖共用），返回第 i 格；n<=1 原样返回 r。
+  function split_cell(r: UiRect, n: int, gap: int, i: int, vertical: bool): UiRect
+    if n <= 1 then
+      return r
+    end;
+    local g = gap;
+    if g < 0 then g = 0 end;
+    local idx = i;
+    if idx < 0 then idx = 0 end;
+    if idx >= n then idx = n - 1 end;
+    if vertical then
+      local total = r.h - g * (n - 1);
+      local cell = total / n;
+      if cell < 0 then cell = 0 end;
+      local y = r.y + idx * (cell + g);
+      return UiRect { x = r.x, y = y, w = r.w, h = cell }
+    end;
+    local total = r.w - g * (n - 1);
+    local cell = total / n;
+    if cell < 0 then cell = 0 end;
+    local x = r.x + idx * (cell + g);
+    return UiRect { x = x, y = r.y, w = cell, h = r.h }
+  end
+
+  -- 横排均分：把 r 分成 n 列（列间 gap 像素），返回第 i 列（从 0 起）。
+  export function gsplit_row(r: UiRect, n: int, gap: int, i: int): UiRect
+    return split_cell(r, n, gap, i, false)
+  end
+
+  -- 竖排均分：把 r 分成 n 行（行间 gap 像素），返回第 i 行（从 0 起）。
+  export function gsplit_col(r: UiRect, n: int, gap: int, i: int): UiRect
+    return split_cell(r, n, gap, i, true)
+  end
+
+  -- 命中测试：点 (mx,my) 是否落在矩形内（含左上、不含右下边界）。
+  export function ghit(r: UiRect, mx: int, my: int): bool
+    if mx < r.x or mx >= r.x + r.w then
+      return false
+    end;
+    if my < r.y or my >= r.y + r.h then
+      return false
+    end;
+    return true
+  end
+
+  -- 柱状图：含横向网格线；空数组/全 0/超宽/单元素边界见文件头说明。
+  export function gbars(win: int, r: UiRect, vals: int[], maxv: int, color: int)
+    local n = #vals;
+    local p = pad_rect(r, 4);
+    local mv = chart_max(vals, maxv);
+    -- 网格线：四等分中性灰细线（本接口没有第二配色，用固定灰不随主题变）。
+    local gcol = 0x475569;
+    local k = 1;
+    while k <= 3 do
+      local gy = p.y + p.h * k / 4;
+      gline(win, p.x, gy, p.x + p.w, gy, gcol, 1);
+      k = k + 1
+    end;
+    if n == 0 or p.w <= 0 or p.h <= 0 then
+      return
+    end;
+    local cellw = p.w / n;
+    local i = 0;
+    while i < n do
+      local v = clamp_val(vals[i], mv);
+      local bh = v * p.h / mv;
+      local bw = cellw;
+      if bw > 6 then
+        bw = cellw - cellw / 5
+      end;
+      local bx = p.x + i * cellw + (cellw - bw) / 2;
+      local by = p.y + p.h - bh;
+      gfill(win, UiRect { x = bx, y = by, w = bw, h = bh }, color);
+      i = i + 1
+    end
+  end
+
+  -- 折线图：点按比例横向均分连线；单元素画圆点，空数组只留空。
+  export function gseries(win: int, r: UiRect, vals: int[], maxv: int, color: int)
+    local n = #vals;
+    local p = pad_rect(r, 4);
+    local mv = chart_max(vals, maxv);
+    if n == 0 or p.w <= 0 or p.h <= 0 then
+      return
+    end;
+    if n == 1 then
+      local v = clamp_val(vals[0], mv);
+      local yy = p.y + p.h - v * p.h / mv;
+      gcircle(win, p.x + p.w / 2, yy, 3, color, true);
+      return
+    end;
+    local i = 0;
+    local px = 0;
+    local py = 0;
+    while i < n do
+      local v = clamp_val(vals[i], mv);
+      local xx = p.x + i * p.w / (n - 1);
+      local yy = p.y + p.h - v * p.h / mv;
+      if i > 0 then
+        gline(win, px, py, xx, yy, color, 2)
+      end;
+      px = xx;
+      py = yy;
+      i = i + 1
+    end
+  end
+
+  -- 横向进度条：pct 0..100；越界值先夹到区间；轨道为深灰，填充用 color。
+  export function ggauge(win: int, r: UiRect, pct: int, color: int)
+    local p = pad_rect(r, 2);
+    local pc = pct;
+    if pc < 0 then pc = 0 end;
+    if pc > 100 then pc = 100 end;
+    if p.w <= 0 or p.h <= 0 then
+      return
+    end;
+    gfill(win, p, 0x1E293B);
+    local fw = p.w * pc / 100;
+    if fw > 0 then
+      gfill(win, UiRect { x = p.x, y = p.y, w = fw, h = p.h }, color)
+    end;
+    gstroke(win, p, 0x334155, 1)
+  end
+
+  -- 迷你趋势线：窄幅折线、不带网格，末端加一个圆点；边界同 gseries。
+  export function gspark(win: int, r: UiRect, vals: int[], maxv: int, color: int)
+    local n = #vals;
+    local p = pad_rect(r, 2);
+    local mv = chart_max(vals, maxv);
+    if n == 0 or p.w <= 0 or p.h <= 0 then
+      return
+    end;
+    if n == 1 then
+      local v = clamp_val(vals[0], mv);
+      local yy = p.y + p.h - v * p.h / mv;
+      gcircle(win, p.x + p.w / 2, yy, 2, color, true);
+      return
+    end;
+    local i = 0;
+    local px = 0;
+    local py = 0;
+    while i < n do
+      local v = clamp_val(vals[i], mv);
+      local xx = p.x + i * p.w / (n - 1);
+      local yy = p.y + p.h - v * p.h / mv;
+      if i > 0 then
+        gline(win, px, py, xx, yy, color, 1)
+      end;
+      px = xx;
+      py = yy;
+      i = i + 1
+    end;
+    gcircle(win, px, py, 2, color, true)
+  end
+end

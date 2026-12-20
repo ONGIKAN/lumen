@@ -1,7 +1,7 @@
-# Lumen v0.10.1
+# Lumen v0.11.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.10.1-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.11.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -10,6 +10,18 @@
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
 这个版本的重点不是语言本身好看，而是**能不能建大型项目**——P0 到 P6 六个阶段全部落地。
+
+## v0.11.0 新增了什么
+
+**把「做 GUI」和「做服务」直接内置进语言，一行依赖都不装。**
+
+- **编译内置原语 36 条**：GUI 13 条（`gui_open/fill/stroke/line/circle/text/present/poll/size/should_close/…`，X11 在首次开窗时 `dlopen`，没装 X11 的机器照样编译）、网络 8 条（`net_listen/accept/connect/send/recv/close/timeout/peer`）、系统 14 条（`sys_mkdir/list/size/mtime_ms/cwd/sleep_ms/mono_ms/pid/hostname/setenv/timefmt/…`）、`append_file_ok`。三档（解释 / JIT / C 原生）同表同语义：失败写错误槽、不 fatal。
+- **10 个语言侧框架模块**：`std/gui.lm`（窗口/事件/主题/图表）、`std/widgets.lm`（9 个即时模式控件）、`std/net.lm` + `std/http.lm`（HTTP/1.1 服务端 + 客户端）、`std/path.lm`、`std/log.lm`、`std/config.lm`、`std/rand.lm`、`std/task.lm`（周期调度 + 线程池）、`std/app.lm`（应用容器）。
+- **三个演示应用**：`apps/widget-gallery`（控件画廊，截图见 `apps/widget-gallery/shots/`）、`apps/http-lab`（路由/静态文件/畸形请求实验室）、`apps/consoled`（一个进程里同时跑 HTTP 服务 + GUI 实时看板 + 采样线程的「超大型服务」）。
+- **一键验收**：`dev/verify-framework.sh`（编译全部演示 + 断言式自测 + Xvfb 截图做像素统计断言 + curl 断言 + 静态目录逃逸防护）。
+- **四个真 bug，都是本轮实测逼出来的**：`read_file` 读 `/proc` 这类 `st_size==0` 的伪文件恒为空；错误槽跨调用粘滞导致「日志读成功被当失败」；`substr` 严格越界让日志行变空串；**增量编译缓存没把运行时头纳入哈希**——改运行时 `static inline` 内建后模块 `.o` 命中旧缓存，改了却「没生效」。详见 `docs/CHANGELOG.md`。
+
+文档：`docs/framework.md`（设计、原语表、模块、约束、验收证据）、`docs/std.md`（函数清单）。
 
 ## 快速开始
 

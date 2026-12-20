@@ -1,0 +1,133 @@
+-- std/log.lm —— 分级日志与尾部读取（标准库 P3 服务包）
+-- 边界（务必阅读）：
+-- 1. 级别：0 DEBUG、1 INFO、2 WARN、3 ERROR；消息级别低于 logger.level 时不写文件、不计入 count。
+-- 2. 写文件走追加（append_file_ok，O_APPEND），不做轮转、不做异步缓冲；echo=true 时同时打到 stdout。
+-- 3. 时间戳取墙钟 time_ms()，经 sys_timefmt 本地时区格式化；受系统调表影响，不保证单调不减。
+-- 4. Logger 按值传递：标量字段修改不会回写调用方，所有写日志函数返回更新后的 logger，必须接回。
+-- 5. read_tail：文件不存在返回空数组；不解析级别 / 时间，只按行回读最后 max_lines 行。
+
+module log
+  -- 结构体字段顺序即 ABI：path 日志文件路径，level 写入阈值，echo 是否同步打印，count 已写出条数。
+  type Logger = struct path: string, level: int, echo: bool, count: int end
+
+  -- 级别名（与数值一一对应）；越界级别返回 "?"。
+  export function lg_level_name(lv: int): string
+    if lv == 0 then
+      return "DEBUG"
+    end;
+    if lv == 1 then
+      return "INFO"
+    end;
+    if lv == 2 then
+      return "WARN"
+    end;
+    if lv == 3 then
+      return "ERROR"
+    end;
+    return "?"
+  end
+
+  -- 拼一行日志："2026-12-20 23:10:00 [INFO ] tag: msg"。
+  -- 级别名在方括号内左对齐占 5 字符：DEBUG / INFO / WARN / ERROR。
+  export function lg_line(lv: int, tag: string, msg: string): string
+    local ts = sys_timefmt("%Y-%m-%d %H:%M:%S", time_ms());
+    local name = lg_level_name(lv);
+    local pad = "";
+    local i = 0;
+    while i < 5 - #name do
+      pad = pad .. " ";
+      i = i + 1
+    end;
+    return ts .. " [" .. name .. pad .. "] " .. tag .. ": " .. msg
+  end
+
+  -- 新建 logger。level 为写入阈值（见文件头）；echo 控制是否同步打印到 stdout。
+  export function lg_open(path: string, level: int, echo: bool): Logger
+    return Logger { path = path, level = level, echo = echo, count = 0 }
+  end
+
+  -- 私有：按级别写一条；返回更新后的 logger（count+1，仅计入实际写出的消息）。
+  function write(lg: Logger, lv: int, tag: string, msg: string): Logger
+    if lv < lg.level then
+      return lg
+    end;
+    local line = lg_line(lv, tag, msg);
+    append_file_ok(lg.path, line .. "\n");
+    if lg.echo then
+      print(line)
+    end;
+    lg.count = lg.count + 1;
+    return lg
+  end
+
+  -- DEBUG 级消息。
+  export function lg_debug(lg: Logger, tag: string, msg: string): Logger
+    return write(lg, 0, tag, msg)
+  end
+
+  -- INFO 级消息。
+  export function lg_info(lg: Logger, tag: string, msg: string): Logger
+    return write(lg, 1, tag, msg)
+  end
+
+  -- WARN 级消息。
+  export function lg_warn(lg: Logger, tag: string, msg: string): Logger
+    return write(lg, 2, tag, msg)
+  end
+
+  -- ERROR 级消息。
+  export function lg_err(lg: Logger, tag: string, msg: string): Logger
+    return write(lg, 3, tag, msg)
+  end
+
+  -- 已写出的消息条数（被级别过滤掉的不计入）。
+  export function lg_count(lg: Logger): int
+    return lg.count
+  end
+
+  -- 回读文件最后 max_lines 行；文件不存在 / 读取失败返回空数组。
+  -- 不做级别过滤，原始行按出现顺序返回。
+  export function lg_read_tail(path: string, max_lines: int): string[]
+    local out: string[] = [];
+    -- 先把错误槽清空：错误槽是全局的，上一个失败的 accept/poll 会把它留脏，
+    -- 不清理就会把「文件读成功」误判成失败。
+    clear_error();
+    local text = read_file_ok(path);
+    if has_error() == 1 then
+      clear_error();
+      return out
+    end;
+    -- 复用 fs.lm 的切行口径：按 \n 切段，末尾换行不产生空尾行。
+    local lines: string[] = [];
+    local n = #text;
+    if n == 0 then
+      return out
+    end;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(text, i) == 10 then
+        push(lines, substr(text, start, i));
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    if start < n then
+      push(lines, substr(text, start, n))
+    end;
+    local total = #lines;
+    local take = max_lines;
+    if take < 0 then
+      take = 0
+    end;
+    if take > total then
+      take = total
+    end;
+    local j = total - take;
+    while j < total do
+      push(out, lines[j]);
+      j = j + 1
+    end;
+    return out
+  end
+end

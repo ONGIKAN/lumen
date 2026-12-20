@@ -2,6 +2,37 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.11.0] - 2026-12-20（Wave-8，当日第四轮）
+
+**内置图形与服务框架**：GUI、TCP、系统原语沉进运行时，语言侧 10 个模块 + 3 个演示应用。目标不是「能画一个窗口」，而是**不装任何第三方依赖就能写出一个带界面的服务**——`apps/consoled` 就是这句话的证明：一个进程里 HTTP 服务、GUI 看板、后台采样线程同时在跑。
+
+### 新增
+
+- **GUI 原语 13 条**（`gui_open/gui_close/gui_clear/gui_fill/gui_stroke/gui_line/gui_circle/gui_text/gui_text_width/gui_present/gui_poll/gui_size/gui_should_close`）：X11 后端，**首次 `gui_open` 才 `dlopen("libX11.so.6")`**，所以没有 X11 的机器照样编译、照样跑非 GUI 程序；双缓冲（Pixmap + `XCopyArea`），`gui_open` 内循环等 `MapNotify` 才返回（窗口管理器 reparent 是异步的，不等就会丢第一帧），`gui_poll` 收到 `Expose` 时自动重铺最后一帧再报事件。事件打包 `type<<56 | key<<48 | x<<24 | y<<24`，对外事件号：1 键盘按下 / 2 鼠标按下 / 3 鼠标松开 / 4 移动 / 5 曝光 / 6 尺寸变化 / 7 关窗请求。文本走 X11 核心字体，**只支持 ASCII**。
+- **网络原语 8 条**（`net_listen/accept/connect/send/recv/close/timeout/peer`）：POSIX socket + `SO_RCVTIMEO`，`net_accept` 配 `net_timeout` 可以做可停止的服务循环。
+- **系统原语 14 条**（`sys_mkdir/remove/rename/list/is_dir/size/mtime_ms/cwd/sleep_ms/mono_ms/pid/hostname/setenv/timefmt`）+ `append_file_ok`。
+- **三档一致**：解释档实装 `net_*` / `sys_*`（Rust 标准库），GUI 在解释档 `gui_open` 返回 -1 并在错误槽写明「图形原语只在 C 后端实装」；Windows 是明确报错的桩，不是静默零值。`builtins.rs` 单一来源表 65 条，`tests/builtins_table.rs` 5 项断言全绿。
+- **语言侧 10 个模块**：`std/gui.lm`（`UiRect`/`UiEvent`/`UiTheme` + 27 个导出：几何、文字、图表 `gbars/gseries/ggauge/gspark`）、`std/widgets.lm`（`wg_titlebar/panel/label/button/progress/badge/kv/divider/table_head`）、`std/net.lm`（`ne_*` 11 个 + HTTP 客户端）、`std/http.lm`（`ht_*` 17 个：请求读取、路由、序列化、静态文件 + MIME + `..` 逃逸 403）、`std/path.lm`（`pt_*` 9 个）、`std/log.lm`（`lg_*` 9 个，级别/时间戳/尾部读取）、`std/config.lm`（`cf_*` 8 个，`[section]` 前缀 + 环境变量优先）、`std/rand.lm`（`rd_*` 6 个，确定性 LCG）、`std/task.lm`（`tk_*` 11 个：周期调度器 + `chan`/`shared` 线程池）、`std/app.lm`（`ap_*` 7 个：装机信息、uptime、横幅、状态 JSON）。
+- **三个演示应用**：`apps/widget-gallery`（控件画廊 + `run.sh`）、`apps/http-lab`（`/health`、`/static/*`、`POST /echo`、畸形请求 400/413/431 全覆盖）、`apps/consoled`（HTTP 服务 + GUI 看板 + 采样线程 + 日志/配置/path/task 全家桶，`--headless` / `--requests N` / `--seconds N`）。
+- **`dev/verify-framework.sh`**：一键编译 12 个程序、跑 6 个断言式自测、Xvfb 上真实开窗并用 PIL 做「画面非单色」统计断言、consoled 与 http-lab 的 curl 断言、`/static/../etc/passwd` 必须 403。
+
+### 修复（都是本轮实测逼出来的，不是纸面推演）
+
+- **`read_file` 读 `/proc`、`/sys` 恒为空**：`read_entire` 只按 `stat` 报的 `st_size` 申请缓冲，伪文件报 0 字节，于是读到空串——`consoled` 的内存占用一直显示 0%。改为按块读到 EOF（保留 `st_size` 只作容量提示）。
+- **增量编译缓存不跟踪运行时头（最阴的一个）**：`gui_*` 这类 `static inline` 内建是编进每个模块 `.o` 的，但 manifest 的命中条件只看模块源码哈希 / cc 参数，**改了运行时却命中旧 `.o`**，表现为「改了代码没生效」。manifest 升到 v2，新增 `rt` 字段（`lm_rt.h` + `rt.c` 的内容哈希）参与命中判定。
+- **错误槽粘滞导致「读成功被当失败」**：`net_accept` 超时、`gui_poll` 空转都会留下错误，`lg_read_tail` / `cf_load` 拿 `has_error()` 当读失败判据，于是看板日志区一片空白、配置加载误报。统一改成「`clear_error()` → 读 → `has_error()`」。
+- **`std/string.lm` 的 `substr` 严格越界**：`hi > #s` 直接返回空串并写错误槽，`substr(line, 0, 96)` 把 65 字符的日志行切成空串——同样是看板空白的原因之一，调用侧改为先夹长度。
+- **GUI 事件号与文档不一致**：运行时把 X11 原始事件号直接当对外事件号（KeyPress=2、ButtonPress=4），与契约的 1/2/3/4 错位。现按契约映射，键盘松开不对外报，鼠标按下/松开带按钮号。
+- **`WM_DELETE_WINDOW` 永远收不到**：`LmXClientEv` 照按键事件的布局写，`data[0]` 读在错误偏移，关窗请求永远匹配不上，点窗口关闭按钮没反应。按 `XClientMessageEvent` 真实布局修正，`kind=7` 现在可端到端复现（自写的 `sendclose` 投递 → 进程干净退出）。
+- **`tests/stdlib.rs` 的黄金对拍守门**：新增 `SELF_ASSERT` 豁免表（9 个自断言示例：输出含 cwd / 主机名 / 时间戳 / 线程调度顺序，天然没有稳定黄金输出），并保留「豁免项必须存在对应文件」的僵尸条目检查。
+
+### 验收（本次实跑）
+
+- `cargo test --release`：全部测试二进制绿（含 `builtins_table` 5 项、`stdlib` 2 项、`version` 校验 0.11.0）。
+- `dev/verify-framework.sh`：编译 12 个程序 + 自测 6 个 + GUI 4 张截图 + HTTP 13 项断言，全绿（输出见 `dev/waves/2026-12-20-wave8.md`）。
+- GUI 截图像素统计：widget-gallery `1000×660`，RGB 标准差 `[32.7, 22.0, 51.4]`；consoled 看板 `980×620` 同上非单色。
+- HTTP 实测：`/health` 200、`/api/status` 200（含 pid/uptime/cpu/mem）、`/api/metrics` 200、`/api/logs?n=3` 200、`POST /api/log` 200 且 body 落到日志文件、`/nope` 404、`/static/../etc/passwd` 403。
+
 ## [0.10.1] - 2026-12-20（Wave-7 收尾补丁）
 
 测试夹具修复，**二进制与语言语义无任何变化**（发行包只多出本条目与 `tests/` 源码）。

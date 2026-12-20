@@ -1,0 +1,98 @@
+-- std/examples/gui_geometry.lm —— gui.lm 几何 / 组色纯逻辑自测（不开窗，lumen run 也可跑）
+-- 覆盖：gcolor 夹色、ginset 内缩、gsplit_row / gsplit_col 均分、ghit 命中边界。
+-- 不调用任何需要 X 显示的绘制原语；断言失败计入 FAIL 并打印明细。
+
+import "../gui.lm"
+
+function main(): int
+  local pass = 0;
+  local fail = 0;
+
+  -- 1. gcolor：标准分量与越界夹色
+  local c1 = gcolor(255, 0, 0);
+  if c1 == 16711680 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL gcolor(255,0,0) = " .. to_string(c1))
+  end;
+
+  -- 300 夹到 255，-10 夹到 0，128 保留 → 0xFF0080 = 16711808
+  local c2 = gcolor(300, -10, 128);
+  if c2 == 16711808 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL gcolor clamp = " .. to_string(c2))
+  end;
+
+  -- 2. ginset：四周内缩，宽高收到合法值
+  local r = UiRect { x = 10, y = 20, w = 100, h = 60 };
+  local q = ginset(r, 5, 4);
+  if q.x == 15 and q.y == 24 and q.w == 90 and q.h == 52 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL ginset = (" .. to_string(q.x) .. "," .. to_string(q.y) .. "," .. to_string(q.w) .. "," .. to_string(q.h) .. ")")
+  end;
+
+  -- 内缩过量时宽高收到 0，不出现负宽高
+  local q2 = ginset(r, 200, 200);
+  if q2.w == 0 and q2.h == 0 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL ginset overflow w/h = " .. to_string(q2.w) .. "," .. to_string(q2.h))
+  end;
+
+  -- 3. gsplit_row：3 列均分，gap=10，宽 300 → 每格 (300-20)/3=93
+  local base = UiRect { x = 0, y = 0, w = 300, h = 60 };
+  local col0 = gsplit_row(base, 3, 10, 0);
+  local col2 = gsplit_row(base, 3, 10, 2);
+  if col0.x == 0 and col0.w == 93 and col2.x == 206 and col2.w == 93 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL gsplit_row col0=(" .. to_string(col0.x) .. "," .. to_string(col0.w) .. ") col2=(" .. to_string(col2.x) .. "," .. to_string(col2.w) .. ")")
+  end;
+
+  -- n<=1 原样返回
+  local alone = gsplit_row(base, 1, 10, 0);
+  if alone.w == base.w and alone.h == base.h then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL gsplit_row n=1")
+  end;
+
+  -- 4. gsplit_col：3 行均分，gap=10，高 60 → 每格 (60-20)/3=13
+  local row0 = gsplit_col(base, 3, 10, 0);
+  local row2 = gsplit_col(base, 3, 10, 2);
+  if row0.y == 0 and row0.h == 13 and row2.y == 46 and row2.h == 13 then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL gsplit_col row0=(" .. to_string(row0.y) .. "," .. to_string(row0.h) .. ") row2=(" .. to_string(row2.y) .. "," .. to_string(row2.h) .. ")")
+  end;
+
+  -- 5. ghit：命中 / 边界 / 外侧
+  local hr = UiRect { x = 10, y = 10, w = 50, h = 50 };
+  if ghit(hr, 20, 20) and ghit(hr, 10, 10) then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL ghit inside")
+  end;
+  if not ghit(hr, 9, 20) and not ghit(hr, 60, 20) and not ghit(hr, 20, 60) then
+    pass = pass + 1
+  else
+    fail = fail + 1;
+    print("FAIL ghit outside")
+  end;
+
+  print("geometry PASS=" .. to_string(pass) .. " FAIL=" .. to_string(fail));
+  if fail > 0 then
+    return 1
+  end;
+  return 0
+end

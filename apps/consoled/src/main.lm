@@ -1,0 +1,482 @@
+-- Lumen Consoled —— 超大型项目服务演示：HTTP 服务 + GUI 实时看板 + 日志/配置/工作线程
+--
+-- 结构：
+--   main()      解析参数 → 载入配置 → 建日志 → 监听端口 → 起采样线程 + 服务线程 → 进 GUI/无头主循环
+--   serve()     服务线程：accept 一个连接、读一个请求、路由、回一个响应、关连接
+--   sampler()   采样线程：/proc/stat 与 /proc/meminfo → CPU 占用、内存占用 → chan + shared
+--   handle()    路由表：/、/health、/api/status、/api/metrics、/api/logs、/api/log、/static/*
+--   draw_*()    看板绘制：标题栏、状态面板、CPU 曲线、内存仪表、请求计数、日志尾巴
+--
+-- 运行：
+--   ./consoled                 GUI 看板（需要 DISPLAY）
+--   ./consoled --headless     纯服务模式（CI 用）
+--   ./consoled --port 18501 --requests 3 --seconds 10 --headless
+-- 工作目录要求：apps/consoled（conf/ 与 static/ 相对当前目录）。
+
+import "../../../std/gui.lm"
+import "../../../std/widgets.lm"
+import "../../../std/http.lm"
+import "../../../std/net.lm"
+import "../../../std/log.lm"
+import "../../../std/string.lm"
+import "../../../std/json.lm"
+import "../../../std/config.lm"
+import "../../../std/app.lm"
+
+type Opts = struct port: int, headless: int, max_reqs: int, max_secs: int end
+
+-- ---------------- 参数与环境 ----------------
+
+function parse_opts(argv: string[]): Opts
+  local o = Opts { port = 0, headless = 0, max_reqs = 0, max_secs = 0 };
+  local i = 0;
+  while i < #argv do
+    local a = argv[i];
+    if a == "--headless" then
+      o.headless = 1
+    elseif a == "--port" and i + 1 < #argv then
+      o.port = to_int(argv[i + 1]);
+      i = i + 1
+    elseif a == "--requests" and i + 1 < #argv then
+      o.max_reqs = to_int(argv[i + 1]);
+      i = i + 1
+    elseif a == "--seconds" and i + 1 < #argv then
+      o.max_secs = to_int(argv[i + 1]);
+      i = i + 1
+    end;
+    i = i + 1
+  end;
+  return o
+end
+
+-- ---------------- 系统指标 ----------------
+
+-- /proc/stat 首行 → [total_ticks, idle_ticks]
+function cpu_ticks(): int[]
+  clear_error();
+  local s = read_file_ok("/proc/stat");
+  if s == "" then
+    return [0, 0]
+  end;
+  local nl = find(s, "\n");
+  local line = s;
+  if nl >= 0 then
+    line = substr(s, 0, nl)
+  end;
+  local parts = split(line, " ");
+  local total = 0;
+  local idle = 0;
+  local i = 1;
+  while i < #parts do
+    local p = parts[i];
+    if p != "" then
+      local v = to_int(p);
+      total = total + v;
+      if i == 4 or i == 5 then
+        idle = idle + v
+      end
+    end;
+    i = i + 1
+  end;
+  return [total, idle]
+end
+
+-- /proc/meminfo 里取某字段的 kB 数；找不到返回 0。
+function mem_kb(text: string, key: string): int
+  local lines = split(text, "\n");
+  local i = 0;
+  while i < #lines do
+    local ln = lines[i];
+    if starts_with(ln, key) then
+      local rest = substr(ln, #key, #ln);
+      local parts = split(rest, " ");
+      local j = 0;
+      while j < #parts do
+        if parts[j] != "" then
+          return to_int(parts[j])
+        end;
+        j = j + 1
+      end
+    end;
+    i = i + 1
+  end;
+  return 0
+end
+
+function mem_used_pct(): int
+  clear_error();
+  local s = read_file_ok("/proc/meminfo");
+  if s == "" then
+    return 0
+  end;
+  local total = mem_kb(s, "MemTotal:");
+  local avail = mem_kb(s, "MemAvailable:");
+  if total <= 0 then
+    return 0
+  end;
+  local used = total - avail;
+  if used < 0 then
+    used = 0
+  end;
+  return used * 100 / total
+end
+
+-- ---------------- 采样线程 ----------------
+
+-- 每 500ms 采一次：chan 给 GUI 画曲线，shared 给 HTTP 线程读最新值。
+-- 打包方式：cpu_permille * 1000 + mem_pct（mem < 1000 恒成立）。
+function sampler(ch: chan[int], last: shared[int], stop: shared[int]): void
+  local pt = 0;
+  local pi = 0;
+  local first = true;
+  while stop.load() == 0 do
+    local t = cpu_ticks();
+    local total = t[0];
+    local idle = t[1];
+    local permille = 0;
+    if not first and total > pt then
+      local dt = total - pt;
+      local di = idle - pi;
+      if dt > 0 then
+        permille = (dt - di) * 1000 / dt
+      end;
+      if permille < 0 then
+        permille = 0
+      end;
+      if permille > 1000 then
+        permille = 1000
+      end
+    end;
+    pt = total;
+    pi = idle;
+    first = false;
+    local packed = permille * 1000 + mem_used_pct();
+    last.store(packed);
+    ch.send(packed);
+    sys_sleep_ms(500)
+  end
+end
+
+-- ---------------- HTTP 路由 ----------------
+
+function json_lines(lines: string[]): string
+  local out = "[";
+  local i = 0;
+  while i < #lines do
+    if i > 0 then
+      out = out .. ","
+    end;
+    out = out .. json_str(lines[i]);
+    i = i + 1
+  end;
+  return out .. "]"
+end
+
+-- 处理一个请求并回写。返回更新后的 logger（count 自增）。
+function handle(fd: int, req: HttpReq, a: AppState, lg: Logger, reqs: shared[int], last: shared[int], root: string): Logger
+  local path = req.path;
+  local packed = last.load();
+  local permille = packed / 1000;
+  local mem = packed % 1000;
+  local m = req.method;
+
+  if m == "GET" and path == "/" then
+    ht_send(fd, ht_static(root .. "/static", "/index.html"));
+    return lg
+  end;
+
+  if m == "GET" and path == "/health" then
+    ht_send(fd, ht_res_json(200, "{\"status\":\"ok\"}"));
+    return lg
+  end;
+
+  if m == "GET" and path == "/api/status" then
+    local body = ap_status_json(a, sys_hostname(), permille, mem, reqs.load());
+    ht_send(fd, ht_res_json(200, body));
+    return lg
+  end;
+
+  if m == "GET" and path == "/api/metrics" then
+    local pairs: string[] = [
+      "cpu_permille", json_int(permille),
+      "mem_pct", json_int(mem),
+      "requests", json_int(reqs.load()),
+      "uptime_ms", json_int(ap_uptime_ms(a)),
+      "pid", json_int(sys_pid()),
+    ];
+    ht_send(fd, ht_res_json(200, json_obj(pairs)));
+    return lg
+  end;
+
+  if m == "GET" and path == "/api/logs" then
+    local n = 20;
+    local q = ht_query_param(req, "n");
+    if q != "" then
+      local v = to_int(q);
+      if v > 0 and v <= 200 then
+        n = v
+      end
+    end;
+    local tail = lg_read_tail(a.log_path, n);
+    ht_send(fd, ht_res_json(200, json_lines(tail)));
+    return lg
+  end;
+
+  if m == "POST" and path == "/api/log" then
+    local lg2 = lg_info(lg, "api", req.body);
+    ht_send(fd, ht_res_json(201, "{\"logged\":true}"));
+    return lg2
+  end;
+
+  if m == "GET" and starts_with(path, "/static/") then
+    local rel = substr(path, 7, #path);
+    ht_send(fd, ht_static(root .. "/static", "/" .. rel));
+    return lg
+  end;
+
+  ht_send(fd, ht_res_text(404, "not found\n"));
+  return lg
+end
+
+-- 服务线程：轮询式 accept（200ms 超时），收到 stop 就退出。
+function serve(listen: int, stop: shared[int], reqs: shared[int], a: AppState, lg: Logger, last: shared[int], root: string): void
+  local my = lg;
+  my = lg_info(my, "http", "serving on 127.0.0.1:" .. to_string(a.port));
+  while stop.load() == 0 do
+    net_timeout(listen, 200);
+    local fd = net_accept(listen);
+    if fd >= 0 then
+      local req = ht_read_request(fd, 65536);
+      if req.path != "" then
+        my = handle(fd, req, a, my, reqs, last, root)
+      else
+        ht_send(fd, ht_res_text(400, "bad request\n"))
+      end;
+      net_close(fd);
+      reqs.fetch_add(1)
+    end
+  end
+end
+
+-- ---------------- GUI 看板 ----------------
+
+function push_hist(hist: int[], v: int, cap: int): int[]
+  local out = hist;
+  push(out, v);
+  while #out > cap do
+    local i = 0;
+    local trimmed: int[] = [];
+    while i < #out - 1 do
+      push(trimmed, out[i + 1]);
+      i = i + 1
+    end;
+    out = trimmed
+  end;
+  return out
+end
+
+function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: int[], reqs: int, uptime: string, logs: string[]): void
+  local w = gwidth(win);
+  local h = gheight(win);
+  gclear(win, th.bg);
+  wg_titlebar(win, UiRect { x = 0, y = 0, w = w, h = 64 }, "LUMEN CONSOLED",
+    a.version .. "  built-in framework demo", th);
+
+  local body = UiRect { x = 16, y = 76, w = w - 32, h = h - 132 };
+  local left = gsplit_row(body, 2, 12, 0);
+  local right = gsplit_row(body, 2, 12, 1);
+  local lt = gsplit_col(left, 2, 12, 0);
+  local lb = gsplit_col(left, 2, 12, 1);
+
+  -- 左上面板：服务状态
+  wg_panel(win, lt, "SERVICE", th);
+  local r = ginset(lt, 12, 34);
+  local row = gsplit_col(r, 6, 6, 0);
+  wg_kv(win, row, "host", sys_hostname(), th);
+  row = gsplit_col(r, 6, 6, 1);
+  wg_kv(win, row, "port", to_string(a.port), th);
+  row = gsplit_col(r, 6, 6, 2);
+  wg_kv(win, row, "pid", to_string(sys_pid()), th);
+  row = gsplit_col(r, 6, 6, 3);
+  wg_kv(win, row, "uptime", uptime, th);
+  row = gsplit_col(r, 6, 6, 4);
+  wg_kv(win, row, "requests", to_string(reqs), th);
+  row = gsplit_col(r, 6, 6, 5);
+  wg_kv(win, row, "log", "var/consoled.log", th);
+
+  -- 左下面板：日志尾巴
+  wg_panel(win, lb, "LOG TAIL", th);
+  local lr = ginset(lb, 10, 32);
+  local n = #logs;
+  local show = 7;
+  local i = 0;
+  while i < show and i < n do
+    local rr = gsplit_col(lr, show, 2, i);
+    local idx = i;
+    if n >= show then
+      idx = n - show + i
+    end;
+    local line = logs[idx];
+    -- string.lm 的 substr 越界会报错返回空串，所以先夹到行长
+    local cut = #line;
+    if cut > 58 then
+      cut = 58
+    end;
+    wg_label(win, rr, substr(line, 0, cut), th.muted, 0);
+    i = i + 1
+  end;
+
+  -- 右上面板：CPU 历史曲线
+  wg_panel(win, gsplit_col(right, 2, 12, 0), "CPU", th);
+  local cpu_r = ginset(gsplit_col(right, 2, 12, 0), 12, 32);
+  gseries(win, cpu_r, hist, 1000, th.accent);
+  local curl = hist;
+  local cpu_now = 0;
+  if #curl > 0 then
+    cpu_now = curl[#curl - 1] / 10
+  end;
+  wg_label(win, UiRect { x = cpu_r.x, y = cpu_r.y - 2, w = 120, h = 16 },
+    to_string(cpu_now) .. "%  " .. to_string(#hist) .. " samples", th.accent2, 1);
+
+  -- 右下面板：内存 + 请求数
+  local rb = gsplit_col(right, 2, 12, 1);
+  wg_panel(win, rb, "MEMORY / TRAFFIC", th);
+  local mr = ginset(rb, 12, 34);
+  local mr1 = gsplit_col(mr, 3, 8, 0);
+  wg_progress(win, mr1, "mem", memp_val(memp), 100, th);
+  local mr2 = gsplit_col(mr, 3, 8, 1);
+  wg_label(win, mr2, "requests handled: " .. to_string(reqs), th.text, 1);
+  local mr3 = gsplit_col(mr, 3, 8, 2);
+  wg_badge(win, mr3.x, mr3.y, "HTTP/1.1", th.accent, th.bg);
+  wg_badge(win, mr3.x + 94, mr3.y, "TCP", th.accent2, th.bg);
+  wg_badge(win, mr3.x + 146, mr3.y, "X11", th.ok, th.bg);
+
+  -- 底部提示
+  wg_divider(win, UiRect { x = 16, y = h - 34, w = w - 32, h = 1 }, th.border);
+  gtext(win, 18, h - 16, "Q / Esc  quit    click  force refresh", th.muted, 0);
+end
+
+-- 历史内存值取最后一个；空数组返回 0。
+function memp_val(a: int[]): int
+  if #a == 0 then
+    return 0
+  end;
+  return a[#a - 1]
+end
+
+-- ---------------- 主流程 ----------------
+
+function main(): int
+  local opts = parse_opts(get_args());
+  local root = sys_cwd();
+  sys_mkdir(root .. "/var", 1);
+
+  local cfg = cf_load(root .. "/conf/consoled.conf");
+  local port = cf_get_int(cfg, "server.port", 18500);
+  if opts.port > 0 then
+    port = opts.port
+  end;
+  local a = ap_new("lumen-consoled", "0.11.0", root, port, root .. "/var/consoled.log");
+  local lg = lg_open(a.log_path, 1, true);
+  lg = lg_info(lg, "boot", "config=" .. "conf/consoled.conf" .. " port=" .. to_string(port));
+
+  local listen = net_listen("127.0.0.1", port);
+  if listen < 0 then
+    print("无法监听 127.0.0.1:" .. to_string(port) .. " — " .. last_error());
+    return 2
+  end;
+
+  print(ap_banner(a));
+
+  local stop = shared[int](0);
+  local reqs = shared[int](0);
+  local last = shared[int](0);
+  local ch = chan[int](0);
+  local fs = spawn sampler(ch, last, stop);
+  local srv = spawn serve(listen, stop, reqs, a, lg, last, root);
+
+  local gui_on = 1;
+  if opts.headless == 1 then
+    gui_on = 0
+  end;
+  local win = -1;
+  if gui_on == 1 then
+    win = gopen(980, 620, "Lumen Consoled");
+    if win < 0 then
+      print("GUI 不可用（" .. last_error() .. "），退回无头模式");
+      gui_on = 0
+    end
+  end;
+
+  local th = gtheme_dark();
+  local hist: int[] = [];
+  local memp: int[] = [];
+  local t0 = sys_mono_ms();
+  local quit = 0;
+  lg = lg_info(lg, "boot", "entered main loop gui=" .. to_string(gui_on));
+
+  while quit == 0 do
+    -- 采样 → 历史
+    local guard = 0;
+    while guard < 8 and ch.len() > 0 do
+      local v = ch.recv();
+      hist = push_hist(hist, v / 1000, 120);
+      memp = push_hist(memp, v % 1000, 120);
+      guard = guard + 1
+    end;
+
+    if gui_on == 1 then
+      local tail = lg_read_tail(a.log_path, 8);
+      draw_dashboard(win, th, a, hist, memp, reqs.load(), ap_fmt_ms(ap_uptime_ms(a)), tail);
+      gpresent(win);
+
+      local e = gpoll(win);
+      local k = 0;
+      while k < 8 and e.kind != 0 do
+        if e.kind == 7 then
+          quit = 1
+        end;
+        if e.kind == 1 and (e.key == 24 or e.key == 9) then
+          quit = 1
+        end;
+        if e.kind == 2 then
+          hist = []
+        end;
+        if e.kind == 5 then
+          -- 曝光：重铺由运行时兜底，这里补一次完整重绘
+          draw_dashboard(win, th, a, hist, memp, reqs.load(), ap_fmt_ms(ap_uptime_ms(a)), tail);
+          gpresent(win)
+        end;
+        e = gpoll(win);
+        k = k + 1
+      end;
+      if gclosed(win) then
+        quit = 1
+      end
+    end;
+
+    sys_sleep_ms(50);
+
+    local el = sys_mono_ms() - t0;
+    if opts.max_reqs > 0 and reqs.load() >= opts.max_reqs then
+      quit = 1
+    end;
+    if opts.max_secs > 0 and el >= opts.max_secs * 1000 then
+      quit = 1
+    end
+  end;
+
+  -- 收尾
+  lg = lg_info(lg, "boot", "shutting down");
+  stop.store(1);
+  net_close(listen);
+  srv.get();
+  fs.get();
+  if gui_on == 1 then
+    gclose(win)
+  end;
+  local line = ap_shutdown_line(a, reqs.load());
+  lg = lg_info(lg, "boot", line);
+  print(line);
+  return 0
+end
