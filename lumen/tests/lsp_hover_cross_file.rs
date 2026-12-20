@@ -23,6 +23,14 @@ fn utf16_len(c: char) -> u32 {
     }
 }
 
+/// 原子落盘：先写同目录的 `.tmp`，再 `rename` 覆盖目标。并行用例即便共用目录，
+/// 也不会读到被截断的半个文件（`fs::write` 是截断后才写，读侧可能撞进空窗）。
+fn write_atomic(path: &std::path::Path, content: &str) {
+    let tmp = path.with_extension("tmp~");
+    std::fs::write(&tmp, content).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
+}
+
 /// 行内某个符号起始位置的 UTF-16 码元列（`rfind` 取最后一次出现，用于字段访问链）。
 fn col_of(line: &str, symbol: &str, last: bool) -> u32 {
     let start = if last {
@@ -74,7 +82,7 @@ fn write_cross_files(dir: &std::path::Path) -> String {
         "    return C { x = 1, y = 2 }",
         "end",
     ];
-    std::fs::write(dir.join("x_c.lm"), c_lines.join("\n") + "\n").unwrap();
+    write_atomic(&dir.join("x_c.lm"), &(c_lines.join("\n") + "\n"));
 
     let b_lines = vec![
         "import \"x_c.lm\"",
@@ -90,7 +98,7 @@ fn write_cross_files(dir: &std::path::Path) -> String {
         "    return { k = C { x = 9, y = 10 } }",
         "end",
     ];
-    std::fs::write(dir.join("x_b.lm"), b_lines.join("\n") + "\n").unwrap();
+    write_atomic(&dir.join("x_b.lm"), &(b_lines.join("\n") + "\n"));
 
     let a_lines = vec![
         "import \"x_b.lm\"",
@@ -123,7 +131,7 @@ fn write_cross_files(dir: &std::path::Path) -> String {
         "end",
     ];
     let a = dir.join("x_a.lm");
-    std::fs::write(&a, a_lines.join("\n") + "\n").unwrap();
+    write_atomic(&a, &(a_lines.join("\n") + "\n"));
 
     format!("file://{}", a.display())
 }
@@ -319,7 +327,7 @@ fn hover_cycle_import_does_not_hang() {
         "end",
     ];
     let a = dir.join("cyc_a.lm");
-    std::fs::write(&a, a_lines.join("\n") + "\n").unwrap();
+    write_atomic(&a, &(a_lines.join("\n") + "\n"));
 
     let b_lines = vec![
         "import \"cyc_a.lm\"",
@@ -328,7 +336,7 @@ fn hover_cycle_import_does_not_hang() {
         "end",
     ];
     let b = dir.join("cyc_b.lm");
-    std::fs::write(&b, b_lines.join("\n") + "\n").unwrap();
+    write_atomic(&b, &(b_lines.join("\n") + "\n"));
 
     let uri_a = format!("file://{}", a.display());
     let mut lsp = common::Lsp::spawn();

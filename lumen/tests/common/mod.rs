@@ -336,8 +336,17 @@ impl Lsp {
         self.raw_send(&body);
     }
 
+    /// 每次调用都给一个**独立**的临时目录：`lumen-lsp-test-<pid>-<seq>`。
+    ///
+    /// 只按 pid 命名会让同一测试二进制里的所有用例共用同一个目录——并行的用例互相当成
+    /// 「写夹具 → 读夹具」的对手，读到被 `fs::write` 截断的半个文件，症状是 import 来的
+    /// 类型表凭空消失（hover 退回「未知类型」）。CI 上就因此红过一次，本地快盘难以复现。
     pub fn tmp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lumen-lsp-test-{}", std::process::id()));
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir()
+            .join(format!("lumen-lsp-test-{}-{}", std::process::id(), seq));
         std::fs::create_dir_all(&dir).expect("建临时目录");
         dir
     }
