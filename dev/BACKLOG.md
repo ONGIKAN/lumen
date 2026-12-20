@@ -13,23 +13,23 @@
 | W4 | 标准库 `std/` 首批模块 | 新增 `std/*.lm` `tests/stdlib.rs` `docs/std.md` | `math/string/list` 双档输出一致，示例可 `lumen run` | 已合并 |
 | W5 | CI + 发行打包 + `lumen new` | `.github/workflows/ci.yml` `scripts/*.sh` `main.rs` `docs/CHANGELOG.md` | CI 能跑；`lumen new foo` 出可构建工程 | 已合并 |
 
-## 排队（Wave 6 收工后重排，2026-12-20）
+## 排队（Wave 7 收工后重排，2026-12-20 当日第二轮）
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|
-| S20b2 | ~~`lm_parfor` 与 CI 新 GCC 的完整回归~~ | 2026-12-20 push 后 CI 实跑：Linux 全流程（build/test/bootstrap/verify/fastcmp）2m39s **绿**、Windows 编译冒烟 38s 绿，`barr_three_modes_agree` 不再红 | **已合并** |
-| S13b | **基线累计采样**：2026-12-20 静默期 A/B 已做（几何平均 main/base 1.0363，struct 首轮 1.295、复测 0.989），判定**不重录**——现有基线不破损，重录会固化高方差内核的低谷 | 需要多轮静默期累计样本后再评估 struct/arr；禁止 `--tolerance` 放水 | **排队（中）** |
-| S3c2 | **闭包 JIT 阶段三收尾**：env 缓冲回收（每次创建 `8×槽数` 字节、JIT 运行期不回收）、闭包跨函数传递 / 进容器 / `Value::Closure` ↔ `lm_fnobj` 封送（原 S12b） | 需要可证明安全的释放时机与边界装箱；阶段三已支持嵌套句柄与死入口剔除 | 排队 |
-| S21b | **hover 第二期**：跨 import 文件结构体字段展开、类型别名展开、`chan/future/shared/fn` 内部成员、同条语句内声明先后 | 本期只做块级粒度；跨文件需要 loader 索引 | 排队 |
-| S22 | **结构体数组回归覆盖**：传参共享缓冲的空数组、多层嵌套空结构体数组、`--legacy` 关闭紧凑布局后的性能影响 | v0.8.0 已锁 8 形状 + 空字面量崩溃形状，剩余形状未锁定 | 排队 |
-| S17 | `fs.read` 对非「不存在」I/O 失败仍写「文件不存在」 | 需要把 `read_file_ok` 的原因分级暴露给 `.lm` 层 | 排队 |
-| S18b | `package.sh` 真实联网 `gh release upload` 路径未实测；跨平台仍只有静态清单 | 无 macOS/Windows 机器；发射线上传需真发一次 | 排队 |
-| S4 | `lmtypes.h`：跨模块共享 `lm_stdesc` 声明 | 依赖既有 `extern` 路径稳定 | 排队 |
-| S6 | `--legacy` / `--emit-c` 单 TU 路径接入 manifest | 缓存口径分叉；注意 legacy 现已不做紧凑 SARR | 排队 |
+| S6 | **`--legacy` / `--emit-c` 单 TU 路径接入 manifest**（次日首选） | 缓存口径分叉；注意 legacy 现已不做紧凑 SARR；P1/P2 已落地，口径不再变动 | 排队（最高） |
+| S22 | **结构体数组回归覆盖**：传参共享缓冲的空数组、多层嵌套空结构体数组、`--legacy` 关闭紧凑布局后的性能影响 | v0.8.0 已锁 8 形状、v0.10.0 未动 SARR；只剩测试文件，边际价值中等 | 排队（高） |
+| S24 | **闭包 env 句柄末使用点分析**：把「绑定名后按名调用」的 env 也回收（现在只回收 IIFE 窄情形，绑定闭包仍是 `8×槽数`/次创建泄漏） | 需要作用域级末使用点 + 块边界判定；`docs/closure-env-lifetime.md` 已写前提 | 排队（中） |
+| S21c | LSP 的 import 解析接入 `[deps]` 依赖根目录（现在只在同目录找） | 与 `loader::load_with_deps` 口径对齐即可，工作量小 | 排队（中） |
+| S4 | `lmtypes.h`：跨模块共享 `lm_stdesc` 声明 | 依赖既有 `extern` 路径稳定；会动 `rt.rs`，与 S24 需排开 | 排队 |
+| S13b | **基线累计采样**：2026-12-20 两轮静默期 A/B 均已判定「不重录」（几何平均 1.0363 / 1.0363 口径未达 `≤1.00`） | 需要更多轮静默期累计样本再评估 struct/arr；禁止 `--tolerance` 放水 | 排队（中） |
+| S18b | 跨平台发行清单仍只有静态口径；`gh release upload` 已在 v0.9.0 真联网实测通过 | 无 macOS/Windows 机器 | 排队（低） |
+| S3c2 | **闭包跨边界封送**：`Value::Closure` ↔ `lm_fnobj`、闭包进容器/跨函数传递（env 回收部分已由 S24 接手） | 需要边界装箱设计，改动面大 | 排队 |
 | S9 | 泛型（`function map<T>` 或类型参数结构体） | 改动面最大，先出设计文档 | 排队 |
 | S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器，只能出代码 + CI matrix | 排队 |
+| M4 | CI 护栏归档产物在真实 runner 首跑确认（`guard-report-<run_id>-<sha>`） | 需一次 push 后看 CI artifacts 列表 | 排队（观察项） |
 
-> S15 / S3c（嵌套句柄 + 死入口剔除）/ S21（收窄版）已于 Wave-6 落地，见「已完成」。S12 / S14 / S16 / S18（主体）/ S19 / S20 / `run_capture` 时钟源与墙钟 API 均已完成；S11 / S7 / S3b（阶段二）/ S13（口径主体）已于 Wave-4 落地；S1 / S2（主表部分）/ S5 / S8 已于 Wave-3 落地。
+> Wave-7 落地：S17（I/O 原因码 + `std/fs` 分级文案）、S21b（hover 跨 import）、S3c2 收窄（env 统计 + IIFE 归还）。S15 / S3c（嵌套句柄 + 死入口剔除）/ S21（收窄版）已于 Wave-6 落地；S12 / S14 / S16 / S18（主体）/ S19 / S20 / `run_capture` 时钟源与墙钟 API 均已完成；S11 / S7 / S3b（阶段二）/ S13（口径主体）已于 Wave-4 落地；S1 / S2（主表部分）/ S5 / S8 已于 Wave-3 落地。
 
 ## 已完成
 
@@ -38,6 +38,7 @@
 - Wave 3（v0.6.0）：`bool[]` 三档打通（S1）、内建名单单一来源（S2，还差 codegen/jit 两处）、`[deps]` 传递性（S5）、`std/` 第三批 fs/time（S8）、零捕获闭包进 JIT（S3 阶段一）、多段编译 extern 包装去重、`verify-all.sh` 接入 guard
 - Wave 4（v0.7.0）：非致命文件内建 `read_file_ok`/`write_file_ok`/`file_exists` 四档打通 + `std/fs` 真返回失败（S11）、LSP 增量同步 textDocumentSync=2 + UTF-16 换算（S7）、闭包 JIT 阶段二标量捕获进机器码（S3b）、护栏 5 子轮×3 次最小值中位数口径 + 方差标注（S13 主体）、官网交互收口、删除 `lumen/src/lib.rs.orig`
 - Wave 5（v0.8.0）：内建名单真正单一来源（S12，`BuiltinSig.c_name` + `codegen`/`jit` 手抄表删除 + `rt.rs` 定义一致性断言）、LSP `textDocument/hover`（S19）、结构体数组 8 形状三档回归（S14）、`--legacy` 结构体数组空字面量 SIGSEGV 修复（S20，审查发现、总管修）、三个非致命内建错误文案三档统一（S16）、`package.sh` 五类闸门（S18 主体）、官网站内搜索 + 无障碍
+- Wave 7（v0.10.0）：I/O 失败原因码 `io_error_code()` + `std/fs` 分级文案 + `read_entire` 读目录空指针修复（S17）、LSP hover 跨 import 字段链 + chan/future/shared 签名（S21b）、闭包 env 统计开关 + 16 字节头部布局 + IIFE env 即时归还（S3c2 收窄版）、`bench/guard.sh --json` + CI 护栏归档、`lumen version` 版本号单源化（总管修）+ `tests/version.rs`、IIFE 静默零改响亮中止（M2）
 - Wave 6（v0.9.0）：墙钟内建 `time_ms()` + 解释档 `clock` 时钟源 + `std/time.wall_*`（S15）、闭包 JIT 阶段三单次克隆 + `CapTy::EnvPtr` 嵌套句柄调用 + 死入口剔除（S3c 主体）、LSP hover 后缀链语义 + 分层作用域（S21 收窄版）、`fastcmp.sh` 两处闸门缺陷与 7 个语法 fixture 误判修复（S18c）、CI 补 fastcmp、`package.sh --tag` 缺参防护、`lm_parfor` 线程函数改 pthread 口径修新 GCC CI 红（总管）、官网/README v0.9.0
 
 ## 已否决（留档，别重提）

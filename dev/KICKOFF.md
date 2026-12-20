@@ -44,5 +44,6 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 4 | v0.7.0 | 非致命文件内建（`read_file_ok`/`write_file_ok`/`file_exists`）+ `std/fs` 真返回失败、LSP 增量同步（UTF-16）、闭包 JIT 标量捕获进机器码、护栏 5 子轮×3 次稳健口径、官网交互收口 | 已合并并推送 |
 | Wave 5 | v0.8.0 | 内建名单真单源（`BuiltinSig.c_name`，codegen/jit 手抄表删除）、LSP `hover`、结构体数组 8 形状回归、`--legacy` 结构体数组 SIGSEGV 修复、三档错误文案统一、`package.sh` 五类闸门、官网站内搜索 | 已合并并推送 |
 | Wave 6 | v0.9.0 | 墙钟 `time_ms()` + 解释档 `clock` 时钟源 + `std/time.wall_*`、闭包 JIT 阶段三（单次克隆 + EnvPtr 嵌套句柄 + 死入口剔除）、LSP hover 后缀链与分层作用域、fastcmp 闸门修复与 7 个语法 fixture 跳过、CI 补 fastcmp、`lm_parfor` 新 GCC 兼容 | 已合并并推送 |
+| Wave 7 | v0.10.0 | I/O 原因码 `io_error_code()` + `std/fs` 分级文案 + `read_entire` 读目录空指针修复、LSP hover 跨 import 字段链、闭包 env 统计 + IIFE 即时归还 + 生命周期设计文档、`bench/guard.sh --json` + CI 护栏归档、`lumen version` 版本号单源化、IIFE 静默零改响亮中止 | 已合并并推送 |
 
-排队区见 `dev/BACKLOG.md`。下一轮首选 **S3c2**「闭包 env 缓冲回收 + `Value::Closure` ↔ `lm_fnobj` 跨边界封送」，其次 **S22**「结构体数组剩余形状回归」与 **S21b**「hover 跨 import 字段 / 类型别名」。S15 / S3c（主体）/ S21（收窄）/ S20b2（CI 已实测转绿）/ S16 / S19 / S20 已完成，别再重提。
+排队区见 `dev/BACKLOG.md`。下一轮首选 **S6**「`--legacy` / `--emit-c` 单 TU 路径接入 manifest」，其次 **S22**「结构体数组剩余形状回归」、**S24**「绑定闭包 env 末使用点分析」、**S21c**「LSP import 接入 `[deps]` 依赖根」。S17 / S21b / S3c2（收窄）/ S15 / S3c（主体）/ S21（收窄）/ S20b2 / S16 / S19 / S20 已完成，别再重提。

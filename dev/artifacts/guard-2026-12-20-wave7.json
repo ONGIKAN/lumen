@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "2026-12-20T21:59:17+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/baseline.json",
+  "tolerance_pct": 25,
+  "overall": "pass",
+  "exit_code": 0,
+  "kernels": [{"name":"fib","median_ms":3.732,"baseline_ms":3.883,"ratio":0.961,"pct_over":-3.9,"over_threshold":false,"checksum":"2178309","checksum_drift":false},{"name":"loop","median_ms":59.842,"baseline_ms":60.055,"ratio":0.996,"pct_over":-0.4,"over_threshold":false,"checksum":"9990000000","checksum_drift":false},{"name":"sieve","median_ms":5.51,"baseline_ms":5.589,"ratio":0.986,"pct_over":-1.4,"over_threshold":false,"checksum":"148933","checksum_drift":false},{"name":"arr","median_ms":7.612,"baseline_ms":9.291,"ratio":0.819,"pct_over":-18.1,"over_threshold":false,"checksum":"95998839","checksum_drift":false},{"name":"float","median_ms":10.758,"baseline_ms":10.837,"ratio":0.993,"pct_over":-0.7,"over_threshold":false,"checksum":"16695311365.857","checksum_drift":false},{"name":"map","median_ms":2.622,"baseline_ms":2.649,"ratio":0.990,"pct_over":-1.0,"over_threshold":false,"checksum":"1000000","checksum_drift":false},{"name":"sort","median_ms":6.93,"baseline_ms":7.009,"ratio":0.989,"pct_over":-1.1,"over_threshold":false,"checksum":"5044089","checksum_drift":false},{"name":"struct","median_ms":7.289,"baseline_ms":7.258,"ratio":1.004,"pct_over":0.4,"over_threshold":false,"checksum":"1499998500000","checksum_drift":false},{"name":"matmul","median_ms":7.422,"baseline_ms":7.534,"ratio":0.985,"pct_over":-1.5,"over_threshold":false,"checksum":"1765502948224","checksum_drift":false}]
+}

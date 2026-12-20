@@ -25,6 +25,7 @@
 | 2026-12-19 | v0.7.0 | **3** | S11 一次占住 `rt.rs`/`interp.rs`/`checker.rs`/`codegen.rs`/`builtins.rs`/`selfhost`，把 S4/S12/S14/S15 全挡住；真正互不重叠的只剩 S11（运行时+编译器）、S7（`lsp.rs`）、S3b（`jit.rs`/`jit_rt.rs`）三个包 |
 | 2026-12-19（第二轮） | v0.8.0 | **3** | S15 与 S3c 都必须动 `builtins.rs`/`jit.rs`，与排第一的 S12 抢同一批文件；文件互不重叠的只剩 S12（`builtins.rs`/`codegen.rs`/`jit.rs`）、S19（`lsp.rs`）、S14+S16（`interp.rs`）三个包。硬拆第 4 个只能拆出抢文件的活，故仍开 3 名——理由与第一轮不同，不是沿用 |
 | 2026-12-20 | v0.9.0 | **3** | S17 要动 `rt.rs`/`interp.rs`/`std/fs.lm`，与 P1（S15 墙钟）抢文件；S22 只剩新增测试文件、v0.8.0 已锁 8 形状，边际价值低且 4 核要留给 P2（`jit.rs`）与 P3（`lsp.rs`）的编译与审查复跑；真正文件互不重叠的实质包恰为 P1（S15）、P2（S3c）、P3（S21 收窄）三个 |
+| 2026-12-20（第二轮） | v0.10.0 | **3** | 现场数包：S17（`rt.rs`/`builtins.rs`/`selfhost`/`std/fs.lm`）、S21b（`lsp.rs`）、S3c2（`jit.rs`/`jit_rt.rs`）三者零交集；**S4 要改 `rt.rs` 与 S17 抢同一文件**、**S6 依赖 S17/S21b 刚定的口径**、S22 只剩测试、S9 须先出设计、S10 无 Windows 机器——第 4 个包只能拆出抢文件的活，故开 3 名。理由与昨日两轮不同，不是沿用 |
 
 ## 一轮（Wave）的固定流程
 
