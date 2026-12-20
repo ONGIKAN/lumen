@@ -45,4 +45,4 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 5 | v0.8.0 | 内建名单真单源（`BuiltinSig.c_name`，codegen/jit 手抄表删除）、LSP `hover`、结构体数组 8 形状回归、`--legacy` 结构体数组 SIGSEGV 修复、三档错误文案统一、`package.sh` 五类闸门、官网站内搜索 | 已合并并推送 |
 | Wave 6 | v0.9.0 | 墙钟 `time_ms()` + 解释档 `clock` 时钟源 + `std/time.wall_*`、闭包 JIT 阶段三（单次克隆 + EnvPtr 嵌套句柄 + 死入口剔除）、LSP hover 后缀链与分层作用域、fastcmp 闸门修复与 7 个语法 fixture 跳过、CI 补 fastcmp、`lm_parfor` 新 GCC 兼容 | 已合并并推送 |
 
-排队区见 `dev/BACKLOG.md`。下一轮首选 **S20b2**「push 后确认 CI 上新 GCC 的 `barr_three_modes_agree` 转绿」（本机 gcc 11 复现不了新版硬错误），其次 **S13b**「安静机器 A/B 后决定是否重录 baseline（方案见 `bench/AB-PLAN.md`）」与 **S3c2**「闭包 env 缓冲回收 + `lm_fnobj` 跨边界封送」。S15 / S3c（主体）/ S21（收窄）/ S16 / S19 / S20 已完成，别再重提。
+排队区见 `dev/BACKLOG.md`。下一轮首选 **S3c2**「闭包 env 缓冲回收 + `Value::Closure` ↔ `lm_fnobj` 跨边界封送」，其次 **S22**「结构体数组剩余形状回归」与 **S21b**「hover 跨 import 字段 / 类型别名」。S15 / S3c（主体）/ S21（收窄）/ S20b2（CI 已实测转绿）/ S16 / S19 / S20 已完成，别再重提。

@@ -17,7 +17,7 @@
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|
-| S20b2 | **`lm_parfor` 与 CI 新 GCC 的完整回归**：`void* (*)(void*)` 已改，但 CI 需真跑一次确认 `barr_three_modes_agree` 转绿（本机 gcc 11 无法复现新版 GCC 的硬错误） | 只能靠 push 后看 CI；CI 无 macOS/Windows 真机 | **排队（最高）** |
+| S20b2 | ~~`lm_parfor` 与 CI 新 GCC 的完整回归~~ | 2026-12-20 push 后 CI 实跑：Linux 全流程（build/test/bootstrap/verify/fastcmp）2m39s **绿**、Windows 编译冒烟 38s 绿，`barr_three_modes_agree` 不再红 | **已合并** |
 | S13b | **基线累计采样**：2026-12-20 静默期 A/B 已做（几何平均 main/base 1.0363，struct 首轮 1.295、复测 0.989），判定**不重录**——现有基线不破损，重录会固化高方差内核的低谷 | 需要多轮静默期累计样本后再评估 struct/arr；禁止 `--tolerance` 放水 | **排队（中）** |
 | S3c2 | **闭包 JIT 阶段三收尾**：env 缓冲回收（每次创建 `8×槽数` 字节、JIT 运行期不回收）、闭包跨函数传递 / 进容器 / `Value::Closure` ↔ `lm_fnobj` 封送（原 S12b） | 需要可证明安全的释放时机与边界装箱；阶段三已支持嵌套句柄与死入口剔除 | 排队 |
 | S21b | **hover 第二期**：跨 import 文件结构体字段展开、类型别名展开、`chan/future/shared/fn` 内部成员、同条语句内声明先后 | 本期只做块级粒度；跨文件需要 loader 索引 | 排队 |
