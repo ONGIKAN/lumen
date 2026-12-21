@@ -61,6 +61,8 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 - **紧凑结构体数组（SARR 槽位布局）只在 `fast`（默认多段）后端成立**：`--legacy` 的 `P[]` 声明是通用装箱 `T_ARR`，`gen_func` 里不许给 legacy 登记 sarr 候选，否则 `push` 会在 `T_ARR` 上错解 `u.sa`（v0.8.0 已修过的那次 SIGSEGV 就是它）
 - **`selfhost/rt.c` 是生成物，必须与 `lumen/src/rt.rs` 保持一致**（2026-12-21 增补）：v0.11.0 只改了 `rt.rs`，仓库里的 `selfhost/rt.c` 落后 689 行（缺 GUI/网络/系统原语），而 `bootstrap.sh` 每次都会 `sync_rt.py` 重写它——于是「跑一次自举就把工作树弄脏」，且自举链编不过框架程序。规矩：**改 `rt.rs` 的当轮必须 `python3 selfhost/sync_rt.py` 并把 `selfhost/rt.c` 一起提交**；`tests/builtin_selfhost_parity.rs` 与 `bootstrap.sh` 第 6 步（框架内建冒烟）是这条的闸门，不许绕过。
 - **每轮开工先跑一次 `./selfhost/bootstrap.sh` 看第 6 步**：v0.11.0 的「自举编译器静默把未知内建填成 `Vvoid()`」之所以能混过一整轮，是因为第 5 步只对照 `examples/*.lm`，那些示例不用框架内建。现在第 6 步会拿 `lumenc2` 编 `selfhost/fixtures/framework_smoke.lm` 并断言 `lm_gui_/lm_net_/lm_sys_` 符号存在。
+- **`.md` 里不许出现未转义的双花括号**（2026-12-21 增补）：GitHub Pages 用 Jekyll 把整个仓库的 `.md` 当 Liquid 模板渲染。写 GitHub Actions 表达式、Go template、Vue 插值这类带双花括号的文本时，双花括号一律写成 `&#123;&#123;` / `&#125;&#125;` 实体（渲染出来仍是原样）；三连花括号不闭合会让**整站构建失败**（v0.12.0 发版当天被自己的审查报告坑了一次，修好又被当日记录坑了第二次——报告里贴报错原文最容易中招）。闸门：`scripts/check-docs-liquid.sh`，已进 `dev/verify-all.sh` 与 CI。
+- **改 `rt.rs` 后本地必须用严格口径编一遍 C**：CI 跑的是新 GCC，把 `-Wreturn-mismatch` 当**错误**（`lm_val` 函数里写 `return;` 直接编不过），本地 gcc 11 只当 `-Wreturn-type` 警告——同一份代码本地 181 passed、CI 全红。自检办法：把 `rt.rs` 的 `RT` 常量抽成 `.c`，`gcc -Werror=return-type -Werror=implicit-function-declaration` 编一遍。
 
 ## 关于"不停"
 

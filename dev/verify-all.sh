@@ -23,6 +23,11 @@ run() { # run <名字> <命令...>
   fi
 }
 
+# 第零项：文档 Liquid 闸门。仓库里的 .md 会被 GitHub Pages 的 Jekyll 渲染，
+# 不闭合的 '{{{' 会让整站构建失败，闭合的 '{{ }}' 会被求值成空串。
+# 这条不花时间（只读 git 跟踪的 md），放最前面，红了立刻知道是文档问题而不是代码问题。
+run docs-liquid bash -c "cd '$ROOT' && ./scripts/check-docs-liquid.sh"
+
 run cargo-build bash -c "cd '$ROOT/lumen' && cargo build --release --offline"
 # 测试口径与 dev/ORG.md 验收线一致：debug profile 跑单元/集成测试；
 # debug 与 release 的测试等价性本轮已实测（两边均 107 passed / 0 failed，见报告实测表）。

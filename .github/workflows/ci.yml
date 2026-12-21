@@ -36,6 +36,11 @@ jobs:
       - name: 安装 C 编译器与护栏/自举依赖
         run: sudo apt-get update && sudo apt-get install -y build-essential jq python3
 
+      # GitHub Pages 用 Jekyll 渲染全仓 .md：不闭合的 '{{{' 会让整站构建失败，
+      # 闭合的 '{{ }}' 会被 Liquid 求值成空串。在编译之前拦，几秒钟的事。
+      - name: 文档 Liquid 闸门（.md 里不许有未转义的 '{{'）
+        run: ./scripts/check-docs-liquid.sh
+
       - name: cargo build --release（联网拉 Cranelift，不加 --offline）
         working-directory: lumen
         run: cargo build --release
