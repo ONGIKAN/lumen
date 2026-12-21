@@ -55,3 +55,11 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 **Wave-9 给自己留的两条纪律**（已写进 `dev/ORG.md` 红线）：
 1. 改 `lumen/src/rt.rs` 的当轮必须 `python3 selfhost/sync_rt.py` 并把 `selfhost/rt.c` 一起提交——否则"跑一次自举就把工作树弄脏"，而且自举链编不过框架程序。
 2. 加/改内建必须同步 `selfhost/codegen_part.lm` 的内建表；`tests/builtin_selfhost_parity.rs` 与 `bootstrap.sh` 第 6 步是闸门，不许绕过。
+
+**Wave-9 发版实况（补齐，给下一轮看）**：
+- tag **`v0.12.0`** 打在 `78ac8d3`（CI run `50700158663` 双 job 绿之后）；release：[ONGIKAN/lumen v0.12.0](https://github.com/ONGIKAN/lumen/releases/tag/v0.12.0)，附件 `lumen-0.12.0-x86_64-unknown-linux-gnu.tar.gz` + `Lumen-v0.12.0-src.tar.gz`（`git archive` 从标签现打）+ `SHA256SUMS`。
+- 发版当天 CI 红过一次、Pages 红过两次，都不是"本地绿就够了"的类型，教训已进红线：
+  1. **新 GCC 把 `-Wreturn-mismatch` 当错误**：运行时里 `lm_val` 函数写 `return;` 本地 gcc 11 只警告，CI 直接编不过。改 `rt.rs` 后本地要用 `gcc -Werror=return-type` 编一遍抽出来的 `RT`。
+  2. **Pages 用 Jekyll 渲染全仓 `.md`**：不闭合的三连花括号会让整站挂掉（连挂两次，第二次是我在当日记录里照抄报错原文）。闸门 `scripts/check-docs-liquid.sh` 已进 `dev/verify-all.sh`（第零项）与 CI。
+- 收尾提交在 tag 之后：`526be34`（转义花括号）、`b8c7b9f`（加闸门）。**tag 与 release 不含这两笔**，只是文档与检查脚本，不影响发布产物；下一轮若要在 tag 之后追加，照此口径记录清楚即可。
+
