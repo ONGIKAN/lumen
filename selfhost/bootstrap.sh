@@ -58,6 +58,28 @@ for f in examples/*.lm; do
 done
 
 echo
+echo "== 6  框架内建冒烟：编译 gui/net/sys 探针，断言运行时符号并 cc 出二进制"
+SMOKE=selfhost/fixtures/framework_smoke.lm
+"$OUT/lumenc2" "$SMOKE" > "$OUT/framework_smoke.c" || { echo "   生成失败 framework_smoke"; fail=1; }
+for sym in lm_sys_pid lm_sys_cwd lm_net_listen lm_net_close lm_gui_open lm_gui_clear lm_gui_text lm_gui_present lm_gui_close; do
+  if ! grep -q "$sym" "$OUT/framework_smoke.c"; then
+    echo "   缺运行时符号 $sym"; fail=1
+  fi
+done
+for pre in lm_gui_ lm_net_ lm_sys_; do
+  if ! grep -q "$pre" "$OUT/framework_smoke.c"; then
+    echo "   缺少 $pre 前缀符号"; fail=1
+  fi
+done
+if [ $fail -eq 0 ]; then
+  cat "$RT" "$OUT/framework_smoke.c" > "$OUT/framework_smoke.all.c"
+  cc -std=c11 -O1 -w -pthread "$OUT/framework_smoke.all.c" -lm -o "$OUT/framework_smoke.exe" 2>/dev/null || { echo "   编译失败 framework_smoke"; fail=1; }
+fi
+if [ $fail -eq 0 ]; then
+  echo "   OK   framework_smoke（符号齐全，二进制已出；无头环境不执行）"
+fi
+
+echo
 if [ $fail -eq 0 ]; then
   echo "自举成功：编译器由自己编译，且产出与原编译器完全一致。"
 else

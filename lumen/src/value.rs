@@ -169,11 +169,18 @@ impl Value {
             Future(_) => Value::Void,
             Shared(_) => Value::Void,
             Fn(_, _) => Value::Void,
-            Named(n) => match structs.get(n) {
+            Named(n) => match structs.field_types(n) {
                 Some(fields) => Value::Struct(Rc::new(StructVal {
                     name: n.clone(),
-                    fields: fields.clone(),
-                    vals: RefCell::new(vec![Value::Void; fields.len()]),
+                    fields: fields.iter().map(|(f, _)| f.clone()).collect(),
+                    // 与 C 后端 zero_of 对齐：每个字段递归补对应类型的零值，
+                    // 而不是一律填 Void（否则嵌套结构体字段取成员会报错）。
+                    vals: RefCell::new(
+                        fields
+                            .iter()
+                            .map(|(_, fty)| Value::zero_of(fty, structs))
+                            .collect(),
+                    ),
                 })),
                 None => Value::Void,
             },

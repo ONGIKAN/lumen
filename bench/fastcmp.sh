@@ -3,11 +3,17 @@
 # 用法：bench/fastcmp.sh
 set -u
 cd "$(dirname "$0")/.." || exit 1
-LUMEN=./lumen/target/debug/lumen
-if [ ! -x "$LUMEN" ]; then
-  echo "fastcmp.sh: 找不到 debug 二进制 $LUMEN（先在 lumen/ 下 cargo build）" >&2
+# 对拍二进制口径：优先 release 产物（与 scripts/package.sh 发布口径、verify-all 验收口径一致）；
+# 只在 release 缺失时回退 debug。旧版硬编码 debug，release 产物从未进过双后端对拍。
+LUMEN=""
+for cand in ./lumen/target/release/lumen ./lumen/target/debug/lumen; do
+  if [ -x "$cand" ]; then LUMEN="$cand"; break; fi
+done
+if [ -z "$LUMEN" ]; then
+  echo "fastcmp.sh: 找不到 lumen 可执行文件（release / debug 都没有；先在 lumen/ 下 cargo build）" >&2
   exit 1
 fi
+echo "== 对拍二进制：$LUMEN"
 TMP=/tmp/lumen_fastcmp
 mkdir -p "$TMP"
 

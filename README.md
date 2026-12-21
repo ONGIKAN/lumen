@@ -1,7 +1,7 @@
-# Lumen v0.11.0
+# Lumen v0.12.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.11.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.12.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,11 +9,18 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点不是语言本身好看，而是**能不能建大型项目**——P0 到 P6 六个阶段全部落地。
+这个版本的重点是把上一版留下的坑填了：跨模块结构体局部变量三档编得过、单 TU 构建接上同口径 manifest 缓存、LSP import 接上 `[deps]` 依赖根，GUI 界面终于能显示中文。
 
-## v0.11.0 新增了什么
+## v0.12.0 新增了什么
 
-**把「做 GUI」和「做服务」直接内置进语言，一行依赖都不装。**
+**把上一版当场可见的窟窿补上，让人能真的用中文写界面。**
+
+- **编译正确性**：跨模块 `local r: Res;` 这类未初始化结构体局部变量，之前卡在 C 侧符号缺失（`lm_fld_Res` 未声明）+ 参数不匹配（`lm_st_new` 旧三参化石调用对不上现签名），三档都过不了；现在解释 / JIT / C 原生三档全部编得过、跑出零值。
+- **构建缓存口径统一**：`--legacy` / `--emit-c` 单 TU 构建不再只按 mtime 判新旧，接入与多段路径同口径的 manifest 缓存（源码哈希 + 运行时哈希），修掉「改了运行时、单 TU 不重编」；manifest 损坏或版本不符一律全量重建。
+- **工具链对齐**：LSP 的 import 解析接上 `[deps]` 依赖根，与 `loader::load_with_deps` 同口径，编辑器里跨工程能跳转定义、补全。
+- **GUI 中文文本（Xft，可选，缺失回退）**：GUI 文本走 Xft（libXft + freetype + fontconfig）可选后端，中文与任意 UTF-8 文本都能渲染成抗锯齿字形；Xft / fontconfig 缺失时自动回退到原 X11 核心字体路径，不崩、不报错退出。上一版核心字体路径「只支持 ASCII」的限制随之取消。
+
+## 上一版内置框架（GUI / 网络 / 系统）
 
 - **编译内置原语 36 条**：GUI 13 条（`gui_open/fill/stroke/line/circle/text/present/poll/size/should_close/…`，X11 在首次开窗时 `dlopen`，没装 X11 的机器照样编译）、网络 8 条（`net_listen/accept/connect/send/recv/close/timeout/peer`）、系统 14 条（`sys_mkdir/list/size/mtime_ms/cwd/sleep_ms/mono_ms/pid/hostname/setenv/timefmt/…`）、`append_file_ok`。三档（解释 / JIT / C 原生）同表同语义：失败写错误槽、不 fatal。
 - **10 个语言侧框架模块**：`std/gui.lm`（窗口/事件/主题/图表）、`std/widgets.lm`（9 个即时模式控件）、`std/net.lm` + `std/http.lm`（HTTP/1.1 服务端 + 客户端）、`std/path.lm`、`std/log.lm`、`std/config.lm`、`std/rand.lm`、`std/task.lm`（周期调度 + 线程池）、`std/app.lm`（应用容器）。
@@ -209,7 +216,7 @@ lumen/            编译器（Rust）：src/ 是全部实现
 selfhost/         用 Lumen 写的编译器 + 自举脚本
 examples/         21 个示例程序（verify.sh 双档比对的对象）
 std/              标准库：math / string / list（第一批）、map / set / json（第二批）、fs / time（第三批，见 docs/std.md）
-grammar-tests/    语法用例：valid 32 / invalid 27
+grammar-tests/    语法用例：valid 33 / invalid 30
 tests/cases/      编译版端到端用例
 bench/            基准（BENCH.md 数据说明；guard.sh 是带基线的性能护栏，baseline.json 为实测基线）
 docs/             使用手册、路线图与实施记录

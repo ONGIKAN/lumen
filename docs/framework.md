@@ -50,7 +50,7 @@
 | `gui_stroke(id, x, y, w, h, color, thick)` | 矩形描边 |
 | `gui_line(id, x0, y0, x1, y1, color, thick)` | 直线 |
 | `gui_circle(id, cx, cy, r, color, fill)` | 圆（`fill=1` 填充） |
-| `gui_text(id, x, y, s, color, size)` | 文本；`size=0` 6×12、`size=1` 10×18；**只支持 ASCII** |
+| `gui_text(id, x, y, s, color, size)` | 文本；`size=0` 14px、`size=1` 19px；Xft 后端可渲染中文等 CJK，回退核心字体时非 ASCII 画成 `?` |
 | `gui_text_width(s, size) -> int` | 文本像素宽 |
 | `gui_present(id)` | 把后台位图提交到窗口（双缓冲，无闪烁） |
 | `gui_poll(id) -> int` | 取一个事件，打包格式见下 |
@@ -242,8 +242,7 @@ curl -sS "http://127.0.0.1:18500/api/logs?n=5"
 
 ## 6. 已知约束（诚实清单）
 
-1. **文本只有 ASCII**：X11 核心字体没有 CJK；中文标签会显示成 `?`。
-   要做中文界面得换 Xft/Pango 后端（需要额外 dlopen 与字体配置），本版没做。
+1. **文本后端可回退**：优先 Xft（dlopen libXft + libXrender，fontconfig 取 `Noto Sans CJK SC`），UTF-8 原样透传，中文等 CJK 可渲染；缺库 / 缺符号 / 无 XRender 格式 / `LUMEN_GUI_NO_XFT=1` 时回退 X11 核心字体，非 ASCII 画成 `?`。emoji / 彩色字形不在支持范围。
 2. **颜色假设 24 位 TrueColor**：颜色值直接当像素用；PseudoColor 视觉会走样。
 3. **解释档没有 GUI**：`lumen run` 下 `gui_open` 返回 -1 并报错。
 4. **HTTP 无 keep-alive**、无 chunked、无 TLS、无 HTTP/2；请求头上限由调用方传。

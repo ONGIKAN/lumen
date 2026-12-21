@@ -1,0 +1,17 @@
+-- 框架内建冒烟探针（bootstrap 第 6 步使用）。
+-- 用途：断言自举编译器编译一个用到 gui / net / sys 内建的程序时，
+-- 生成的 C 里必须出现对应的 lm_gui_ / lm_net_ / lm_sys_ 运行时符号，
+-- 而不是被静默填成 Vvoid()；并要求 cc 能出二进制。
+-- 无头环境不执行本程序，也不真开窗。
+function main(): int
+  local pid: int = sys_pid();
+  local cwd: string = sys_cwd();
+  local fd: int = net_listen("127.0.0.1", 0);
+  net_close(fd);
+  local h: int = gui_open(320, 240, "smoke");
+  gui_clear(h, 0);
+  gui_text(h, 10, 20, "hi", 16777215, 1);
+  gui_present(h);
+  gui_close(h);
+  return pid
+end

@@ -357,6 +357,71 @@ fn imports_of(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 从一份 `lumen.toml` 解析 `[deps]` 依赖根目录列表。
+///
+/// 口径与 `toml::Manifest::resolved_deps` 对齐：相对路径按 toml 所在目录拼接，
+/// 绝对路径原样保留；依赖目录不存在 / 不是目录则跳过。LSP 侧不把缺目录当错误抛给
+/// 客户端，解析失败一律降级为空列表，不 panic、不猜路径。
+fn dep_roots_from_toml(toml: &std::path::Path) -> Vec<PathBuf> {
+    let m = match crate::toml::load(toml.to_str().unwrap_or_default()) {
+        Ok(m) => m,
+        Err(_) => return Vec::new(),
+    };
+    let base = toml
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut out = Vec::new();
+    for (_, raw) in &m.deps {
+        let p = if std::path::Path::new(raw).is_absolute() {
+            PathBuf::from(raw)
+        } else {
+            base.join(raw)
+        };
+        if p.is_dir() {
+            // 规范化为绝对路径，便于缓存键与跨文件 uri 去重；规范化失败则跳过。
+            if let Ok(abs) = std::fs::canonicalize(&p) {
+                out.push(abs);
+            }
+        }
+    }
+    out
+}
+
+/// 从 `dir`（发起 import 的文件所在目录）向上逐级找最近的 `lumen.toml`，
+/// 返回其 `[deps]` 依赖根目录。找不到 toml / toml 损坏 / 无 `[deps]` → 空列表；不 panic。
+fn dep_roots_for(dir: &std::path::Path) -> Vec<PathBuf> {
+    let start = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut cur: Option<&std::path::Path> = Some(&start);
+    while let Some(d) = cur {
+        let toml = d.join("lumen.toml");
+        if toml.is_file() {
+            return dep_roots_from_toml(&toml);
+        }
+        cur = d.parent();
+    }
+    Vec::new()
+}
+
+/// 解析一条 import 的候选绝对路径。
+///
+/// 优先级（与 `loader::resolve_import` 对齐，顺序稳定可复现）：
+/// ① 当前文件所在目录；② 最近 `lumen.toml` 的 `[deps]` 各依赖根目录（按声明顺序）。
+/// 全都不存在 → None，调用方按"没有跨文件结果"处理，不猜路径、不 panic。
+fn resolve_import_candidate(dir: &std::path::Path, rel: &str) -> Option<PathBuf> {
+    let here = dir.join(rel);
+    if here.exists() {
+        return Some(here);
+    }
+    for root in dep_roots_for(dir) {
+        let cand = root.join(rel);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    None
+}
+
 /// 按当前文档所在目录解析 import 路径，读回文本并按 uri 缓存。
 /// 读不到（文件不存在 / 非 file:// URI）返回 None，调用方按"没有跨文件结果"处理。
 fn load_imported(
@@ -366,7 +431,8 @@ fn load_imported(
 ) -> Option<(String, String)> {
     let cur_path = uri_to_path(current_uri)?;
     let dir = cur_path.parent()?;
-    let abs = std::fs::canonicalize(dir.join(rel)).ok()?;
+    let candidate = resolve_import_candidate(dir, rel)?;
+    let abs = std::fs::canonicalize(candidate).ok()?;
     let uri = format!("file://{}", abs.display());
     if let Some(t) = cache.get(&uri) {
         return Some((uri, t.clone()));
@@ -433,11 +499,12 @@ impl<'a> Workspace<'a> {
     }
 
     /// 把相对 `from_uri` 的 import 路径解析成 canonical uri（读盘并解析进 files）。
-    /// 文件不存在 / 非 file:// URI 返回 None。
+    /// 文件不存在 / 非 file:// URI 返回 None。解析顺序同 [`resolve_import_candidate`]。
     fn load_rel(&mut self, from_uri: &str, rel: &str) -> Option<String> {
         let cur = uri_to_path(from_uri)?;
         let dir = cur.parent()?;
-        let abs = std::fs::canonicalize(dir.join(rel)).ok()?;
+        let candidate = resolve_import_candidate(dir, rel)?;
+        let abs = std::fs::canonicalize(candidate).ok()?;
         let uri = format!("file://{}", abs.display());
         if !self.files.contains_key(&uri) {
             let text = match self.cache.get(&uri) {
@@ -457,7 +524,8 @@ impl<'a> Workspace<'a> {
     fn resolve_uri(&self, from_uri: &str, rel: &str) -> Option<String> {
         let cur = uri_to_path(from_uri)?;
         let dir = cur.parent()?;
-        let abs = std::fs::canonicalize(dir.join(rel)).ok()?;
+        let candidate = resolve_import_candidate(dir, rel)?;
+        let abs = std::fs::canonicalize(candidate).ok()?;
         Some(format!("file://{}", abs.display()))
     }
 
@@ -1943,5 +2011,172 @@ pub fn serve() -> i32 {
                 }
             }
         }
+    }
+}
+
+// ---------------- 依赖根解析单测（纯函数，不启 LSP 会话） ----------------
+
+#[cfg(test)]
+mod import_deps_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// 每个用例独占一个临时目录，避免并行用例互相读到截断夹具。
+    fn fresh_dir(tag: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-lsp-deps-{}-{}-{}",
+            std::process::id(),
+            tag,
+            n
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write(path: &PathBuf, content: &str) {
+        std::fs::write(path, content).unwrap();
+    }
+
+    /// ① 同目录优先：同目录与依赖根都有 `util.lm` 时，必须落到同目录那个。
+    #[test]
+    fn same_dir_shadows_dep_root() {
+        let root = fresh_dir("shadow");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
+        write(&proj.join("main.lm"), "import \"util.lm\"\n");
+        write(&proj.join("util.lm"), "function localOnly(): void\nend\n");
+        write(&shared.join("util.lm"), "function sharedOnly(): void\nend\n");
+
+        let got = resolve_import_candidate(&proj, "util.lm").expect("同目录应命中");
+        assert_eq!(got, proj.join("util.lm"));
+    }
+
+    /// ② 回退依赖根：同目录没有时，按 toml 声明的依赖根解析。
+    #[test]
+    fn fallback_to_dep_root() {
+        let root = fresh_dir("deproot");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
+        write(&proj.join("main.lm"), "import \"util.lm\"\n");
+        write(&shared.join("util.lm"), "function depOnly(): void\nend\n");
+
+        let got = resolve_import_candidate(&proj, "util.lm").expect("依赖根应命中");
+        assert_eq!(got, shared.join("util.lm"));
+    }
+
+    /// ③ 路径拼接：依赖根带 `..`（`../shared`），import 相对路径带子目录，
+    ///    按 toml 目录拼接后规范化命中。
+    #[test]
+    fn dep_root_dotdot_join_with_subdir() {
+        let root = fresh_dir("dotdot");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(shared.join("src")).unwrap();
+        write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
+        write(&shared.join("src/util.lm"), "function f(): void\nend\n");
+
+        let got = resolve_import_candidate(&proj, "src/util.lm").expect(".. 拼接后应命中");
+        assert_eq!(got, shared.join("src/util.lm"));
+    }
+
+    /// ④ 绝对路径依赖根：raw 为绝对路径时原样采用，不按 toml 目录二次拼接。
+    #[test]
+    fn absolute_dep_root() {
+        let root = fresh_dir("absroot");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        let abs_shared = std::fs::canonicalize(&shared).unwrap();
+        write(
+            &proj.join("lumen.toml"),
+            &format!("[deps]\nlib = \"{}\"\n", abs_shared.display()),
+        );
+        write(&proj.join("main.lm"), "import \"util.lm\"\n");
+        write(&shared.join("util.lm"), "function f(): void\nend\n");
+
+        let got = resolve_import_candidate(&proj, "util.lm").expect("绝对依赖根应命中");
+        assert_eq!(got, abs_shared.join("util.lm"));
+    }
+
+    /// ⑤ deps 缺失：声明的依赖目录不存在 / 不是目录 → 跳过，不 panic；
+    ///    另一个存在的依赖根照常命中。
+    #[test]
+    fn missing_dep_root_is_skipped() {
+        let root = fresh_dir("missing");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        write(
+            &proj.join("lumen.toml"),
+            "[deps]\nghost = \"../nope\"\nlib = \"../shared\"\n",
+        );
+        write(&proj.join("main.lm"), "import \"util.lm\"\n");
+        write(&shared.join("util.lm"), "function f(): void\nend\n");
+
+        let roots = dep_roots_for(&proj);
+        let shared_canon = std::fs::canonicalize(&shared).unwrap();
+        assert_eq!(roots, vec![shared_canon.clone()]);
+
+        let got = resolve_import_candidate(&proj, "util.lm").expect("存在的依赖根应命中");
+        assert_eq!(got, shared_canon.join("util.lm"));
+    }
+
+    /// ⑥ lumen.toml 损坏（非 UTF-8 乱码）→ 依赖根列表为空，不 panic；
+    ///    同目录仍可命中，依赖根回退为空。
+    #[test]
+    fn corrupt_toml_returns_empty_roots() {
+        let root = fresh_dir("corrupt");
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join("lumen.toml"), &[0xFFu8, 0xFE, 0x00, 0x01]).unwrap();
+        write(&proj.join("main.lm"), "import \"util.lm\"\n");
+        write(&proj.join("util.lm"), "function f(): void\nend\n");
+
+        assert!(dep_roots_for(&proj.join("main.lm")).is_empty());
+        // 同目录文件不受损坏 toml 影响
+        let got = resolve_import_candidate(&proj, "util.lm").expect("同目录应命中");
+        assert_eq!(got, proj.join("util.lm"));
+        // 同目录与依赖根都没有 → None
+        assert!(resolve_import_candidate(&proj, "ghost.lm").is_none());
+    }
+
+    /// ⑦ 向上查找：文件在嵌套子目录，toml 在上一级，能被找到。
+    #[test]
+    fn upward_walk_finds_nearest_toml() {
+        let root = fresh_dir("upward");
+        let proj = root.join("proj");
+        let shared = root.join("shared");
+        let src = proj.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
+        write(&src.join("main.lm"), "import \"util.lm\"\n");
+        write(&shared.join("util.lm"), "function f(): void\nend\n");
+
+        let got = resolve_import_candidate(&src, "util.lm").expect("向上找 toml 后应命中");
+        assert_eq!(got, shared.join("util.lm"));
+    }
+
+    /// ⑧ 全工程都找不到目标文件 → None，不猜路径。
+    #[test]
+    fn missing_target_returns_none() {
+        let root = fresh_dir("none");
+        let proj = root.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
+        write(&proj.join("main.lm"), "import \"ghost.lm\"\n");
+        assert!(resolve_import_candidate(&proj, "ghost.lm").is_none());
     }
 }

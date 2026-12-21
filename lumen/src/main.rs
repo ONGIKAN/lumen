@@ -533,6 +533,13 @@ fn build(
     let mut cfiles: Vec<std::path::PathBuf> = Vec::new();
 
     if single {
+        // codegen 模式：--legacy 走 generate（boxed），其余（含 --emit-c）走 generate_fast。
+        // 模式是缓存键的一部分：两种 codegen 产物不同，绝不能共用一份 .o 缓存槽。
+        let mode = if legacy {
+            lumen::manifest::SingleMode::Legacy
+        } else {
+            lumen::manifest::SingleMode::Fast
+        };
         let csrc = match if legacy {
             lumen::codegen::generate(prog)
         } else {
@@ -544,23 +551,63 @@ fn build(
                 return ExitCode::from(1);
             }
         };
-        let cfile = if keep_c {
-            std::path::PathBuf::from(format!("{}.c", stem))
-        } else {
-            dir.join("main.c")
-        };
+        // 实际编译的 .c 始终放在构建目录（与 lm_rt.h 同目录，quoted include 可解析）；
+        // --emit-c 再镜像一份用户可见的 <stem>.c 留在工程目录。
+        let cfile = dir.join("main.c");
         if let Err(e) = write_if_changed(&cfile, &csrc) {
             eprintln!("{}", e);
             return ExitCode::from(1);
         }
-        let obj = dir.join("main.o");
-        if !single_fresh(&cfile, &obj, force) {
-            let mut args: Vec<&str> = vec![
-                "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
-            ];
-            if !safe {
-                args.push("-DLM_NO_BOUNDS");
+        if keep_c {
+            let user_c = std::path::PathBuf::from(format!("{}.c", stem));
+            if let Err(e) = write_if_changed(&user_c, &csrc) {
+                eprintln!("{}", e);
+                return ExitCode::from(1);
             }
+        }
+        let obj = dir.join("main.o");
+        let obj_name = "main.o".to_string();
+
+        // 入口源码内容哈希：优先用入口文件原文；读不到时退回已生成的 C 文本。
+        // 拿不到任何源码时保守判未命中，宁可多编不许错编。
+        let entry_src = std::fs::read_to_string(path).unwrap_or_else(|_| csrc.clone());
+        let hash = lumen::manifest::content_hash(&entry_src);
+
+        let mut cargs: Vec<&str> = vec![
+            "-std=c11", "-O2", "-march=native", "-ftree-vectorize", "-w", "-pthread",
+        ];
+        if !safe {
+            cargs.push("-DLM_NO_BOUNDS");
+        }
+        let cargs_s = cargs.join(" ");
+
+        let manifest_path = dir.join("manifest.json");
+        let mut cache = lumen::manifest::load(&manifest_path).unwrap_or_default();
+
+        // 命中条件（与多段路径同口径）：
+        // --force 未置位、.o 存在、源码哈希 / 运行时哈希 / cc 名 / cc 参数 / codegen 模式全一致。
+        let hit = !force
+            && !entry_src.is_empty()
+            && obj.exists()
+            && match &cache.single {
+                Some(e) => {
+                    e.mode == mode
+                        && e.file == path
+                        && e.hash == hash
+                        && e.rt_hash == rt_hash
+                        && e.cc == cc
+                        && e.cargs == cargs_s
+                        && e.obj == obj_name
+                }
+                None => false,
+            };
+
+        if hit {
+            if verbose {
+                eprintln!("  单 TU 缓存命中（{}）", mode.as_str());
+            }
+        } else {
+            let mut args: Vec<&str> = cargs.clone();
             args.push("-c");
             let cs = cfile.to_string_lossy().to_string();
             let os = obj.to_string_lossy().to_string();
@@ -576,7 +623,29 @@ fn build(
                     return ExitCode::from(2);
                 }
             }
+            if verbose {
+                eprintln!("  单 TU 已重编（{}）", mode.as_str());
+            }
         }
+
+        // 回写 manifest：cc / rt_hash / single 条目。多段条目本次不涉及，清空。
+        cache.cc = cc.clone();
+        cache.rt_hash = rt_hash.clone();
+        cache.modules = Vec::new();
+        cache.single = Some(lumen::manifest::SingleEntry {
+            mode,
+            file: path.to_string(),
+            hash,
+            rt_hash: rt_hash.clone(),
+            cc: cc.clone(),
+            cargs: cargs_s,
+            obj: obj_name,
+        });
+        if let Err(e) = lumen::manifest::save(&manifest_path, &cache) {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+
         objects.push(obj);
     } else {
         // 分模块：每个源文件一份 .c/.o，manifest 内容哈希命中就跳过 cc
@@ -675,6 +744,8 @@ fn build(
         cache.cc = cc.clone();
         cache.rt_hash = rt_hash.clone();
         cache.modules = rebuilt;
+        // 多段路径不写单 TU 条目；清掉可能残留的旧单 TU 缓存，避免跨模式脏条目。
+        cache.single = None;
         if let Err(e) = lumen::manifest::save(&manifest_path, &cache) {
             eprintln!("{}", e);
             return ExitCode::from(1);
@@ -713,21 +784,6 @@ fn build(
         }
     }
 }
-
-/// 源文件比目标文件新 → 需要重编
-fn single_fresh(src: &std::path::Path, obj: &std::path::Path, force: bool) -> bool {
-    if force {
-        return false;
-    }
-    let (Ok(s), Ok(o)) = (std::fs::metadata(src), std::fs::metadata(obj)) else {
-        return false;
-    };
-    match (s.modified(), o.modified()) {
-        (Ok(st), Ok(ot)) => ot >= st,
-        _ => false,
-    }
-}
-
 
 fn ty_name(t: &lumen::ast::Type) -> String {
     use lumen::ast::Type::*;

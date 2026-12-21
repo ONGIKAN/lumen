@@ -2,6 +2,82 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.12.0] - 2026-12-21（Wave-9）
+
+**填坑版，不是加功能版**。v0.11.0 把框架层（GUI / TCP / 系统原语 + 10 个语言侧模块）沉进运行时之后，
+留下五个"用户一试就撞"的窟窿：界面上打不出中文、跨模块结构体局部变量编不过、单 TU 构建的缓存口径与多段
+路径不一致、编辑器里 import 认不到依赖根、以及最严重的一条——**自举出来的编译器会把全部框架内建静默吞掉**。
+这一轮把它们全部补上，并给其中最严重的两条加了闸门。
+
+### 修复
+
+- **自举编译器静默吞掉框架内建（最严重）**：`selfhost/codegen_part.lm` 的 `builtin_c()` 只登记了 29 条内建，
+  而 `lumen/src/builtins.rs` 在 v0.11.0 已涨到 65 条（GUI 13 / 网络 8 / 系统 14 / `append_file_ok`）。
+  于是 `./selfhost/bootstrap.sh` 产出的 `lumenc2` 编译任何用框架内建的程序时，调用点被填成 `Vvoid()`，
+  **退出码 0、零报错、程序跑起来是空的**（实测：用 `lumenc2` 编一个 `gui_open/gui_clear/gui_text/gui_present/gui_close`
+  的程序，生成的 33 行 C 里一个 `lm_gui_*` 都没有）。修法：`builtin_c()` 改为表驱动单数组，65 条与 `builtins.rs`
+  逐条对齐；未知函数名/方法名从"静默 `Vvoid`"改为 stderr 报错 + `exit(1)`（带文件名与名字）。
+- **`selfhost/rt.c` 落后一个版本**：仓库里这份运行时只有 1,673 行，而从 `rt.rs` 生成应为 2,362 行——缺了
+  v0.11.0 的 GUI/网络/系统原语。`bootstrap.sh` 每次都会 `sync_rt.py` 重写它，于是"跑一次自举就把工作树弄脏"。
+  已重新同步（2,511 行），并把"改 `rt.rs` 必须同步提交 `rt.c`"写进 `dev/ORG.md` 红线。
+- **跨模块「未初始化类型化局部变量」编不过**（M5）：`codegen.rs` 的 `zero_of()` 里 `Type::Named` 分支还在发
+  三参 `lm_st_new("Res", n, lm_fld_Res)` —— 一条没跟上 `lm_st_new(const lm_stdesc*)` 签名变更的化石调用，
+  而 `lm_fld_*` 是拥有该结构体的模块才 `static` 定义的文件级表，跨模块必然"未声明 + 参数过多"。
+  改为 `lm_stv(lm_st_new(&lm_desc_Res))`（`lm_desc_*` 在非拥有模块是 `extern` 声明，跨模块可用），
+  默认多段 / `--legacy` / 解释三档全部编得过。顺带修解释档同类缺陷：`Value::zero_of` 的 `Named` 分支
+  原先把字段全填 `Void`，改为按字段类型递归补零。
+- **单 TU 构建的缓存口径分叉**（S6）：`--legacy` / `--emit-c` 走单 TU 路径时只按 mtime 判新旧，且两种 codegen
+  共用 `.lumen-build/<stem>/main.c`。后果是"改了运行时、单 TU 的 `main.o` 不失效"——v0.11.0 在多段路径上
+  刚修过的同一个坑，单 TU 还漏着。manifest 升 v3，新增 `SingleEntry`（模式 / 源码哈希 / 运行时哈希 / cc / 参数 / obj），
+  命中条件与多段路径同口径且**模式必须相等**；`--verbose` 打印 `单 TU 缓存命中（legacy|fast）`。
+- **`--emit-c` 原本就产不出可执行文件**：`--emit-c` 把 `<stem>.c` 写在仓库根，而生成的 C 里 `#include "lm_rt.h"`
+  指向构建目录，`cc` 直接报 `lm_rt.h: No such file or directory`（干净基线上实测 RC=1）。现改为始终编译
+  构建目录内的副本、再把用户可见的 `<stem>.c` 镜像出去。
+- **GUI 文本只有 ASCII**（M6）：`lm_gui_text` 把非 ASCII 字节统统替换成 `?`，Lumen 写的界面一个字的中文都显示不出来。
+  新增 Xft 可选后端（`dlopen("libXft.so.2")` + `libXrender.so.1`，不新增链接依赖）：`XftDrawStringUtf8` 原样渲染
+  UTF-8，`XftTextExtentsUtf8` 求宽度，两档字号（14 / 19 px），字体 `Noto Sans CJK SC` → `sans-serif` 回退；
+  Xft / XRender 不可用时回退原 X11 核心字体路径（实测回退版与 v0.11.0 截图**整窗 0 像素差**）。
+  `LUMEN_GUI_NO_XFT=1` 可强制回退。
+- **LSP 的 import 只在同目录找**（S21c）：`load_imported()` 只做 `dir.join(rel)`，而编译器侧 `loader` 早就按
+  `lumen.toml` 的 `[deps]` 依赖根解析。带 `[deps]` 的工作区里源码能编过、编辑器里却满屏"找不到定义"。
+  解析优先级改为「同目录 → 向上找最近 `lumen.toml` 的 `[deps]` 根」，与编译期同口径；找不到仍返回空结果。
+- **验收链"构建 release、验收 debug"**：`dev/verify-all.sh` 先 `cargo build --release`，随后却用
+  `FAST=1 ./verify.sh`（debug 二进制）验收，发布产物从未被端到端验证过。已改为验收 release 产物，CI 同步；
+  `fastcmp.sh` 改为 release 优先（原来只认 debug）；`package.sh` 补标签版本闸门与二进制内嵌版本闸门（不一致 exit 4）；
+  `guard.sh` 补基线口径一致性告警（基线 `rounds` 与当前不符时提示"可能不可比"，但不放宽门槛、不改退出码）。
+
+### 新增闸门
+
+- `tests/builtin_selfhost_parity.rs`：断言 `selfhost/codegen_part.lm` 的内建映射与 `lumen/src/builtins.rs` **逐条**
+  对齐（名字 + C 符号名），反向查陈旧条目，并核对 `compiler.lm` 与 `codegen_part.lm` 同步。这条锁住本轮最严重的那类错误。
+- `selfhost/bootstrap.sh` 第 6 步「框架内建冒烟」：拿 `lumenc2` 编 `selfhost/fixtures/framework_smoke.lm`（gui/net/sys 内建），
+  断言 9 个具体运行时符号与前缀齐全、并 `cc` 出二进制。原来第 5 步只对照 `examples/*.lm`，而那些示例不用框架内建，拦不住。
+- `tests/uninit_struct_local.rs`、`tests/single_tu_cache.rs`（7 例）、`tests/lsp_import_deps.rs`（4 例 + 8 个纯函数单测）、
+  `tests/gui_xft.rs`（缺 Xvfb/Xft 时明确 skip 并打印原因，不静默当过）。
+
+### 验收（本次实跑）
+
+- `cargo test --offline`：**181 passed / 0 failed**（43 个测试二进制；3 个 `#[ignore]` 是既有 JIT 逃逸反例）。
+- `./selfhost/bootstrap.sh`：固定点 **C1 == C2 逐字节**（193,954 字节 C）、21 示例全 OK、**第 6 步框架冒烟通过**。
+- `./verify.sh`（release 产物）：解释档 21/21、编译档 21/21。
+- `./bench/fastcmp.sh`：一致 55、按设计跳过 7、**问题：无**。
+- `./dev/verify-framework.sh`：**34/34 PASS**（GUI 截图 PIL 断言 + HTTP curl 断言）。
+- `./bench/guard.sh`：九内核全部在 25% 容差内（`fib −0.3% / loop −0.1% / sieve +2.0% / arr −1.0% / float +0.3% /
+  map +0.8% / sort +0.8% / struct +6.8% / matmul −0.2%`）。本轮按 `dev/ORG.md` 纪律重录过一次基线：
+  首次跑红（`arr +299.1%` / `struct +409.5%`），干净基线树同机复跑同样红（`+311.1%` / `+402.9%`），
+  交替 A/B 5 次中位数显示合并树比干净基线**快 1.7% / 1.1%**——判为历史漂移（旧基线记于 v0.6.0）而非本轮回归，
+  据此重录；**未放宽容差、未删检查项**，并把"`arr`/`struct` 相对 v0.6.0 慢约 4 倍"作为 S25 记入 `dev/BACKLOG.md`。
+- 中文界面像素证据（Xvfb + PIL，区域 x15–230 / y25–55）：Xft 版前景 **694** 像素、bbox `[22,25,133,41]`、中文宽度 114 px；
+  `LUMEN_GUI_NO_XFT=1` 回退版前景 **216** 像素、宽度 108（中文退化为 15 个 `?`）；回退版与 v0.11.0 基线整窗差 **0** 像素。
+
+### 已知边界
+
+- Xft 只有两档字号，字体家族写死 `Noto Sans CJK SC` → `sans-serif`，缺字不补字形，不支持 emoji/彩色字形。
+- LSP 只做单级 `[deps]` 根解析，未递归传递依赖根（与 `loader::resolve_import` 当前口径一致）。
+- 自举编译器的"未知名字"报错**没有行号**：selfhost AST 不保留 token 位置，线程化位置需侵入式改 parser/AST 并危及
+  自举固定点，判定风险过大未做。
+- 解释档仍无 GUI；HTTP 仍无 keep-alive / chunked / TLS。
+
 ## [0.11.0] - 2026-12-20（Wave-8，当日第四轮）
 
 **内置图形与服务框架**：GUI、TCP、系统原语沉进运行时，语言侧 10 个模块 + 3 个演示应用。目标不是「能画一个窗口」，而是**不装任何第三方依赖就能写出一个带界面的服务**——`apps/consoled` 就是这句话的证明：一个进程里 HTTP 服务、GUI 看板、后台采样线程同时在跑。

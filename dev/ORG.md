@@ -27,6 +27,7 @@
 | 2026-12-20 | v0.9.0 | **3** | S17 要动 `rt.rs`/`interp.rs`/`std/fs.lm`，与 P1（S15 墙钟）抢文件；S22 只剩新增测试文件、v0.8.0 已锁 8 形状，边际价值低且 4 核要留给 P2（`jit.rs`）与 P3（`lsp.rs`）的编译与审查复跑；真正文件互不重叠的实质包恰为 P1（S15）、P2（S3c）、P3（S21 收窄）三个 |
 | 2026-12-20（第二轮） | v0.10.0 | **3** | 现场数包：S17（`rt.rs`/`builtins.rs`/`selfhost`/`std/fs.lm`）、S21b（`lsp.rs`）、S3c2（`jit.rs`/`jit_rt.rs`）三者零交集；**S4 要改 `rt.rs` 与 S17 抢同一文件**、**S6 依赖 S17/S21b 刚定的口径**、S22 只剩测试、S9 须先出设计、S10 无 Windows 机器——第 4 个包只能拆出抢文件的活，故开 3 名。理由与昨日两轮不同，不是沿用 |
 | 2026-12-20（第三轮，框架） | v0.11.0 | **3** | 现场数包：P1 占 `std/gui.lm`+`std/widgets.lm`+`apps/widget-gallery/**`、P2 占 `std/net.lm`+`std/http.lm`+`apps/http-lab/**`、P3 占 `std/path|log|config|rand|task.lm`，三条线源码零交集；总管串行做运行时与 `apps/consoled`（依赖三方产物，不能并行）。第 4 个包只能拆出抢 `lumen/src/rt.rs` 的活，故 3 名 |
+| 2026-12-21 | v0.12.0 | **5**（开局 4 + 中途加派 1） | 开局数包：P1（`codegen.rs`）、P2（`main.rs`+`manifest.rs`）、P3（`lsp.rs`）、P4（`rt.rs`+`std/gui.lm`）四个包文件零交集，故开 4 名；S24/S3c2/S4 都与它们抢文件、第 5 个包拆不出来。放出去之后总管自查发现 v0.11.0 漏项「selfhost 内建表只登记 29/65 条，自举编译器静默吞掉全部框架内建」，严重度高于其余四包，当场加派 P5 独占 `selfhost/**`（`rt.c` 除外）。**加人依据是当日新发现的工作量，不是沿用前一天人数** |
 
 ## 一轮（Wave）的固定流程
 
@@ -58,6 +59,8 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 - 结构体字段顺序是 ABI：只能在末尾追加字段
 - **加/改内建只改 `lumen/src/builtins.rs` 一张表**（含 `c_name` 里的 C 符号名）；`codegen.rs` / `jit.rs` 不许再出现第二份内建名单，`tests/builtins_table.rs` 会核对每个 C 符号在 `rt.rs` 真有定义
 - **紧凑结构体数组（SARR 槽位布局）只在 `fast`（默认多段）后端成立**：`--legacy` 的 `P[]` 声明是通用装箱 `T_ARR`，`gen_func` 里不许给 legacy 登记 sarr 候选，否则 `push` 会在 `T_ARR` 上错解 `u.sa`（v0.8.0 已修过的那次 SIGSEGV 就是它）
+- **`selfhost/rt.c` 是生成物，必须与 `lumen/src/rt.rs` 保持一致**（2026-12-21 增补）：v0.11.0 只改了 `rt.rs`，仓库里的 `selfhost/rt.c` 落后 689 行（缺 GUI/网络/系统原语），而 `bootstrap.sh` 每次都会 `sync_rt.py` 重写它——于是「跑一次自举就把工作树弄脏」，且自举链编不过框架程序。规矩：**改 `rt.rs` 的当轮必须 `python3 selfhost/sync_rt.py` 并把 `selfhost/rt.c` 一起提交**；`tests/builtin_selfhost_parity.rs` 与 `bootstrap.sh` 第 6 步（框架内建冒烟）是这条的闸门，不许绕过。
+- **每轮开工先跑一次 `./selfhost/bootstrap.sh` 看第 6 步**：v0.11.0 的「自举编译器静默把未知内建填成 `Vvoid()`」之所以能混过一整轮，是因为第 5 步只对照 `examples/*.lm`，那些示例不用框架内建。现在第 6 步会拿 `lumenc2` 编 `selfhost/fixtures/framework_smoke.lm` 并断言 `lm_gui_/lm_net_/lm_sys_` 符号存在。
 
 ## 关于"不停"
 

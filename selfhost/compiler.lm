@@ -1023,7 +1023,8 @@ type Cg = struct
   body: string[],
   st: Node[],
   pr: Node[],
-  bstart: int[]
+  bstart: int[],
+  src: string[]
 end
 
 function no_ty(): Node
@@ -1041,7 +1042,7 @@ function new_cg(prog: Node): Cg
       push(st, prog.kids[i])
     end
   end;
-  return Cg { ntmp = [0], nvar = [0], ind = [1], depth = [1], sc = [new_scope()], body = [], st = st, pr = [prog], bstart = [0] }
+  return Cg { ntmp = [0], nvar = [0], ind = [1], depth = [1], sc = [new_scope()], body = [], st = st, pr = [prog], bstart = [0], src = [""] }
 end
 
 function em(cg: Cg, line: string): void
@@ -1396,65 +1397,84 @@ function has_field(e: Node, name: string): bool
 end
 
 -- ---------- 调用 ----------
+-- 内建名 → C 符号名表（selfhost 侧唯一一份映射）。
+-- 与 lumen/src/builtins.rs 逐条对齐：新增内建时只在本表加一行，
+-- tests/builtin_selfhost_parity.rs 会拦住漏改 / 改名 / C 符号不一致。
+-- 每行格式 "名字=C符号名"，顺序与 builtins.rs 一致。
 function builtin_c(n: string): string
-  if n == "print" then
-    return "lm_print"
-  elseif n == "to_string" then
-    return "lm_to_string"
-  elseif n == "len" then
-    return "lm_len"
-  elseif n == "push" then
-    return "lm_push"
-  elseif n == "substr" then
-    return "lm_substr"
-  elseif n == "find" then
-    return "lm_find"
-  elseif n == "char_at" then
-    return "lm_char_at"
-  elseif n == "ord" then
-    return "lm_ord"
-  elseif n == "chr" then
-    return "lm_chr"
-  elseif n == "parse_int" then
-    return "lm_parse_int"
-  elseif n == "parse_float" then
-    return "lm_parse_float"
-  elseif n == "error" then
-    return "lm_error"
-  elseif n == "read_file" then
-    return "lm_read_file"
-  elseif n == "write_file" then
-    return "lm_write_file"
-  elseif n == "read_file_ok" then
-    return "lm_read_file_ok"
-  elseif n == "write_file_ok" then
-    return "lm_write_file_ok"
-  elseif n == "file_exists" then
-    return "lm_file_exists"
-  elseif n == "run" then
-    return "lm_run"
-  elseif n == "exec" then
-    return "lm_exec"
-  elseif n == "get_args" then
-    return "lm_get_args"
-  elseif n == "env" then
-    return "lm_env"
-  elseif n == "exit" then
-    return "lm_exit"
-  elseif n == "cpu_count" then
-    return "lm_cpu_count"
-  elseif n == "time_ms" then
-    return "lm_time_ms"
-  elseif n == "set_error" then
-    return "lm_set_error"
-  elseif n == "last_error" then
-    return "lm_last_error"
-  elseif n == "clear_error" then
-    return "lm_clear_error"
-  elseif n == "has_error" then
-    return "lm_has_error"
-  elseif n == "io_error_code" then
-    return "lm_io_error_code"
+  local rows: string[] = [
+    "append_file_ok=lm_append_file_ok",
+    "char_at=lm_char_at",
+    "chr=lm_chr",
+    "clear_error=lm_clear_error",
+    "cpu_count=lm_cpu_count",
+    "env=lm_env",
+    "error=lm_error",
+    "exec=lm_exec",
+    "exit=lm_exit",
+    "file_exists=lm_file_exists",
+    "find=lm_find",
+    "get_args=lm_get_args",
+    "gui_circle=lm_gui_circle",
+    "gui_clear=lm_gui_clear",
+    "gui_close=lm_gui_close",
+    "gui_fill=lm_gui_fill",
+    "gui_line=lm_gui_line",
+    "gui_open=lm_gui_open",
+    "gui_poll=lm_gui_poll",
+    "gui_present=lm_gui_present",
+    "gui_should_close=lm_gui_should_close",
+    "gui_size=lm_gui_size",
+    "gui_stroke=lm_gui_stroke",
+    "gui_text=lm_gui_text",
+    "gui_text_width=lm_gui_text_width",
+    "has_error=lm_has_error",
+    "io_error_code=lm_io_error_code",
+    "last_error=lm_last_error",
+    "len=lm_len",
+    "net_accept=lm_net_accept",
+    "net_close=lm_net_close",
+    "net_connect=lm_net_connect",
+    "net_listen=lm_net_listen",
+    "net_peer=lm_net_peer",
+    "net_recv=lm_net_recv",
+    "net_send=lm_net_send",
+    "net_timeout=lm_net_timeout",
+    "ord=lm_ord",
+    "parse_float=lm_parse_float",
+    "parse_int=lm_parse_int",
+    "print=lm_print",
+    "push=lm_push",
+    "read_file=lm_read_file",
+    "read_file_ok=lm_read_file_ok",
+    "run=lm_run",
+    "set_error=lm_set_error",
+    "substr=lm_substr",
+    "sys_cwd=lm_sys_cwd",
+    "sys_hostname=lm_sys_hostname",
+    "sys_is_dir=lm_sys_is_dir",
+    "sys_list=lm_sys_list",
+    "sys_mkdir=lm_sys_mkdir",
+    "sys_mono_ms=lm_sys_mono_ms",
+    "sys_mtime_ms=lm_sys_mtime_ms",
+    "sys_pid=lm_sys_pid",
+    "sys_remove=lm_sys_remove",
+    "sys_rename=lm_sys_rename",
+    "sys_setenv=lm_sys_setenv",
+    "sys_size=lm_sys_size",
+    "sys_sleep_ms=lm_sys_sleep_ms",
+    "sys_timefmt=lm_sys_timefmt",
+    "time_ms=lm_time_ms",
+    "to_string=lm_to_string",
+    "write_file=lm_write_file",
+    "write_file_ok=lm_write_file_ok"
+  ];
+  for i = 0, #rows - 1 do
+    local row = rows[i];
+    local eq = find(row, "=");
+    if substr(row, 0, eq) == n then
+      return substr(row, eq + 1, #row)
+    end
   end;
   return ""
 end
@@ -1494,7 +1514,11 @@ function gen_call(cg: Cg, call: Node): string
         return pre .. callee.sval .. "(NULL)"
       end;
       return pre .. callee.sval .. "((lm_val[]){ " .. arg_list(cg, call) .. " })"
-    end
+    end;
+    -- 既不是已登记内建，也不是本程序定义的函数 / extern：响亮报错，
+    -- 不再静默填 Vvoid()。selfhost AST 不保留源码行列号（见报告说明），这里给出文件名 + 名字。
+    error("未定义的函数或内建 `" .. callee.sval .. "`（" .. cg.src[0] .. "）");
+    return "Vvoid()"
   end;
   -- 方法调用：chan / future / shared
   if callee.kind == 59 then
@@ -1529,6 +1553,8 @@ function gen_call(cg: Cg, call: Node): string
       f = "lm_shared_cas"
     end;
     if f == "" then
+      -- 未知方法名：响亮报错，不再静默填 Vvoid()。
+      error("未知方法 `" .. m .. "`（" .. cg.src[0] .. "）");
       return "Vvoid()"
     end;
     return f .. "(" .. vs .. ")"
@@ -1919,8 +1945,9 @@ function flush(cg: Cg): void
 end
 
 -- ---------- 整程序 ----------
-function gen_prog(prog: Node): void
+function gen_prog(prog: Node, src: string): void
   local cg = new_cg(prog);
+  cg.src[0] = src;
   print("/* 由 lumen 自举编译器生成 —— 请勿手改 */");
 
   -- 结构体字段名表
@@ -2007,6 +2034,6 @@ function main(): int
   local ts = lex(src);
   local p = LP { ts = ts, i = [0] };
   local prog = parse_program(p);
-  gen_prog(prog);
+  gen_prog(prog, args[0]);
   return 0
 end

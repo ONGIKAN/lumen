@@ -1,16 +1,18 @@
 {
-  "schema": 1,
+  "schema": 2,
   "tool": "bench/guard.sh",
-  "note": "本机实测基线；跨机器不可直接比较，换机器后请重跑 --update。",
-  "generated_at": "2026-12-18T16:07:31+08:00",
+  "note": "本机实测基线；跨机器不可直接比较，换机器后请重跑 --update。高方差标签由本轮样本方差计算，不等于放宽门槛。",
+  "generated_at": "2026-12-21T08:04:47+08:00",
   "machine": {
     "os": "Linux 6.6.95.bck.4-rc6-amd64 x86_64",
     "cores": 4,
-    "rustc": "1.100.1",
+    "rustc": "",
     "lumen_binary": "./lumen/target/release/lumen",
-    "lumen_version": "0.6.0"
+    "lumen_version": "0.12.0"
   },
-  "rounds": 7,
+  "rounds": 5,
+  "repeats": 3,
   "tolerance_pct_default": 25,
-  "kernels": {"fib":{"checksum":"2178309","median_ms":3.883,"rounds":7,"samples_ms":[3.797,3.827,4.222,5.535,3.883,3.902,3.71]},"loop":{"checksum":"9990000000","median_ms":60.055,"rounds":7,"samples_ms":[60.184,59.833,60.055,65.475,59.848,59.745,63.189]},"sieve":{"checksum":"148933","median_ms":5.589,"rounds":7,"samples_ms":[5.672,5.717,5.546,5.589,5.642,5.568,5.468]},"arr":{"checksum":"95998839","median_ms":9.291,"rounds":7,"samples_ms":[10.5,7.652,7.347,9.915,9.291,8.276,10.296]},"float":{"checksum":"16695311365.857","median_ms":10.837,"rounds":7,"samples_ms":[10.806,10.877,10.779,13.172,10.796,10.868,10.837]},"map":{"checksum":"1000000","median_ms":2.649,"rounds":7,"samples_ms":[2.649,2.62,2.83,2.744,2.625,2.678,2.64]},"sort":{"checksum":"5044089","median_ms":7.009,"rounds":7,"samples_ms":[7.956,7.342,6.898,7.047,7.009,6.971,6.971]},"struct":{"checksum":"1499998500000","median_ms":7.258,"rounds":7,"samples_ms":[7.421,8.569,7.258,6.603,7.401,5.744,6.286]},"matmul":{"checksum":"1765502948224","median_ms":7.534,"rounds":7,"samples_ms":[7.534,7.603,7.633,7.557,7.438,7.453,7.465]}}
+  "caliber": "N 子轮 × M 次取子轮最小，再对最小取中位数",
+  "kernels": {"fib":{"checksum":"2178309","median_ms":4.184,"rounds":5,"repeats":3,"cv_pct":5.76,"band_pct":4.37,"share_over25_pct":6.67,"high_variance":0,"samples_ms":[4.184,4.196,4.276,4.136,4.277,4.167,4.288,4.238,4.217,4.228,4.252,4.051,4.259,5.172,4.225]},"loop":{"checksum":"9990000000","median_ms":66.107,"rounds":5,"repeats":3,"cv_pct":0.96,"band_pct":0.58,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[66.436,66.772,66.377,66.115,67.864,65.996,68.253,66.972,66.101,66.299,67.017,66.792,66.289,66.27,66.107]},"sieve":{"checksum":"148933","median_ms":6.142,"rounds":5,"repeats":3,"cv_pct":2.20,"band_pct":2.55,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[6.184,6.248,6.166,6.114,6.085,6.295,6.261,6.142,6.183,6.599,6.158,6.295,6.083,6.029,6.375]},"arr":{"checksum":"95998839","median_ms":37.851,"rounds":5,"repeats":3,"cv_pct":4.04,"band_pct":14.73,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[39.462,40.467,40.934,37.686,39.366,39.607,37.851,39.269,39.286,39.08,41.167,39.176,39.223,39.019,34.228]},"float":{"checksum":"16695311365.857","median_ms":6.629,"rounds":5,"repeats":3,"cv_pct":0.37,"band_pct":0.44,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[6.65,6.631,6.611,6.629,6.713,6.666,6.636,6.639,6.64,6.645,6.69,6.65,6.626,6.647,6.636]},"map":{"checksum":"1000000","median_ms":2.535,"rounds":5,"repeats":3,"cv_pct":4.45,"band_pct":2.74,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[3.014,2.621,2.575,2.552,2.535,2.584,2.584,2.597,2.515,2.53,2.59,2.647,2.555,2.584,2.689]},"sort":{"checksum":"5044089","median_ms":8.51,"rounds":5,"repeats":3,"cv_pct":1.51,"band_pct":2.41,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[8.648,8.576,8.424,8.627,8.553,8.51,8.68,8.766,8.58,8.72,8.476,8.754,8.709,8.953,8.539]},"struct":{"checksum":"1499998500000","median_ms":35.043,"rounds":5,"repeats":3,"cv_pct":4.22,"band_pct":11.04,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[38.442,36.822,35.11,33.99,38.498,37.824,37.974,35.043,39.651,34.858,37.272,38.098,38.032,37.742,37.287]},"matmul":{"checksum":"1765502948224","median_ms":5.354,"rounds":5,"repeats":3,"cv_pct":0.72,"band_pct":1.07,"share_over25_pct":0.00,"high_variance":0,"samples_ms":[5.354,5.374,5.43,5.436,5.478,5.404,5.38,5.354,5.37,5.366,5.39,5.45,5.333,5.404,5.399]}}
 }

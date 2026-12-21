@@ -47,11 +47,13 @@ jobs:
       - name: 自举固定点（selfhost/bootstrap.sh）
         run: ./selfhost/bootstrap.sh
 
-      - name: 端到端双档比对（FAST=1 ./verify.sh）
-        run: FAST=1 ./verify.sh
+      # 端到端双档比对：验收打在 release 产物上（与本地 dev/verify-all.sh、package.sh 发布口径一致）。
+      # 旧版用 FAST=1 走 debug 二进制，release 构建产物从未被端到端验证，属口径裂缝，现已纠正。
+      - name: 端到端双档比对（release 产物，./verify.sh）
+        run: ./verify.sh
 
       # 双后端对拍：默认 typed slots vs --legacy boxed，逐字节一致（ORG.md 验收线第 4 项）。
-      # 复用 cargo test 产物的 debug 二进制；闸门是对拍一致性，脚本内速度对比仅参考、不阻断。
+      # fastcmp.sh 内 release 优先、debug 回退；闸门是对拍一致性，脚本内速度对比仅参考、不阻断。
       - name: 双后端对拍（bench/fastcmp.sh）
         run: ./bench/fastcmp.sh
 

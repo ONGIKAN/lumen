@@ -24,9 +24,14 @@ run() { # run <名字> <命令...>
 }
 
 run cargo-build bash -c "cd '$ROOT/lumen' && cargo build --release --offline"
+# 测试口径与 dev/ORG.md 验收线一致：debug profile 跑单元/集成测试；
+# debug 与 release 的测试等价性本轮已实测（两边均 107 passed / 0 failed，见报告实测表）。
 run cargo-test  bash -c "cd '$ROOT/lumen' && cargo test --offline"
 run bootstrap   bash -c "cd '$ROOT' && ./selfhost/bootstrap.sh"
-run verify      bash -c "cd '$ROOT' && FAST=1 ./verify.sh"
+# 端到端验收必须打在 release 产物上（与 scripts/package.sh 的发布口径一致）。
+# 旧版这里用 FAST=1 走 debug 二进制：release 构建出来的产物从未被端到端验证，
+# 形成「构建了 release、验收了 debug」的口径裂缝，现已纠正。
+run verify      bash -c "cd '$ROOT' && ./verify.sh"
 run fastcmp     bash -c "cd '$ROOT' && ./bench/fastcmp.sh"
 
 # 框架层（v0.11.0）：GUI / HTTP / 基础服务。需要 Xvfb + xdotool + ImageMagick + Pillow，

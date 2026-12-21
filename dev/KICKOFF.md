@@ -45,7 +45,13 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 5 | v0.8.0 | 内建名单真单源（`BuiltinSig.c_name`，codegen/jit 手抄表删除）、LSP `hover`、结构体数组 8 形状回归、`--legacy` 结构体数组 SIGSEGV 修复、三档错误文案统一、`package.sh` 五类闸门、官网站内搜索 | 已合并并推送 |
 | Wave 6 | v0.9.0 | 墙钟 `time_ms()` + 解释档 `clock` 时钟源 + `std/time.wall_*`、闭包 JIT 阶段三（单次克隆 + EnvPtr 嵌套句柄 + 死入口剔除）、LSP hover 后缀链与分层作用域、fastcmp 闸门修复与 7 个语法 fixture 跳过、CI 补 fastcmp、`lm_parfor` 新 GCC 兼容 | 已合并并推送 |
 | Wave 7 | v0.10.0 | I/O 原因码 `io_error_code()` + `std/fs` 分级文案 + `read_entire` 读目录空指针修复、LSP hover 跨 import 字段链、闭包 env 统计 + IIFE 即时归还 + 生命周期设计文档、`bench/guard.sh --json` + CI 护栏归档、`lumen version` 版本号单源化、IIFE 静默零改响亮中止；收尾 v0.10.1 修 LSP 跨文件测试的共享临时目录竞态（CI 假红） | 已合并并推送 |
+| Wave 8 | v0.11.0 | GUI 13 / 网络 8 / 系统 14 运行时原语三档落地、语言侧 10 个框架模块（`gui`/`widgets`/`net`/`http`/`path`/`log`/`config`/`rand`/`task`/`app`）+ 3 个演示应用（`widget-gallery`/`http-lab`/`consoled`）、`dev/verify-framework.sh`、`read_entire` 读伪文件恒空修复、增量缓存纳入运行时哈希（manifest v2）。**遗留**：自举内建表没同步、`selfhost/rt.c` 没重生成（Wave-9 补） | 已合并并推送 |
+| Wave 9 | v0.12.0 | 跨模块未初始化结构体局部变量三档修复（+ 解释档零值递归补零）、单 TU 构建接入 manifest 同口径缓存 + `--emit-c` 头文件路径修复、LSP import 接 `[deps]` 根、GUI 文本 Xft 后端（中文可渲染，缺失回退核心字体）、**自举内建表 65/65 对齐 + `Vvoid` 静默吞改响亮报错 + bootstrap 框架内建冒烟闸门**、`selfhost/rt.c` 与 `rt.rs` 重新同步、验收链改验收 release 产物 + 护栏基线按 A/B 证据重录 | 已合并并推送 |
 
 **硬顺序（Wave-7 教训）**：push → 等 CI 双 job 绿 → 再打 tag → 再 `gh release create` + `package.sh --tag … --upload-gh`。v0.10.0 那次先发版后看 CI，结果 tag 落在红提交上，只能再用 v0.10.1 补；不许再犯。
 
-排队区见 `dev/BACKLOG.md`。下一轮首选 **S6**「`--legacy` / `--emit-c` 单 TU 路径接入 manifest」，其次 **S22**「结构体数组剩余形状回归」、**S24**「绑定闭包 env 末使用点分析」、**S21c**「LSP import 接入 `[deps]` 依赖根」。S17 / S21b / S3c2（收窄）/ S15 / S3c（主体）/ S21（收窄）/ S20b2 / S16 / S19 / S20 已完成，别再重提。
+排队区见 `dev/BACKLOG.md`。下一轮首选 **S25**「`arr` / `struct` 内核相对 v0.6.0 基线慢约 4 倍，二分定位历史漂移」（v0.12.0 已用 A/B 证明不是当日引入，并重录基线恢复护栏可用，但账没还）；其次 **S22**「结构体数组剩余形状回归」、**S26**「LSP `[deps]` 传递依赖根」、**S24**「绑定闭包 env 末使用点分析」、**S27**「自举编译器报错接行号」。S6 / S21c / M5 / M6 已于 Wave-9 完成，别再重提。
+
+**Wave-9 给自己留的两条纪律**（已写进 `dev/ORG.md` 红线）：
+1. 改 `lumen/src/rt.rs` 的当轮必须 `python3 selfhost/sync_rt.py` 并把 `selfhost/rt.c` 一起提交——否则"跑一次自举就把工作树弄脏"，而且自举链编不过框架程序。
+2. 加/改内建必须同步 `selfhost/codegen_part.lm` 的内建表；`tests/builtin_selfhost_parity.rs` 与 `bootstrap.sh` 第 6 步是闸门，不许绕过。

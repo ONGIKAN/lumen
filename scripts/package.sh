@@ -132,6 +132,16 @@ if [ -n "$TAG" ]; then
     echo "  当前 HEAD：      $HEAD_COMMIT" >&2
     exit 4
   fi
+
+  # 标签名必须与 Cargo.toml 版本一致（兼容前导 v：v0.11.0 ↔ 0.11.0）。
+  # 否则归档名（取 manifest 版本）与 GitHub Release 名（取标签）会对不上，
+  # 而旧版闸门对此静默放行。
+  TAG_VER="${TAG#v}"
+  if [ "$TAG_VER" != "$VERSION" ]; then
+    echo "package.sh: 标签版本与 Cargo.toml 不一致，拒绝出包：" >&2
+    echo "  标签 $TAG → 版本 $TAG_VER；lumen/Cargo.toml 版本 $VERSION" >&2
+    exit 4
+  fi
 fi
 
 # --upload-gh 必须与 --tag 一起用（Release 名取标签）。
@@ -174,6 +184,14 @@ echo "== cargo build --release --offline"
 if [ ! -x lumen/target/release/lumen ]; then
   echo "package.sh: release 二进制不存在或不可执行：lumen/target/release/lumen" >&2
   exit 2
+fi
+
+# 内嵌版本闸门：二进制 `lumen version` 必须与 Cargo.toml 一致；
+# 防止源码侧改了 manifest 却漏改版本常量（历史上 main.rs 曾硬编码 0.7.0）。
+BIN_VER="$(lumen/target/release/lumen version 2>/dev/null | awk '{print $2}')"
+if [ -z "$BIN_VER" ] || [ "$BIN_VER" != "$VERSION" ]; then
+  echo "package.sh: 二进制内嵌版本与 Cargo.toml 不一致：二进制 '$BIN_VER'，manifest '$VERSION'" >&2
+  exit 4
 fi
 
 # ---------- 5) 汇总文件到暂存目录 ----------

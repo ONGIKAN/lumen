@@ -51,3 +51,6 @@ apps/*/var/
 apps/*/.tmp/
 std/examples/.tmp/
 
+# 从仓库根直接跑演示应用时落下的运行期目录（consoled 的 var/consoled.log 等）
+/var/
+

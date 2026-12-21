@@ -230,6 +230,21 @@ if [ ! -f "$BASELINE" ]; then
   exit 2
 fi
 
+# 口径一致性核对（只告警到 stderr，不放宽门槛、不改退出码）：基线采样子轮数 / 次数 /
+# 所用二进制必须与本次一致；不一致时中位数性能读数可能不可比，亮红提示留档。
+base_rounds="$(jq -r '.rounds // empty' "$BASELINE")"
+base_repeats="$(jq -r '.repeats // empty' "$BASELINE")"
+base_bin="$(jq -r '.machine.lumen_binary // empty' "$BASELINE")"
+if [ -n "$base_rounds" ] && [ "$base_rounds" != "$ROUNDS" ]; then
+  echo "guard.sh: 口径警告：基线子轮数 $base_rounds ≠ 当前 $ROUNDS（中位数口径可能不可比）" >&2
+fi
+if [ -n "$base_repeats" ] && [ "$base_repeats" != "$REPEATS" ]; then
+  echo "guard.sh: 口径警告：基线每子轮次数 $base_repeats ≠ 当前 $REPEATS" >&2
+fi
+if [ -n "$base_bin" ] && [ "$base_bin" != "$LUMEN" ]; then
+  echo "guard.sh: 口径警告：基线基于 $base_bin，本次使用 $LUMEN（release/debug 口径可能不可比）" >&2
+fi
+
 fail=0
 fail_list=""
 # --json 留档用的每内核记录（与屏幕打印同一份读数，不改判定口径）

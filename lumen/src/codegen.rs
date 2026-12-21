@@ -1581,13 +1581,9 @@ impl<'a> Cg<'a> {
             Type::Named(n) => {
                 let fields = self.structs.field_types(n).unwrap_or_default();
                 let t = self.tmp();
-                self.emit(&format!(
-                    "{} = lm_stv(lm_st_new(\"{}\", {}, lm_fld_{}));",
-                    t,
-                    n,
-                    fields.len(),
-                    n
-                ));
+                // 跨模块：`lm_fld_*` / `lm_knd_*` 是拥有模块的 static 文件级表，不可见；
+                // 只有 `lm_desc_*` 在拥有模块是定义、在其它模块是 extern 声明，跨模块可用。
+                self.emit(&format!("{} = lm_stv(lm_st_new(&lm_desc_{}));", t, n));
                 for (fname, fty) in fields {
                     let z = self.zero_of(&fty);
                     self.emit(&format!("lm_st_set({}, \"{}\", {});", t, fname, z));

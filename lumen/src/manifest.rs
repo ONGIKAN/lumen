@@ -9,7 +9,36 @@
 
 use std::path::Path;
 
-pub const MANIFEST_VERSION: u64 = 2;
+pub const MANIFEST_VERSION: u64 = 3;
+
+/// 单 TU 路径（`--legacy` / `--emit-c`）的 codegen 模式。
+///
+/// `--emit-c` 只是"把 `.c` 留在用户目录可见"，不改变产物形态；它对应的 codegen
+/// 仍是 `generate_fast`。两种 codegen（legacy=`generate` / fast=`generate_fast`）
+/// 产物不同却共用同一个 `.lumen-build/<stem>/` 缓存槽，因此模式必须作为缓存键的
+/// 一部分，绝不能互相命中。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SingleMode {
+    #[default]
+    Legacy,
+    Fast,
+}
+
+impl SingleMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SingleMode::Legacy => "legacy",
+            SingleMode::Fast => "fast",
+        }
+    }
+    fn from_str(s: &str) -> Option<SingleMode> {
+        match s {
+            "legacy" => Some(SingleMode::Legacy),
+            "fast" => Some(SingleMode::Fast),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ModuleEntry {
@@ -17,6 +46,26 @@ pub struct ModuleEntry {
     pub hash: String,
     pub obj: String,
     pub cargs: String,
+}
+
+/// 单 TU 路径的缓存条目：与多段路径同口径（源码哈希 + rt_hash + cc + cargs），
+/// 外加 codegen 模式与目标 `.o` 名。
+#[derive(Debug, Clone, Default)]
+pub struct SingleEntry {
+    /// codegen 模式（legacy / fast）。
+    pub mode: SingleMode,
+    /// 编译入口源文件（显示路径）。
+    pub file: String,
+    /// 入口源码内容哈希（FNV-1a 64）。
+    pub hash: String,
+    /// 运行时头哈希。
+    pub rt_hash: String,
+    /// C 编译器名。
+    pub cc: String,
+    /// cc 参数串。
+    pub cargs: String,
+    /// 目标 `.o` 名（相对构建目录）。
+    pub obj: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -27,6 +76,8 @@ pub struct Manifest {
     /// 却没生效」这种最阴的 bug 就会藏在增量缓存里（v0.11.0 真的踩到了）。
     pub rt_hash: String,
     pub modules: Vec<ModuleEntry>,
+    /// 单 TU 路径缓存；多段路径不写此字段，反之为 `None`。
+    pub single: Option<SingleEntry>,
 }
 
 /// FNV-1a 64 内容哈希，输出 16 位小写十六进制。
@@ -79,7 +130,20 @@ pub fn save(path: &Path, m: &Manifest) -> Result<(), String> {
             json_str(&e.cargs)
         ));
     }
-    s.push_str("]}\n");
+    s.push_str("]");
+    if let Some(e) = &m.single {
+        s.push_str(&format!(
+            ",\"single\":{{\"mode\":{},\"file\":{},\"hash\":{},\"rt\":{},\"cc\":{},\"cargs\":{},\"obj\":{}}}",
+            json_str(e.mode.as_str()),
+            json_str(&e.file),
+            json_str(&e.hash),
+            json_str(&e.rt_hash),
+            json_str(&e.cc),
+            json_str(&e.cargs),
+            json_str(&e.obj)
+        ));
+    }
+    s.push_str("}\n");
     std::fs::write(path, s).map_err(|e| format!("写 {} 失败: {}", path.display(), e))
 }
 
@@ -271,5 +335,52 @@ pub fn load(path: &Path) -> Option<Manifest> {
             modules.push(ModuleEntry { file, hash, obj, cargs });
         }
     }
-    Some(Manifest { cc, rt_hash, modules })
+
+    // 单 TU 条目：字段缺失或模式非法时按 manifest 解析失败处理（返回 None，全量重建），
+    // 与模块条目同口径；缺省（无 single 键）则 single = None。
+    let mut single: Option<SingleEntry> = None;
+    if let Some(J::Obj(so)) = get(&o, "single") {
+        let mode = match get(so, "mode").and_then(|v| match v {
+            J::Str(s) => SingleMode::from_str(s),
+            _ => None,
+        }) {
+            Some(m) => m,
+            None => return None,
+        };
+        let file = match get(so, "file") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        let hash = match get(so, "hash") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        let rt_hash_s = match get(so, "rt") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        let cc_s = match get(so, "cc") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        let cargs = match get(so, "cargs") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        let obj = match get(so, "obj") {
+            Some(J::Str(s)) => s.clone(),
+            _ => return None,
+        };
+        single = Some(SingleEntry {
+            mode,
+            file,
+            hash,
+            rt_hash: rt_hash_s,
+            cc: cc_s,
+            cargs,
+            obj,
+        });
+    }
+
+    Some(Manifest { cc, rt_hash, modules, single })
 }
