@@ -1950,7 +1950,7 @@ static void lm_gui_setfg(LmFwWin* W, i64 color) {
 
 static lm_val lm_gui_close(lm_val idv) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   void (*pFreePix)(LmXDisplay*, unsigned long) = (void (*)(LmXDisplay*, unsigned long))lm_gui_sym("XFreePixmap");
   void (*pFreeGC)(LmXDisplay*, LmXGC) = (void (*)(LmXDisplay*, LmXGC))lm_gui_sym("XFreeGC");
   int (*pDestroy)(LmXDisplay*, unsigned long) = (int (*)(LmXDisplay*, unsigned long))lm_gui_sym("XDestroyWindow");
@@ -1974,7 +1974,7 @@ static lm_val lm_gui_close(lm_val idv) {
 
 static lm_val lm_gui_clear(lm_val idv, lm_val cv) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int (*pFill)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
       (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XFillRectangle");
   lm_gui_setfg(W, cv.u.i);
@@ -1984,7 +1984,7 @@ static lm_val lm_gui_clear(lm_val idv, lm_val cv) {
 
 static lm_val lm_gui_fill(lm_val idv, lm_val x, lm_val y, lm_val w, lm_val h, lm_val cv) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int (*pFill)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
       (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XFillRectangle");
   lm_gui_setfg(W, cv.u.i);
@@ -2000,7 +2000,7 @@ static void lm_gui_setline(LmFwWin* W, i64 thick) {
 
 static lm_val lm_gui_stroke(lm_val idv, lm_val x, lm_val y, lm_val w, lm_val h, lm_val cv, lm_val tk) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int (*pRect)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned) =
       (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, unsigned, unsigned))lm_gui_sym("XDrawRectangle");
   lm_gui_setfg(W, cv.u.i);
@@ -2012,7 +2012,7 @@ static lm_val lm_gui_stroke(lm_val idv, lm_val x, lm_val y, lm_val w, lm_val h, 
 
 static lm_val lm_gui_line(lm_val idv, lm_val x0, lm_val y0, lm_val x1, lm_val y1, lm_val cv, lm_val tk) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int (*pLine)(LmXDisplay*, unsigned long, LmXGC, int, int, int, int) =
       (int (*)(LmXDisplay*, unsigned long, LmXGC, int, int, int, int))lm_gui_sym("XDrawLine");
   lm_gui_setfg(W, cv.u.i);
@@ -2024,7 +2024,7 @@ static lm_val lm_gui_line(lm_val idv, lm_val x0, lm_val y0, lm_val x1, lm_val y1
 
 static lm_val lm_gui_circle(lm_val idv, lm_val cx, lm_val cy, lm_val r, lm_val cv, lm_val fillv) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int rr = (int)r.u.i;
   if (rr < 0) rr = 0;
   lm_gui_setfg(W, cv.u.i);
@@ -2042,9 +2042,9 @@ static lm_val lm_gui_circle(lm_val idv, lm_val cx, lm_val cy, lm_val r, lm_val c
 
 static lm_val lm_gui_text(lm_val idv, lm_val x, lm_val y, lm_val sv, lm_val cv, lm_val sizev) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   i64 n = sv.u.s->len;
-  if (n <= 0) return;
+  if (n <= 0) return Vvoid();
 
   /* Xft 路径：原样传 UTF-8 字节，不做 '?' 替换 */
   if (lm_fwx.xft_ok) {
@@ -2114,7 +2114,7 @@ static lm_val lm_gui_text_width(lm_val sv, lm_val sizev) {
 
 static lm_val lm_gui_present(lm_val idv) {
   LmFwWin* W = lm_gui_w(idv.u.i);
-  if (!W) return;
+  if (!W) return Vvoid();
   int (*pCopy)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int) =
       (int (*)(LmXDisplay*, unsigned long, unsigned long, LmXGC, int, int, unsigned, unsigned, int, int))lm_gui_sym("XCopyArea");
   int (*pFlush)(LmXDisplay*) = (int (*)(LmXDisplay*))lm_gui_sym("XFlush");
@@ -2422,7 +2422,7 @@ static lm_val lm_sys_cwd(void) {
 
 static lm_val lm_sys_sleep_ms(lm_val msv) {
   i64 ms = msv.u.i;
-  if (ms <= 0) return;
+  if (ms <= 0) return Vvoid();
   struct timespec ts;
   ts.tv_sec = (time_t)(ms / 1000);
   ts.tv_nsec = (long)((ms % 1000) * 1000000L);
