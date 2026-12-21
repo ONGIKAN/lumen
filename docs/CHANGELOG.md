@@ -55,6 +55,16 @@
 - `tests/uninit_struct_local.rs`、`tests/single_tu_cache.rs`（7 例）、`tests/lsp_import_deps.rs`（4 例 + 8 个纯函数单测）、
   `tests/gui_xft.rs`（缺 Xvfb/Xft 时明确 skip 并打印原因，不静默当过）。
 
+### 推送后补的一处（CI 拦住的老问题）
+
+- **运行时里 `lm_val` 函数用 `return;` 返回，新 GCC 直接判错**：推上去的第一次 CI 红在
+  `tests/barr.rs` 的 `barr_three_modes_agree`，但真正的错误是 C 编译 —
+  `error: 'return' with no value, in function returning non-void [-Wreturn-mismatch]`。
+  运行时里有 10 处 `if (!W) return;` / `if (n <= 0) return;` / `if (ms <= 0) return;` 落在返回
+  `lm_val` 的函数里，全部改为 `return Vvoid()`（语义不变）。本地 gcc 11 只把这条当 `-Wreturn-type`
+  警告，所以本地一直是绿的——**这是 v0.11.0 的框架运行时第一次被 CI 编译**（v0.11.0 的两个提交本轮才推到
+  origin），不是本轮七个包引入的回归。`selfhost/rt.c` 已同步重生成。
+
 ### 验收（本次实跑）
 
 - `cargo test --offline`：**181 passed / 0 failed**（43 个测试二进制；3 个 `#[ignore]` 是既有 JIT 逃逸反例）。
