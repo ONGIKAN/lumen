@@ -13,7 +13,8 @@ type Node = struct
   kind: int,
   sval: string,
   ival: int,
-  kids: Node[]
+  kids: Node[],
+  ln: int
 end
 
 -- ---------- 节点种类 ----------
@@ -107,6 +108,10 @@ end
 
 function nd_i(k: int, v: int): Node
   return Node { kind = k, ival = v }
+end
+
+function nd_at(k: int, line: int): Node
+  return Node { kind = k, ln = line }
 end
 
 function add(n: Node, k: Node): void
@@ -333,7 +338,9 @@ function parse_primary(p: LP): Node
       expect_sym(p, "}");
       return n
     end;
-    return nd_s(54, t.text)
+    local n = nd_s(54, t.text);
+    n.ln = t.line;
+    return n
   end;
   error("此处期望表达式，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）");
   return nd(54)
@@ -352,8 +359,12 @@ function parse_postfix(p: LP): Node
   local e = parse_primary(p);
   while true do
     if at_sym(p, "(") then
+      local op = peek(p);
       adv(p);
-      local n = nd(57);
+      local n = nd_at(57, op.line);
+      if e.ln != 0 then
+        n.ln = e.ln
+      end;
       add(n, e);
       parse_args_into(p, n);
       expect_sym(p, ")");
@@ -366,8 +377,9 @@ function parse_postfix(p: LP): Node
       expect_sym(p, "]");
       e = n
     elseif at_sym(p, ".") then
+      local op = peek(p);
       adv(p);
-      local n = nd(59);
+      local n = nd_at(59, op.line);
       add(n, e);
       add(n, nd_s(54, expect_name(p)));
       e = n

@@ -13,7 +13,8 @@ type Node = struct
   kind: int,
   sval: string,
   ival: int,
-  kids: Node[]
+  kids: Node[],
+  ln: int
 end
 
 -- ---------- 节点种类 ----------
@@ -107,6 +108,10 @@ end
 
 function nd_i(k: int, v: int): Node
   return Node { kind = k, ival = v }
+end
+
+function nd_at(k: int, line: int): Node
+  return Node { kind = k, ln = line }
 end
 
 function add(n: Node, k: Node): void
@@ -333,7 +338,9 @@ function parse_primary(p: LP): Node
       expect_sym(p, "}");
       return n
     end;
-    return nd_s(54, t.text)
+    local n = nd_s(54, t.text);
+    n.ln = t.line;
+    return n
   end;
   error("此处期望表达式，实际 `" .. t.text .. "`（" .. t.line .. ":" .. t.col .. "）");
   return nd(54)
@@ -352,8 +359,12 @@ function parse_postfix(p: LP): Node
   local e = parse_primary(p);
   while true do
     if at_sym(p, "(") then
+      local op = peek(p);
       adv(p);
-      local n = nd(57);
+      local n = nd_at(57, op.line);
+      if e.ln != 0 then
+        n.ln = e.ln
+      end;
       add(n, e);
       parse_args_into(p, n);
       expect_sym(p, ")");
@@ -366,8 +377,9 @@ function parse_postfix(p: LP): Node
       expect_sym(p, "]");
       e = n
     elseif at_sym(p, ".") then
+      local op = peek(p);
       adv(p);
-      local n = nd(59);
+      local n = nd_at(59, op.line);
       add(n, e);
       add(n, nd_s(54, expect_name(p)));
       e = n
@@ -1516,8 +1528,8 @@ function gen_call(cg: Cg, call: Node): string
       return pre .. callee.sval .. "((lm_val[]){ " .. arg_list(cg, call) .. " })"
     end;
     -- 既不是已登记内建，也不是本程序定义的函数 / extern：响亮报错，
-    -- 不再静默填 Vvoid()。selfhost AST 不保留源码行列号（见报告说明），这里给出文件名 + 名字。
-    error("未定义的函数或内建 `" .. callee.sval .. "`（" .. cg.src[0] .. "）");
+    -- 调用点行号取自 AST 节点的 ln（parser 在构造 Call 节点时回填）。
+    error("未定义的函数或内建 `" .. callee.sval .. "`（" .. cg.src[0] .. ":" .. call.ln .. "）");
     return "Vvoid()"
   end;
   -- 方法调用：chan / future / shared
@@ -1553,8 +1565,8 @@ function gen_call(cg: Cg, call: Node): string
       f = "lm_shared_cas"
     end;
     if f == "" then
-      -- 未知方法名：响亮报错，不再静默填 Vvoid()。
-      error("未知方法 `" .. m .. "`（" .. cg.src[0] .. "）");
+      -- 未知方法名：响亮报错，不再静默填 Vvoid()。行号取调用点 ln。
+      error("未知方法 `" .. m .. "`（" .. cg.src[0] .. ":" .. call.ln .. "）");
       return "Vvoid()"
     end;
     return f .. "(" .. vs .. ")"

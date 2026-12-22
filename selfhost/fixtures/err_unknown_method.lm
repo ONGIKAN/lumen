@@ -1,0 +1,8 @@
+-- 负例：在 chan 上调不存在的方法。断言：报错带调用点行号（第 5 行）。
+function main(): int
+  local ch = chan[int](0);
+  local n: int = 0;
+  ch.nosuchmethod(n);
+  ch.close();
+  return n
+end

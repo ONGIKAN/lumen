@@ -25,8 +25,11 @@
 #   --repeats <M>       每个子轮内的重复次数（默认 3）
 #   --baseline <path>   基线文件路径（默认 bench/baseline.json）
 #   --update            重写基线，不做对照
-#   --json <path>       对照模式下把九内核 {名字, 实测 ms, 基线 ms, 比值, 是否超阈值} 与总体判定
-#                       写成 JSON；退出码、--tolerance / --update 语义均不变。
+#   --json <path>       对照模式下把九内核 {名字, 实测 ms, 基线 ms, 比值, 是否超阈值, cv_pct}
+#                       与总体判定写成 JSON；退出码、--tolerance / --update 语义均不变。
+#                       cv_pct = 各子轮最小值的标准差 ÷ 中位数 × 100（保留 1 位小数），
+#                       只做方差标注，不参与判定、不改门槛。注意与基线里 pooled 样本的
+#                       cv_pct 口径不同：基线那项是标准差/均值，这里是标准差/中位数。
 #   --strict-state      状态指纹与基线不一致时直接 exit 2，不进性能判定（默认只告警）。
 #
 # 退出码：0 通过；1 超阈值或校验和漂移；2 环境/构建/状态硬错误（不是性能问题）。
@@ -159,9 +162,29 @@ median() {
   fi
 }
 
+# 子轮最小值的 CV%（仅 --json 留档标注；不参与判定、不改门槛）：
+# cv_pct = stddev(各子轮最小值) / median(各子轮最小值) × 100，保留 1 位小数。
+# 标准差取总体口径（sqrt(var/n)），与 classify() 里 pooled 样本的方差口径一致；
+# 分母是中位数（稳健中心倾向），不是均值。
+cv_block() {
+  local mins="$1"
+  awk -v s="$mins" 'BEGIN{
+    n=split(s,a," ");
+    if(n==0){printf "0.0"; exit}
+    for(i=1;i<=n;i++)x[i]=a[i]+0;
+    for(i=1;i<=n;i++)for(j=i+1;j<=n;j++)if(x[j]<x[i]){t=x[i];x[i]=x[j];x[j]=t}
+    med=(n%2?x[(n+1)/2]:(x[n/2]+x[n/2+1])/2);
+    mean=0; for(i=1;i<=n;i++)mean+=x[i]; mean/=n;
+    var=0; for(i=1;i<=n;i++)var+=(x[i]-mean)*(x[i]-mean);
+    sd=sqrt(var/n);
+    cv=(med>0?sd/med*100:0);
+    printf "%.1f", cv
+  }'
+}
+
 # ---------- 采集每内核样本：N 子轮 × M 次，子轮取最小，再对最小取中位数 ----------
 echo "== 每内核 ${ROUNDS} 子轮 × ${REPEATS} 次（子轮最小→中位数），容差 ${TOLERANCE}%"
-declare -A MEDIAN CHECKSUM SAMPLES BLOCK_MINS
+declare -A MEDIAN CHECKSUM SAMPLES BLOCK_MINS CVJSON
 for k in $KERNELS; do
   local_samples=()
   local_block_mins=()
@@ -183,6 +206,7 @@ for k in $KERNELS; do
   SAMPLES[$k]="${local_samples[*]}"
   BLOCK_MINS[$k]="${local_block_mins[*]}"
   MEDIAN[$k]="$(median "${local_block_mins[@]}")"
+  CVJSON[$k]="$(cv_block "${local_block_mins[*]}")"
 done
 
 # 从一组毫秒样本计算方差标签（CV% 与上抬带 band%，供报告/基线标注，不用于放宽门槛）。
@@ -277,7 +301,7 @@ EOF
     ukernels=""
     for k in $KERNELS; do
       [ -n "$ukernels" ] && ukernels="$ukernels,"
-      ukernels="$ukernels{\"name\":\"$k\",\"median_ms\":${MEDIAN[$k]},\"baseline_ms\":null,\"ratio\":null,\"pct_over\":null,\"over_threshold\":false,\"checksum\":\"${CHECKSUM[$k]}\",\"checksum_drift\":false}"
+      ukernels="$ukernels{\"name\":\"$k\",\"median_ms\":${MEDIAN[$k]},\"baseline_ms\":null,\"ratio\":null,\"pct_over\":null,\"over_threshold\":false,\"checksum\":\"${CHECKSUM[$k]}\",\"checksum_drift\":false,\"cv_pct\":${CVJSON[$k]}}"
     done
     cat > "$JSON_PATH" <<EOF
 {
@@ -382,7 +406,7 @@ fi
 fail=0
 fail_list=""
 # --json 留档用的每内核记录（与屏幕打印同一份读数，不改判定口径）
-declare -a J_NAME J_CUR J_BASE J_PCT J_OVER J_DRIFT J_CS
+declare -a J_NAME J_CUR J_BASE J_PCT J_OVER J_DRIFT J_CS J_CV
 for k in $KERNELS; do
   base_cs="$(jq -r ".kernels.\"$k\".checksum" "$BASELINE")"
   base_ms="$(jq -r ".kernels.\"$k\".median_ms" "$BASELINE")"
@@ -392,7 +416,7 @@ for k in $KERNELS; do
   if [ "$base_cs" != "${CHECKSUM[$k]}" ]; then
     printf "  %-8s 校验和漂移：期望 %s，实际 %s\n" "$k" "$base_cs" "${CHECKSUM[$k]}"
     J_NAME+=("$k"); J_CUR+=("$cur_ms"); J_BASE+=("$base_ms"); J_PCT+=("null")
-    J_OVER+=(1); J_DRIFT+=(1); J_CS+=("${CHECKSUM[$k]}")
+    J_OVER+=(1); J_DRIFT+=(1); J_CS+=("${CHECKSUM[$k]}"); J_CV+=("${CVJSON[$k]}")
     fail=1; fail_list="$fail_list $k(校验和漂移)"; continue
   fi
 
@@ -423,7 +447,7 @@ for k in $KERNELS; do
       "$k" "$cur_ms" "$base_ms" "$pct" "$tag" "$CV" "$BAND"
   fi
   J_NAME+=("$k"); J_CUR+=("$cur_ms"); J_BASE+=("$base_ms"); J_PCT+=("$pct")
-  J_OVER+=("$over"); J_DRIFT+=(0); J_CS+=("${CHECKSUM[$k]}")
+  J_OVER+=("$over"); J_DRIFT+=(0); J_CS+=("${CHECKSUM[$k]}"); J_CV+=("${CVJSON[$k]}")
 done
 
 # ---------- --json 留档：九内核读数 + 总体判定 + 状态块（不影响退出码与屏幕判定） ----------
@@ -450,7 +474,7 @@ if [ -n "$JSON_PATH" ]; then
       ratio="$(awk -v c="${J_CUR[$i]}" -v b="${J_BASE[$i]}" 'BEGIN{printf "%.3f",(b>0?c/b:0)}')"
       pct_json="${J_PCT[$i]}"
     fi
-    jkernels="$jkernels{\"name\":\"${J_NAME[$i]}\",\"median_ms\":${J_CUR[$i]},\"baseline_ms\":${J_BASE[$i]},\"ratio\":${ratio},\"pct_over\":${pct_json},\"over_threshold\":$([ "${J_OVER[$i]}" -eq 1 ] && echo true || echo false),\"checksum\":\"${J_CS[$i]}\",\"checksum_drift\":$([ "${J_DRIFT[$i]}" -eq 1 ] && echo true || echo false)}"
+    jkernels="$jkernels{\"name\":\"${J_NAME[$i]}\",\"median_ms\":${J_CUR[$i]},\"baseline_ms\":${J_BASE[$i]},\"ratio\":${ratio},\"pct_over\":${pct_json},\"over_threshold\":$([ "${J_OVER[$i]}" -eq 1 ] && echo true || echo false),\"checksum\":\"${J_CS[$i]}\",\"checksum_drift\":$([ "${J_DRIFT[$i]}" -eq 1 ] && echo true || echo false),\"cv_pct\":${J_CV[$i]}}"
   done
   cat > "$JSON_PATH" <<EOF
 {

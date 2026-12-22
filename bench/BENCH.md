@@ -531,3 +531,48 @@ cd bench/v2
 ./run_interp.sh   # Lumen 解释器档（含 JIT），输出 result_interp.tsv
 ```
 
+## 九内核方差实况（2026-12-23 空载实测）
+
+环境：4 vCPU / 7 GiB，Intel Xeon 6759P-C，rustc 1.100.1，`CARGO_BUILD_JOBS=2`，cargo `--offline`。
+起测前 1 分钟 `loadavg` 均 < 0.6，护栏状态指纹与基线匹配（`state_mismatch=false`），两轮总体判定均 `pass`。
+
+- 7×3：`./bench/guard.sh --json dev/artifacts/2026-12-23/guard-7x3.json`（默认 7 子轮 × 3 次），采样时 load1=0.45；
+- 9×3：`./bench/guard.sh --rounds 9 --json dev/artifacts/2026-12-23/guard-9x3.json`（9 子轮 × 3 次），采样时 load1=0.41。
+
+表中 CV% 是 `--json` 新增字段 `cv_pct`：各子轮**最小值**的标准差 ÷ 中位数 × 100（保留 1 位小数），
+只做方差标注，不参与判定、不改门槛。注意它与基线里 pooled 样本的 `cv_pct`（标准差/均值）口径不同。
+
+| 内核 | 7×3 中位数 ms | 7×3 CV% | 9×3 中位数 ms | 9×3 CV% | 子轮稳定性判断 |
+|---|---|---|---|---|---|
+| `fib` | 3.721 | 1.3 | 3.717 | 1.2 | 稳定，7 子轮够 |
+| `loop` | 59.528 | 0.1 | 59.530 | 0.2 | 稳定，7 子轮够 |
+| `sieve` | 5.581 | 0.7 | 5.624 | 2.2 | 稳定，7 子轮够 |
+| `arr` | 6.885 | 9.2 | 6.312 | 10.0 | 高方差；9 子轮未收窄，7 子轮不够 |
+| `float` | 10.781 | 0.4 | 10.751 | 0.2 | 稳定，7 子轮够 |
+| `map` | 2.830 | 2.6 | 2.810 | 2.0 | 稳定，7 子轮够 |
+| `sort` | 6.922 | 0.4 | 6.956 | 0.4 | 稳定，7 子轮够 |
+| `struct` | 4.860 | 7.0 | 4.841 | 3.0 | 临界；9 子轮把散布收窄，7 子轮偏高 |
+| `matmul` | 7.375 | 0.8 | 7.418 | 0.7 | 稳定，7 子轮够 |
+
+结论：
+
+- **7 子轮够用**：`fib` / `loop` / `sieve` / `float` / `map` / `sort` / `matmul`，两轮 CV% 都 ≤ 2.6%。
+- **`arr` 需要更多子轮**：CV 9.2% → 10.0%，加到 9 子轮没有收窄。它是访存带宽敏感内核，散布主要来自 16 MB 数组的物理页分布，子轮次数压不住；建议在独占机器上复测，或对 `arr` 单独提高子轮数。
+- **`struct` 临界**：7 子轮 CV 7.0%，9 子轮降到 3.0%，说明 7 子轮的中位数对子轮次序仍敏感；建议 `struct` 也按 9 子轮采样，或继续留观。
+- 两轮中位数差异全部 ≤ 0.57 ms（`arr` 6.885 → 6.312，差 0.573 ms，落在自身散布内），没有内核出现跨轮方向性漂移。
+
+## 构建耗时基线（2026-12-23 空载起测）
+
+口径：`export PATH=$HOME/.cargo/bin:$PATH`，`CARGO_BUILD_JOBS=2`，cargo 一律 `--offline`；每项三次取中位数。
+起测前 1 分钟 `loadavg` < 0.6；测量期间本机仍有其他 agent 的 1–2 个并发 cargo/rustc，绝对值不可与独占环境直接对比。
+
+| 项目 | 三次 wall（s） | 中位数（s） | 备注 |
+|---|---|---|---|
+| release 全量（`cargo clean` 后 `cargo build --release --offline`） | 147 / 121 / 104 | 121 | 冷构建；三次之间依赖与页缓存逐渐预热，耗时递减 |
+| release 增量（`lumen/src/lib.rs` 加一行注释后 `cargo build --release --offline`） | 19 / 18 / 17 | 18 | 仅重编 `lumen` crate（lib + bin）；测完已还原源码，工作树无残留 diff |
+| `cargo test --offline` 全量 | 539 / 288 / 289 | 289 | 第 1 次含 debug 冷编译；第 2、3 次 warm（0 个 `Compiling`），202 passed / 0 failed |
+
+对照总管今天在干净 `3a6450c` 实测的基线：release 增量 3.65 s、`cargo test --offline` 全量 4 m 55 s、`./selfhost/bootstrap.sh` wall 9 s。
+本次 warm 测试 289 s（约 4 m 49 s）与基线接近；增量 18 s 明显高于 3.65 s（本机 `JOBS=2` 且有并行编译争用）；release 全量冷构建此前没有历史基线可对照。
+第 1 次测试 539 s 包含 debug  profile 冷编译，不代表稳态测试墙钟；稳态以第 2、3 次的 288 / 289 s 为准。
+

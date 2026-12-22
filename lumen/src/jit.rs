@@ -1163,6 +1163,9 @@ struct Ctxg<'a> {
     caps_of: &'a HashMap<String, Vec<(String, CapTy)>>,
     /// 句柄名 → 合成函数名（当前作用域已提升的闭包绑定）；EnvPtr 捕获解析内层入口用。
     handles: &'a HashMap<String, String>,
+    /// 本函数所属源文件 basename 的 NUL 结尾串指针（`CString::into_raw`）；
+    /// 0 表示位置不可知，致命出口优雅降级，不带 `[文件:行]` 后缀。
+    file_ptr: i64,
 }
 
 fn vars_ty(vars: &HashMap<String, Var>) -> HashMap<String, VTy> {
@@ -1325,7 +1328,9 @@ fn coerce(b: &mut FunctionBuilder, v: Value, from: Ty, to: Ty) -> Value {
 // ---------------------------------------------------------------- 容器访问
 
 /// 越界检查：`(u64)idx >= (u64)len` 就调宿主报错并退出。返回 len。
-fn bounds(b: &mut FunctionBuilder, cx: &Ctxg, base: Value, idx: Value) -> Value {
+/// `pos` 是出错语句的源码位置，随故障调用实参一并传给宿主（行号直接做立即数，
+/// 不写全局；位置不可知时宿主端降级不带 `[文件:行]`）。
+fn bounds(b: &mut FunctionBuilder, cx: &Ctxg, base: Value, idx: Value, pos: crate::token::Pos) -> Value {
     let len = b.ins().load(I64, MemFlags::new(), base, 0);
     let bad = b
         .ins()
@@ -1336,7 +1341,9 @@ fn bounds(b: &mut FunctionBuilder, cx: &Ctxg, base: Value, idx: Value) -> Value 
     b.switch_to_block(bb);
     b.seal_block(bb);
     if let Some(f) = cx.refs.get("__oob").copied() {
-        b.ins().call(f, &[idx, len]);
+        let line = b.ins().iconst(I64, pos.line as i64);
+        let file = b.ins().iconst(I64, cx.file_ptr);
+        b.ins().call(f, &[idx, len, line, file]);
     }
     let z = b.ins().iconst(I64, 0);
     b.ins().return_(&[z]);
@@ -1363,8 +1370,9 @@ fn gen_load_idx(
     idx: Value,
     k: KKind,
     esz: i64,
+    pos: crate::token::Pos,
 ) -> Value {
-    bounds(b, cx, base, idx);
+    bounds(b, cx, base, idx, pos);
     let addr = elem_addr(b, base, idx, esz);
     match k {
         KKind::ArrF => b.ins().load(F64, MemFlags::new(), addr, 0),
@@ -1384,8 +1392,9 @@ fn gen_store_idx(
     k: KKind,
     esz: i64,
     v: Value,
+    pos: crate::token::Pos,
 ) {
-    bounds(b, cx, base, idx);
+    bounds(b, cx, base, idx, pos);
     let addr = elem_addr(b, base, idx, esz);
     match k {
         KKind::ArrF => {
@@ -1412,6 +1421,7 @@ fn gen_exp(
     nv: &mut u32,
     cx: &Ctxg,
     e: &Exp,
+    pos: crate::token::Pos,
 ) -> Value {
     if let Some(k) = env_const(e) {
         return b.ins().iconst(I64, k);
@@ -1437,7 +1447,7 @@ fn gen_exp(
             };
             let base_v = b.use_var(bv.v);
             let it = exp_ty(idx, &tys, cx);
-            let raw = gen_exp(b, vars, nv, cx, idx);
+            let raw = gen_exp(b, vars, nv, cx, idx, pos);
             let i = coerce(b, raw, it, Ty::I);
             match k {
                 KKind::MapII => {
@@ -1449,10 +1459,10 @@ fn gen_exp(
                     }
                 }
                 KKind::ArrS(_) => {
-                    bounds(b, cx, base_v, i);
+                    bounds(b, cx, base_v, i, pos);
                     elem_addr(b, base_v, i, k.esz(cx.structs))
                 }
-                _ => gen_load_idx(b, cx, base_v, i, k, k.esz(cx.structs)),
+                _ => gen_load_idx(b, cx, base_v, i, k, k.esz(cx.structs), pos),
             }
         }
         Exp::Field(b0, fname) => {
@@ -1502,7 +1512,7 @@ fn gen_exp(
         }
         Exp::Unary(op, a) => {
             let at = exp_ty(a, &tys, cx);
-            let x = gen_exp(b, vars, nv, cx, a);
+            let x = gen_exp(b, vars, nv, cx, a, pos);
             match op {
                 UnOp::Neg => {
                     if at == Ty::F {
@@ -1522,8 +1532,8 @@ fn gen_exp(
             let lt = exp_ty(a, &tys, cx);
             let rt = exp_ty(c, &tys, cx);
             let f = lt == Ty::F || rt == Ty::F;
-            let x0 = gen_exp(b, vars, nv, cx, a);
-            let y0 = gen_exp(b, vars, nv, cx, c);
+            let x0 = gen_exp(b, vars, nv, cx, a, pos);
+            let y0 = gen_exp(b, vars, nv, cx, c, pos);
             let x = coerce(b, x0, lt, if f { Ty::F } else { Ty::I });
             let y = coerce(b, y0, rt, if f { Ty::F } else { Ty::I });
             match op {
@@ -1569,7 +1579,9 @@ fn gen_exp(
                         if let Some(fref) = cx.refs.get("__divz").copied() {
                             let is_mod =
                                 b.ins().iconst(I64, if matches!(op, BinOp::Mod) { 1 } else { 0 });
-                            b.ins().call(fref, &[is_mod]);
+                            let line = b.ins().iconst(I64, pos.line as i64);
+                            let file = b.ins().iconst(I64, cx.file_ptr);
+                            b.ins().call(fref, &[is_mod, line, file]);
                         }
                         let z2 = b.ins().iconst(I64, 0);
                         b.ins().return_(&[z2]);
@@ -1646,7 +1658,7 @@ fn gen_exp(
                 }
                 for a in args {
                     let at = exp_ty(a, &tys, cx);
-                    let v = gen_exp(b, vars, nv, cx, a);
+                    let v = gen_exp(b, vars, nv, cx, a, pos);
                     vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
                 }
                 return match cx.refs.get(&synth).copied() {
@@ -1695,7 +1707,7 @@ fn gen_exp(
                 }
                 for a in args {
                     let at = exp_ty(a, &tys, cx);
-                    let v = gen_exp(b, vars, nv, cx, a);
+                    let v = gen_exp(b, vars, nv, cx, a, pos);
                     vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
                 }
                 return match cx.refs.get(&synth).copied() {
@@ -1724,7 +1736,7 @@ fn gen_exp(
                 let nargs = args.len();
                 for (ai, a) in args.iter().enumerate() {
                     let at = exp_ty(a, &tys, cx);
-                    let v = gen_exp(b, vars, nv, cx, a);
+                    let v = gen_exp(b, vars, nv, cx, a, pos);
                     let key = match at {
                         Ty::F => "__pf",
                         Ty::B => "__pb",
@@ -1773,14 +1785,14 @@ fn gen_exp(
                         };
                         let ft = ty_of(&sd.fields[ci].ty);
                         let et = exp_ty(fe, &tys, cx);
-                        let raw = gen_exp(b, vars, nv, cx, fe);
+                        let raw = gen_exp(b, vars, nv, cx, fe, pos);
                         let v = coerce(b, raw, et, ft);
                         b.ins().store(MemFlags::new(), v, addr, (ci * 8) as i32);
                     }
                     return b.ins().iconst(I64, 0);
                 }
                 let at = exp_ty(&args[1], &tys, cx);
-                let raw = gen_exp(b, vars, nv, cx, &args[1]);
+                let raw = gen_exp(b, vars, nv, cx, &args[1], pos);
                 let key = match k {
                     KKind::ArrB => "__push1",
                     KKind::ArrF => "__push8",
@@ -1813,7 +1825,7 @@ fn gen_exp(
             let mut vals = Vec::new();
             for a in args {
                 let at = exp_ty(a, &tys, cx);
-                let v = gen_exp(b, vars, nv, cx, a);
+                let v = gen_exp(b, vars, nv, cx, a, pos);
                 // 统一 i64 ABI：float 走位模式
                 vals.push(if at == Ty::F { bitcast(b, Ty::I, v) } else { v });
             }
@@ -1870,14 +1882,14 @@ fn gen_block(
 ) -> bool {
     let start = stack.len();
     let mut term = false;
-    for s in &stmts.stats {
+    for (s, pos) in stmts.stats.iter().zip(stmts.poss.iter()) {
         if term {
             let dead = b.create_block();
             b.switch_to_block(dead);
             b.seal_block(dead);
             term = false;
         }
-        term = gen_stat(b, vars, nv, cx, s, stack);
+        term = gen_stat(b, vars, nv, cx, s, *pos, stack);
     }
     if term {
         // 提前 return：栈上 env 已由 Return 分支在 return_ 前统一归还；这里只做
@@ -1896,6 +1908,7 @@ fn gen_stat(
     nv: &mut u32,
     cx: &Ctxg,
     s: &Stat,
+    pos: crate::token::Pos,
     stack: &mut Vec<Variable>,
 ) -> bool {
     match s {
@@ -1957,7 +1970,7 @@ fn gen_stat(
                 }
                 if let Some(x) = esid {
                     let var = new_var(b, nv, Ty::I);
-                    let v = gen_exp(b, vars, nv, cx, &init[i]);
+                    let v = gen_exp(b, vars, nv, cx, &init[i], pos);
                     b.def_var(var, v);
                     vars.insert(bd.name.clone(), Var { v: var, t: VTy::Elem(x) });
                     continue;
@@ -1972,7 +1985,7 @@ fn gen_stat(
                 let var = new_var(b, nv, et);
                 let v = if i < init.len() {
                     let xt = exp_ty(&init[i], &tys, cx);
-                    let raw = gen_exp(b, vars, nv, cx, &init[i]);
+                    let raw = gen_exp(b, vars, nv, cx, &init[i], pos);
                     coerce(b, raw, xt, et)
                 } else if et == Ty::F {
                     b.ins().f64const(0.0)
@@ -2001,7 +2014,7 @@ fn gen_stat(
                     };
                     let base = b.use_var(bv.v);
                     let it = exp_ty(ix, &tys, cx);
-                    let raw_i = gen_exp(b, vars, nv, cx, ix);
+                    let raw_i = gen_exp(b, vars, nv, cx, ix, pos);
                     let i = coerce(b, raw_i, it, Ty::I);
                     match k {
                         KKind::MapII => {
@@ -2013,7 +2026,7 @@ fn gen_stat(
                                         && li.as_ref() == ix
                                     {
                                         let rt = exp_ty(r, &tys, cx);
-                                        let rv = gen_exp(b, vars, nv, cx, r);
+                                        let rv = gen_exp(b, vars, nv, cx, r, pos);
                                         let d = coerce(b, rv, rt, Ty::I);
                                         if let Some(f) = cx.refs.get("__mincr").copied() {
                                             b.ins().call(f, &[base, i, d]);
@@ -2024,7 +2037,7 @@ fn gen_stat(
                             }
                             if !done {
                                 let vt = exp_ty(value, &tys, cx);
-                                let vv = gen_exp(b, vars, nv, cx, value);
+                                let vv = gen_exp(b, vars, nv, cx, value, pos);
                                 let v = coerce(b, vv, vt, Ty::I);
                                 if let Some(f) = cx.refs.get("__mset").copied() {
                                     b.ins().call(f, &[base, i, v]);
@@ -2034,9 +2047,9 @@ fn gen_stat(
                         _ => {
                             let et = k.elem_ty();
                             let vt = exp_ty(value, &tys, cx);
-                            let vv = gen_exp(b, vars, nv, cx, value);
+                            let vv = gen_exp(b, vars, nv, cx, value, pos);
                             let v = coerce(b, vv, vt, et);
-                            gen_store_idx(b, cx, base, i, k, k.esz(cx.structs), v);
+                            gen_store_idx(b, cx, base, i, k, k.esz(cx.structs), v, pos);
                         }
                     }
                     return false;
@@ -2056,7 +2069,7 @@ fn gen_stat(
                     };
                     let ft = ty_of(&sd.fields[ci].ty);
                     let xt = exp_ty(value, &tys, cx);
-                    let raw = gen_exp(b, vars, nv, cx, value);
+                    let raw = gen_exp(b, vars, nv, cx, value, pos);
                     let v = coerce(b, raw, xt, ft);
                     let addr = b.use_var(vr.v);
                     b.ins().store(MemFlags::new(), v, addr, (ci * 8) as i32);
@@ -2065,7 +2078,7 @@ fn gen_stat(
             }
             let vt = tv.reg();
             let xt = exp_ty(value, &tys, cx);
-            let raw = gen_exp(b, vars, nv, cx, value);
+            let raw = gen_exp(b, vars, nv, cx, value, pos);
             let v = coerce(b, raw, xt, vt);
             if let Some(vr) = vars.get(&target.base).cloned() {
                 b.def_var(vr.v, v);
@@ -2077,7 +2090,7 @@ fn gen_stat(
             for (cond, body) in arms {
                 let then_b = b.create_block();
                 let next = b.create_block();
-                let cv = gen_exp(b, vars, nv, cx, cond);
+                let cv = gen_exp(b, vars, nv, cx, cond, pos);
                 let z = b.ins().iconst(I64, 0);
                 let c = b.ins().icmp(IntCC::NotEqual, cv, z);
                 b.ins().brif(c, then_b, &[], next, &[]);
@@ -2108,7 +2121,7 @@ fn gen_stat(
             let exit = b.create_block();
             b.ins().jump(header, &[]);
             b.switch_to_block(header);
-            let cv = gen_exp(b, vars, nv, cx, cond);
+            let cv = gen_exp(b, vars, nv, cx, cond, pos);
             let z = b.ins().iconst(I64, 0);
             let c = b.ins().icmp(IntCC::NotEqual, cv, z);
             b.ins().brif(c, body_b, &[], exit, &[]);
@@ -2134,7 +2147,7 @@ fn gen_stat(
             let tys0 = vars_ty(vars);
             let ivar = new_var(b, nv, Ty::I);
             let lt = exp_ty(lo, &tys0, cx);
-            let lo_v = gen_exp(b, vars, nv, cx, lo);
+            let lo_v = gen_exp(b, vars, nv, cx, lo, pos);
             let lv = coerce(b, lo_v, lt, Ty::I);
             b.def_var(ivar, lv);
             vars.insert(
@@ -2148,7 +2161,7 @@ fn gen_stat(
             match step {
                 Some(s) => {
                     let st = exp_ty(s, &tys0, cx);
-                    let raw = gen_exp(b, vars, nv, cx, s);
+                    let raw = gen_exp(b, vars, nv, cx, s, pos);
                     let sv = coerce(b, raw, st, Ty::I);
                     b.def_var(step_v, sv);
                 }
@@ -2164,7 +2177,7 @@ fn gen_stat(
             b.switch_to_block(header);
             let cur = b.use_var(ivar);
             let ht = exp_ty(hi, &tys0, cx);
-            let hv0 = gen_exp(b, vars, nv, cx, hi);
+            let hv0 = gen_exp(b, vars, nv, cx, hi, pos);
             let hv = coerce(b, hv0, ht, Ty::I);
             let c = b.ins().icmp(IntCC::SignedLessThanOrEqual, cur, hv);
             b.ins().brif(c, body_b, &[], exit, &[]);
@@ -2184,7 +2197,7 @@ fn gen_stat(
             false
         }
         Stat::Call(e) => {
-            gen_exp(b, vars, nv, cx, e);
+            gen_exp(b, vars, nv, cx, e, pos);
             false
         }
         Stat::Return(e) => {
@@ -2192,7 +2205,7 @@ fn gen_stat(
             let (raw, xt) = match e {
                 Some(e) => {
                     let xt = exp_ty(e, &tys, cx);
-                    (gen_exp(b, vars, nv, cx, e), xt)
+                    (gen_exp(b, vars, nv, cx, e, pos), xt)
                 }
                 None => (b.ins().iconst(I64, 0), Ty::I),
             };
@@ -2239,13 +2252,11 @@ extern "C" fn jit_fmod(a: f64, b: f64) -> f64 {
     a % b
 }
 
-extern "C" fn jit_divz(is_mod: i64) {
-    if is_mod != 0 {
-        eprintln!("lumen runtime error: 取模的除数为 0");
-    } else {
-        eprintln!("lumen runtime error: 除法的除数为 0");
-    }
-    std::process::exit(1);
+extern "C" fn jit_divz(is_mod: i64, line: i64, file: *const u8) {
+    // 文案与编译档（rt.rs）/ 解释档（interp.rs）逐字节对齐：除零 `整数除以零`，
+    // 取模零 `整数取模零`；位置不可知时由 `fatal_msg` 降级不带 `[文件:行]`。
+    let msg = if is_mod != 0 { "整数取模零" } else { "整数除以零" };
+    crate::jit_rt::fatal_msg(msg, line, file);
 }
 
 fn sig_of(module: &mut JITModule, np: usize) -> cranelift_codegen::ir::Signature {
@@ -2272,6 +2283,24 @@ pub fn build(prog: &Program) -> Option<Jit> {
     let mut top: HashSet<String> = HashSet::new();
     let mut structs: Vec<StructDef> = Vec::new();
     let mut sid: HashMap<String, u32> = HashMap::new();
+    // 函数名 → 所属源文件 basename 的 NUL 结尾串指针（与解释档 `func_files` 同口径，
+    // 取自 `prog.segments`）；合成闭包名查不到时 file_ptr=0，致命出口降级不带位置。
+    let mut file_ptrs: HashMap<String, i64> = HashMap::new();
+    for seg in &prog.segments {
+        let base = std::path::Path::new(&seg.file)
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| seg.file.clone());
+        let ptr = file_ptrs.get(&base).copied().unwrap_or_else(|| {
+            let c = std::ffi::CString::new(base.as_str())
+                .unwrap_or_else(|_| std::ffi::CString::new("?").unwrap());
+            c.into_raw() as i64
+        });
+        file_ptrs.insert(base.clone(), ptr);
+        for f in &seg.funcs {
+            file_ptrs.insert(f.clone(), ptr);
+        }
+    }
     for it in prog.items.drain(..) {
         match it {
             Item::Func(f) => {
@@ -2454,12 +2483,12 @@ pub fn build(prog: &Program) -> Option<Jit> {
             module.declare_function($name, Linkage::Import, &sig).ok()?
         }};
     }
-    let divz_sig = imp!("lumen_jit_divz", [I64], false);
+    let divz_sig = imp!("lumen_jit_divz", [I64, I64, I64], false);
     let print_sig = imp!("lumen_jit_print", [I64], false);
     let printf_sig = imp!("lumen_jit_printf", [F64], false);
     let printb_sig = imp!("lumen_jit_printb", [I64], false);
     let fmod_sig = imp!("lumen_jit_fmod", [F64, F64], true);
-    let oob_sig = imp!("lumen_jit_oob", [I64, I64], false);
+    let oob_sig = imp!("lumen_jit_oob", [I64, I64, I64, I64], false);
     let arrnew_sig = imp!("lumen_jit_arr_new", [I64], true);
     let push8_sig = imp!("lumen_jit_arr_push8", [I64, I64], false);
     let push1_sig = imp!("lumen_jit_arr_push1", [I64, I64], false);
@@ -2539,6 +2568,7 @@ pub fn build(prog: &Program) -> Option<Jit> {
             clo_map: &clo_map,
             caps_of: &caps_of,
             handles: &handles,
+            file_ptr: file_ptrs.get(n.as_str()).copied().unwrap_or(0),
         };
         let mut bcx = FunctionBuilderContext::new();
         let mut vars: HashMap<String, Var> = HashMap::new();

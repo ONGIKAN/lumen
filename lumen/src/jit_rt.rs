@@ -182,12 +182,30 @@ extern "C" fn jit_arr_alloc1(p: *mut JArr) -> *mut u8 {
     }
 }
 
-extern "C" fn jit_oob(idx: i64, len: i64) {
-    eprintln!(
-        "lumen runtime error: 数组下标越界（{} 不在 [0, {})）",
-        idx, len
-    );
+/// 致命出口统一格式化：与解释档 `RtError::Display` 同口径。
+///
+/// 位置不可知（`file` 为空指针或 `line <= 0`）时优雅降级，只打原文案，
+/// 绝不出现 `[:0]` / `[main.lm:0]` 这类后缀。`file` 是 `CString::into_raw`
+/// 产出的 NUL 结尾串指针。
+pub fn fatal_msg(msg: &str, line: i64, file: *const u8) -> ! {
+    let loc = if !file.is_null() && line > 0 {
+        let f = unsafe { std::ffi::CStr::from_ptr(file as *const std::ffi::c_char) }
+            .to_string_lossy()
+            .into_owned();
+        Some((f, line))
+    } else {
+        None
+    };
+    match loc {
+        Some((f, l)) => eprintln!("lumen runtime error: {msg}  [{f}:{l}]"),
+        None => eprintln!("lumen runtime error: {msg}"),
+    }
     std::process::exit(1);
+}
+
+extern "C" fn jit_oob(idx: i64, len: i64, line: i64, file: *const u8) {
+    // 文案对齐另两档：`数组越界：下标 {idx}，长度 {len}`；位置由 `fatal_msg` 补全。
+    fatal_msg(&format!("数组越界：下标 {idx}，长度 {len}"), line, file);
 }
 
 fn oom() -> ! {

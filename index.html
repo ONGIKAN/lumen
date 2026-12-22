@@ -628,12 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.13.0</span>
+      <span class="nav-ver">v0.14.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0130">v0.13.0</a>
+      <a href="#v0140">v0.14.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.13.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.14.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1253,6 +1253,75 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.14.0 新增 ===== -->
+<section class="sec release" id="v0140">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.14.0</span>
+      <h2>报错都要指到行</h2>
+      <p>这一轮把运行时与编译档的报错补齐行号：<code>lumen run</code> 里被 JIT 接手的热函数，除零与取模零带上 <code>[文件:行]</code>；自举编译器的未定义函数与未知方法报错带 <code>（文件:行）</code>；<code>--safe</code> 边界检查与结构体数组形状锁成回归网。</p>
+    </div>
+
+    <!-- 1. JIT 出口报错补齐 [文件:行] -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>运行时报错：指到具体行</h3>
+        <p><code>lumen run</code> 的 JIT 出口——整数除零、取模零——在文案后追加 <code>[文件:行]</code>，措辞与编译档、解释档对齐为 <code>整数除以零</code> / <code>整数取模零</code>；数组越界在编译两档与解释档本就带位置，本轮把 JIT 侧旧文案统一成 <code>数组越界：下标 N，长度 M</code>，不留第二套说法。</p>
+        <ul>
+          <li>除零 / 取模零带位置；越界三档同文案（内存不足按分配点报，部分路径不带位置）</li>
+          <li>两档报错文案统一，定位格式与上一版一致</li>
+        </ul>
+      </div>
+      <div class="errterm" role="img" aria-label="运行时错误对比：改前只有错误文案，改后追加 main.lm 第 2 行定位">
+        <div class="et-bar"><span class="et-mark"></span><span class="et-title">~/lumen · runtime error</span></div>
+        <div class="et-body">
+          <div class="et-row before">
+            <span class="et-tag">改前</span>
+            <span class="et-msg">lumen runtime error: 除法的除数为 0</span>
+          </div>
+          <div class="et-row">
+            <span class="et-tag">改后</span>
+            <span class="et-msg">lumen runtime error: 整数除以零  <span class="loc">[main.lm:2]</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. 自举编译器报错带行号 -->
+    <div class="relbox" style="margin-top:44px">
+      <h4>自举编译器：未定义函数与未知方法，报错带行号</h4>
+      <p class="hint">自举编译器 <code>lumenc</code> 的「未定义的函数或内建」「未知方法」两类报错，在文件名后补上 <code>（文件:行）</code>；行号为示意，实际位置以源码为准。</p>
+      <div class="errterm" role="img" aria-label="编译档错误对比：改前只带文件名，改后补上文件与行号">
+        <div class="et-bar"><span class="et-mark"></span><span class="et-title">~/lumen · lumenc</span></div>
+        <div class="et-body">
+          <div class="et-row before">
+            <span class="et-tag">改前</span>
+            <span class="et-msg">lumen runtime error: 未定义的函数或内建 `nosuchfunc`（/tmp/badcall.lm）</span>
+          </div>
+          <div class="et-row">
+            <span class="et-tag">改后</span>
+            <span class="et-msg">lumen runtime error: 未定义的函数或内建 `nosuchfunc`（/tmp/badcall.lm:<span class="loc">4</span>）</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. 回归网 -->
+    <div class="pgrid" style="margin-top:44px">
+      <div class="pcard">
+        <span class="tag">--safe</span>
+        <h4>边界检查锁进回归网</h4>
+        <p><code>--safe</code> 模式下的数组下标边界检查纳入回归测试，除零、取模零、越界等出口在各档位回归里固定复现，报错位置不允许再退回去。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">结构体数组形状</span>
+        <h4>形状一致性锁进回归网</h4>
+        <p>结构体数组的形状一致性（元素类型、长度对得上）纳入回归网；形状不符在编译 / 运行时按既有口径报错，防止后续改动悄悄放宽。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== v0.13.0 新增 ===== -->
 <section class="sec release" id="v0130">
   <div class="wrap">
@@ -1621,7 +1690,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.13.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.14.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1931,7 +2000,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
-  {id:"v0130", href:"#v0130"},
+  {id:"v0140", href:"#v0140"},
   {id:"perf",  href:"#perf"},
   {id:"scale", href:"#scale"},
   {id:"start", href:"#start"},

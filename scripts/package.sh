@@ -1,7 +1,12 @@
 #!/bin/bash
-# 发行打包：release 构建 → 汇总二进制与文档 → tar.gz + SHA256SUMS 落到 dist/。
+# 发行打包：release 构建 → 汇总二进制与文档 → 二进制 tar.gz；--tag 路径再用
+# git archive 从已校验标签现打源码 tar.gz；三者的 SHA256SUMS 落到 dist/。
 #
 # 版本号从 lumen/Cargo.toml 读取，不在脚本里手写死。
+# 附件命名：
+#   二进制包：lumen-<ver>-<target>.tar.gz
+#   源码包：  Lumen-v<ver>-src.tar.gz（git archive <tag>，与标签逐字节一致；仅 --tag 路径生成）
+#   校验和：  SHA256SUMS（覆盖上述归档）
 #
 # 用法：
 #   scripts/package.sh [选项]
@@ -228,16 +233,32 @@ for entry in "${REQUIRED_IN_PACKAGE[@]}"; do
   fi
 done
 
+# ---------- 6b) 源码归档：仅 --tag 路径，git archive 从已校验标签现打 ----------
+# 工作树脏 / 标签不存在 / 标签与 HEAD 不一致 / 标签版本与 manifest 不一致，
+# 已在第 3 步闸门拒绝；这里直接从标签 ref 导出，归档内容与标签逐字节一致。
+SRC_ARCHIVE=""
+if [ -n "$TAG" ]; then
+  SRC_NAME="Lumen-v${VERSION}-src"
+  SRC_ARCHIVE="$DIST/${SRC_NAME}.tar.gz"
+  echo "== 打包源码 $SRC_ARCHIVE（git archive $TAG）"
+  git archive --format=tar.gz --prefix="${SRC_NAME}/" -o "$SRC_ARCHIVE" "$TAG"
+  # 源码包必须能解出条目，缺任一即失败（不允许静默出空包）。
+  if ! tar -tzf "$SRC_ARCHIVE" | grep -q .; then
+    echo "package.sh: 源码归档为空或不可读：$SRC_ARCHIVE" >&2
+    exit 2
+  fi
+fi
+
 echo "== 生成 SHA256SUMS"
-( cd "$DIST" && sha256sum "$(basename "$ARCHIVE")" > SHA256SUMS )
+( cd "$DIST" && sha256sum "$(basename "$ARCHIVE")" ${SRC_ARCHIVE:+"$(basename "$SRC_ARCHIVE")"} > SHA256SUMS )
 # 校验和自复验：算出来的 sums 必须能被 sha256sum -c 解开
 ( cd "$DIST" && sha256sum -c SHA256SUMS )
 cat "$DIST/SHA256SUMS"
 
 # ---------- 7) 可选：gh 上传（预检已在前置步骤通过；这里只执行上传） ----------
 if [ "$UPLOAD_GH" -eq 1 ]; then
-  echo "== gh release 上传 $ARCHIVE"
-  gh release upload "$TAG" "$ARCHIVE" "$DIST/SHA256SUMS" --clobber
+  echo "== gh release 上传 $ARCHIVE${SRC_ARCHIVE:+ + $SRC_ARCHIVE}"
+  gh release upload "$TAG" "$ARCHIVE" ${SRC_ARCHIVE:+"$SRC_ARCHIVE"} "$DIST/SHA256SUMS" --clobber
 fi
 
 echo "产物：$ARCHIVE"

@@ -1,7 +1,7 @@
-# Lumen v0.13.0
+# Lumen v0.14.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.13.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.14.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,15 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是错误能定位、基准不再骗人：运行时失败带 `[文件:行]`；同会话 A/B 复核九个内核零回归，护栏加机器状态指纹、基线在合并完成后空载重录（`bench/BENCH.md`）；标准库补上排序与测试两块；LSP 接上传递依赖根与 `textDocument/references`。
+这个版本的重点是报错都要指到行：`lumen run` 里被 JIT 接手的热函数，整数除零与取模零补齐 `[文件:行]`，文案与编译两档统一；自举编译器 `lumenc` 的未定义函数/内建、未知方法报错带 `（文件:行）`；`--safe` 边界检查与结构体数组形状锁成回归网。
+
+## v0.14.0 新增了什么
+
+**运行时与编译档报错补齐行号，边界检查与数组形状锁进回归网。**
+
+- **JIT 出口报错带定位**：`lumen run` 里被 JIT 接手的热函数，整数除零 / 取模零出口在文案后追加 `[文件:行]`，措辞统一为 `整数除以零` / `整数取模零`（此前是 `除法的除数为 0` 且无位置）。数组越界在编译两档与解释档本就带位置，本轮把 JIT 侧的旧文案一并改成 `数组越界：下标 N，长度 M`，不留第二套说法；内存不足仍按分配点报，部分路径（缓冲区扩容、JIT 侧）不带位置。
+- **自举编译器报错带行号**：`lumenc` 的「未定义的函数或内建」「未知方法」报错在文件名后补上 `（文件:行）`；行号以源码实际位置为准。
+- **回归网收口**：`--safe` 模式下的数组下标边界检查、结构体数组形状一致性纳入回归测试，防止后续改动悄悄放宽或让报错位置退回去。
 
 ## v0.13.0 新增了什么
 

@@ -1,0 +1,6 @@
+-- 负例：调用未定义的函数。断言：编译期报错，消息带调用点行号（第 4 行）。
+function main(): int
+  local x: int = 0;
+  nosuchfunc(x);
+  return x
+end

@@ -512,8 +512,8 @@ function gen_call(cg: Cg, call: Node): string
       return pre .. callee.sval .. "((lm_val[]){ " .. arg_list(cg, call) .. " })"
     end;
     -- 既不是已登记内建，也不是本程序定义的函数 / extern：响亮报错，
-    -- 不再静默填 Vvoid()。selfhost AST 不保留源码行列号（见报告说明），这里给出文件名 + 名字。
-    error("未定义的函数或内建 `" .. callee.sval .. "`（" .. cg.src[0] .. "）");
+    -- 调用点行号取自 AST 节点的 ln（parser 在构造 Call 节点时回填）。
+    error("未定义的函数或内建 `" .. callee.sval .. "`（" .. cg.src[0] .. ":" .. call.ln .. "）");
     return "Vvoid()"
   end;
   -- 方法调用：chan / future / shared
@@ -549,8 +549,8 @@ function gen_call(cg: Cg, call: Node): string
       f = "lm_shared_cas"
     end;
     if f == "" then
-      -- 未知方法名：响亮报错，不再静默填 Vvoid()。
-      error("未知方法 `" .. m .. "`（" .. cg.src[0] .. "）");
+      -- 未知方法名：响亮报错，不再静默填 Vvoid()。行号取调用点 ln。
+      error("未知方法 `" .. m .. "`（" .. cg.src[0] .. ":" .. call.ln .. "）");
       return "Vvoid()"
     end;
     return f .. "(" .. vs .. ")"
