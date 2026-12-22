@@ -1,0 +1,5 @@
+function main(): int
+  local a = [1, 2, 3];
+  local x = a[7];
+  return 0
+end

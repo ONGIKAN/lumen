@@ -29,6 +29,7 @@
 | 2026-12-20（第三轮，框架） | v0.11.0 | **3** | 现场数包：P1 占 `std/gui.lm`+`std/widgets.lm`+`apps/widget-gallery/**`、P2 占 `std/net.lm`+`std/http.lm`+`apps/http-lab/**`、P3 占 `std/path|log|config|rand|task.lm`，三条线源码零交集；总管串行做运行时与 `apps/consoled`（依赖三方产物，不能并行）。第 4 个包只能拆出抢 `lumen/src/rt.rs` 的活，故 3 名 |
 | 2026-12-21 | v0.12.0 | **5**（开局 4 + 中途加派 1） | 开局数包：P1（`codegen.rs`）、P2（`main.rs`+`manifest.rs`）、P3（`lsp.rs`）、P4（`rt.rs`+`std/gui.lm`）四个包文件零交集，故开 4 名；S24/S3c2/S4 都与它们抢文件、第 5 个包拆不出来。放出去之后总管自查发现 v0.11.0 漏项「selfhost 内建表只登记 29/65 条，自举编译器静默吞掉全部框架内建」，严重度高于其余四包，当场加派 P5 独占 `selfhost/**`（`rt.c` 除外）。**加人依据是当日新发现的工作量，不是沿用前一天人数** |
 | 2026-12-22 | v0.13.0 | **4** | 现场数包：P1（`rt.rs`/`codegen.rs`/`interp.rs`/`selfhost/rt.c`）、P2（`jit.rs`/`jit_rt.rs`）、P3（`lsp.rs`/`lsp_index.rs`）、P4（`std/sort.lm`/`std/test.lm` 新增文件）四个包文件零交集，故开 4 名。为什么不是 5 名（也不沿用前一天的 5 名）：BACKLOG 剩下的 S22 只剩新增测试文件（v0.8.0 已锁 8 形状、边际价值低）、S4 与 M6b 都必须动 `rt.rs`（与 P1 抢文件）、S3c2 与 P2 抢 `jit.rs`、S9（泛型）须先出设计、S10（Windows FFI）无 Windows 机器；硬拆第 5 个只能拆出抢同一文件的活，故 4 名。另开 3 个零交集非 Rust 岗：系统优化（`bench/**`/`scripts/**`/`dev/verify-all.sh`）、美术 UI（`index.html`/`README.md`）、刻薄项目经理（`dev/reviews/`） |
+| 2026-12-23 | v0.14.0 | **3** | 现场数包：P1（`jit.rs`/`jit_rt.rs`）、P2（`selfhost/parser.lm`+`codegen_part.lm`+`compiler.lm` 生成物）、P3（两个新增测试文件）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 4，**不沿用**）：M6b（Xft 字号/字体家族）要动 `rt.rs` + 内建签名、且验证依赖本机 fontconfig 与 Xvfb 截图，会跟 P2 抢机器——P2 每改一版 `selfhost/*.lm` 都要整条 `bootstrap.sh` 复跑三次编译，4 核上再叠一路 GUI 验收，固定点复跑会拖到不可判定；S24 遗留（内层 env 连带释放）与 P1 抢 `jit.rs`；S4（`lmtypes.h`）规格仍含糊、按派单纪律不派；S3c2/S9 需先出设计；S10 无 Windows 机器；S22 已并入 P3。故 3 名 |
 
 ## 一轮（Wave）的固定流程
 
@@ -64,6 +65,8 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 - **每轮开工先跑一次 `./selfhost/bootstrap.sh` 看第 6 步**：v0.11.0 的「自举编译器静默把未知内建填成 `Vvoid()`」之所以能混过一整轮，是因为第 5 步只对照 `examples/*.lm`，那些示例不用框架内建。现在第 6 步会拿 `lumenc2` 编 `selfhost/fixtures/framework_smoke.lm` 并断言 `lm_gui_/lm_net_/lm_sys_` 符号存在。
 - **`.md` 里不许出现未转义的双花括号**（2026-12-21 增补）：GitHub Pages 用 Jekyll 把整个仓库的 `.md` 当 Liquid 模板渲染。写 GitHub Actions 表达式、Go template、Vue 插值这类带双花括号的文本时，双花括号一律写成 `&#123;&#123;` / `&#125;&#125;` 实体（渲染出来仍是原样）；三连花括号不闭合会让**整站构建失败**（v0.12.0 发版当天被自己的审查报告坑了一次，修好又被当日记录坑了第二次——报告里贴报错原文最容易中招）。闸门：`scripts/check-docs-liquid.sh`，已进 `dev/verify-all.sh` 与 CI。
 - **改 `rt.rs` 后本地必须用严格口径编一遍 C**：CI 跑的是新 GCC，把 `-Wreturn-mismatch` 当**错误**（`lm_val` 函数里写 `return;` 直接编不过），本地 gcc 11 只当 `-Wreturn-type` 警告——同一份代码本地 181 passed、CI 全红。自检办法：把 `rt.rs` 的 `RT` 常量抽成 `.c`，`gcc -Werror=return-type -Werror=implicit-function-declaration` 编一遍。
+- **改 `selfhost/parser.lm` / `selfhost/codegen_part.lm` 后必须 `python3 selfhost/mk.py` 重新生成 `selfhost/compiler.lm` 并一起提交**（2026-12-23 增补）：`compiler.lm` 是 `mk.py` 把 parser.lm（截到「摘要输出」）+ lexer.lm 的 `lex()` + codegen_part.lm 拼出来的**生成物**，手改它无效。闸门：复核时跑 `python3 selfhost/mk.py && git diff --stat selfhost/compiler.lm` 必须为空。
+- **自举 AST 加字段只能追加在末尾，且不许顺手用新语法**（2026-12-23 增补）：`selfhost` 的 `Node` 从 v0.14.0 起带 `ln: int`。任何新增字段都排在末尾（ABI 纪律），且 `selfhost/*.lm` 里不许出现仓库编译器支持、但自举链未必跟得上的新语法——固定点会当场炸；`bootstrap.sh` 与 `selfhost/check.sh` 是闸门。
 
 ## 关于"不停"
 

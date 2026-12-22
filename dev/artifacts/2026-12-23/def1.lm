@@ -1,0 +1,10 @@
+type P = struct
+  x: int,
+  y: int
+end
+
+function main(): int
+  local ps: P[] = [];
+  local p = ps[0];
+  return 0
+end

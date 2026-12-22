@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "2026-12-23T06:30:04+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/baseline.json",
+  "tolerance_pct": 25,
+  "state": {
+    "probe_ms": 1.246,
+    "cpu_model": "Intel(R) Xeon(R) 6759P-C",
+    "nproc": 4,
+    "loadavg_1": 0.45,
+    "loadavg_5": 0.61,
+    "loadavg_15": 0.44,
+    "steal": 0,
+    "baseline_fingerprint_present": true,
+    "state_mismatch": false,
+    "state_reasons": []
+  },
+  "overall": "pass",
+  "exit_code": 0,
+  "kernels": [{"name":"fib","median_ms":3.721,"baseline_ms":3.816,"ratio":0.975,"pct_over":-2.5,"over_threshold":false,"checksum":"2178309","checksum_drift":false,"cv_pct":1.3},{"name":"loop","median_ms":59.528,"baseline_ms":59.826,"ratio":0.995,"pct_over":-0.5,"over_threshold":false,"checksum":"9990000000","checksum_drift":false,"cv_pct":0.1},{"name":"sieve","median_ms":5.581,"baseline_ms":5.601,"ratio":0.996,"pct_over":-0.4,"over_threshold":false,"checksum":"148933","checksum_drift":false,"cv_pct":0.7},{"name":"arr","median_ms":6.885,"baseline_ms":8.68,"ratio":0.793,"pct_over":-20.7,"over_threshold":false,"checksum":"95998839","checksum_drift":false,"cv_pct":9.2},{"name":"float","median_ms":10.781,"baseline_ms":10.82,"ratio":0.996,"pct_over":-0.4,"over_threshold":false,"checksum":"16695311365.857","checksum_drift":false,"cv_pct":0.4},{"name":"map","median_ms":2.83,"baseline_ms":2.928,"ratio":0.967,"pct_over":-3.3,"over_threshold":false,"checksum":"1000000","checksum_drift":false,"cv_pct":2.6},{"name":"sort","median_ms":6.922,"baseline_ms":7.035,"ratio":0.984,"pct_over":-1.6,"over_threshold":false,"checksum":"5044089","checksum_drift":false,"cv_pct":0.4},{"name":"struct","median_ms":4.86,"baseline_ms":5.731,"ratio":0.848,"pct_over":-15.2,"over_threshold":false,"checksum":"1499998500000","checksum_drift":false,"cv_pct":7.0},{"name":"matmul","median_ms":7.375,"baseline_ms":7.5,"ratio":0.983,"pct_over":-1.7,"over_threshold":false,"checksum":"1765502948224","checksum_drift":false,"cv_pct":0.8}]
+}
