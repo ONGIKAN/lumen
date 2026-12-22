@@ -77,6 +77,63 @@ fn norm_fn(k: K) -> Option<&'static str> {
     }
 }
 
+/// 该表达式是否可能在运行时走致命出口（越界 / 除零 / 类型不符 / 调用失败 /
+/// FFI 符号解析失败 / 内建致命）。类型检查通过的程序里，纯算术与取值不失败；
+/// 位置桩只写在可能失败的语句前，避免热循环里每语句一次全局写（性能红线）。
+fn exp_may_fail(e: &Exp) -> bool {
+    match e {
+        Exp::Index(..) | Exp::Field(..) => true,
+        Exp::Call(..) => true,
+        Exp::Spawn(..) => true,
+        Exp::Binary(op, a, b) => {
+            matches!(op, BinOp::Div | BinOp::Mod) || exp_may_fail(a) || exp_may_fail(b)
+        }
+        Exp::Unary(_, a) => exp_may_fail(a),
+        Exp::ArrayLit(items) => items.iter().any(exp_may_fail),
+        Exp::MapLit(entries) => entries.iter().any(|en| match &en.key {
+            MapKey::Name(_) => exp_may_fail(&en.val),
+            MapKey::Expr(k) => exp_may_fail(k) || exp_may_fail(&en.val),
+        }),
+        Exp::StructLit(_, fields) => fields.iter().any(|(_, v)| exp_may_fail(v)),
+        Exp::Closure { body, .. } => body.stats.iter().any(stat_may_fail),
+        Exp::ChanCtor(_, e) | Exp::SharedCtor(_, e) | Exp::Question(e, _) => exp_may_fail(e),
+        _ => false,
+    }
+}
+
+fn lvalue_may_fail(lv: &LValue) -> bool {
+    // 下标解引用本身就可能越界（与下标子表达式是否失败无关）；字段取数可能类型不符。
+    lv.path.iter().any(|p| match p {
+        PathSeg::Index(_) => true,
+        PathSeg::Field(_) => true,
+    })
+}
+
+fn block_may_fail(b: &Block) -> bool {
+    b.stats.iter().any(stat_may_fail)
+}
+
+fn stat_may_fail(s: &Stat) -> bool {
+    match s {
+        Stat::Local { init, .. } => init.iter().any(exp_may_fail),
+        Stat::Assign { target, value } => exp_may_fail(value) || lvalue_may_fail(target),
+        Stat::Call(e) => exp_may_fail(e),
+        Stat::If { arms, els } => {
+            arms.iter().any(|(c, b)| exp_may_fail(c) || block_may_fail(b))
+                || els.as_ref().map_or(false, block_may_fail)
+        }
+        Stat::While { cond, body } => exp_may_fail(cond) || block_may_fail(body),
+        Stat::ForNum { lo, hi, step, body, .. } => {
+            exp_may_fail(lo) || exp_may_fail(hi)
+                || step.as_ref().map_or(false, exp_may_fail)
+                || block_may_fail(body)
+        }
+        Stat::ForIn { iter, body, .. } => exp_may_fail(iter) || block_may_fail(body),
+        Stat::Return(e) => e.as_ref().map_or(false, exp_may_fail),
+        Stat::Break | Stat::Continue => false,
+    }
+}
+
 #[derive(Clone)]
 struct FnSig {
     ret: K,
@@ -132,6 +189,10 @@ pub struct Cg<'a> {
     nhoist: usize,
     /// 闭包 helper 的编号（lm_cl_<n>）
     ncl: usize,
+    /// 当前函数所属源文件的 basename（不含绝对路径）；None 表示位置不可知，降级不写
+    loc_file: Option<String>,
+    /// 函数名 → 源文件 basename（来自 Program.segments）
+    func_files: HashMap<String, String>,
 }
 
 pub fn generate(prog: &Program) -> Result<String, String> {
@@ -162,6 +223,17 @@ impl<'a> Cg<'a> {
         for item in &prog.items {
             if let Item::Func(f) = item {
                 fn_params.insert(f.name.clone(), f.params.iter().map(|p| p.ty.clone()).collect());
+            }
+        }
+        // 函数名 → 源文件 basename：致命错误报位置时只用文件名，不带绝对路径。
+        let mut func_files: HashMap<String, String> = HashMap::new();
+        for seg in &prog.segments {
+            let base = std::path::Path::new(&seg.file)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| seg.file.clone());
+            for f in &seg.funcs {
+                func_files.insert(f.clone(), base.clone());
             }
         }
         if fast {
@@ -215,6 +287,8 @@ impl<'a> Cg<'a> {
             hoist: HashMap::new(),
             nhoist: 0,
             ncl: 0,
+            loc_file: None,
+            func_files,
         }
     }
 
@@ -224,6 +298,17 @@ impl<'a> Cg<'a> {
         }
         self.body.push_str(line);
         self.body.push('\n');
+    }
+
+    /// 写出当前函数的源文件 basename（函数 prologue 一次；语句级行号在 gen_stat 前写）
+    fn emit_loc_file(&mut self) {
+        if let Some(f) = &self.loc_file {
+            self.emit(&format!("lm_rt_loc_file = \"{}\";", f));
+        }
+    }
+
+    fn emit_loc_line(&mut self, line: u32) {
+        self.emit(&format!("lm_rt_loc_line = {};", line));
     }
 
     fn tmp(&mut self) -> String {
@@ -723,6 +808,7 @@ impl<'a> Cg<'a> {
     }
 
     fn gen_func(&mut self, f: &FuncDef) -> Result<(), String> {
+        self.loc_file = self.func_files.get(&f.name).cloned();
         self.mutated.clear();
         collect_mutated_block(&f.body, &mut self.mutated);
         let mut sar = std::collections::HashSet::new();
@@ -812,6 +898,11 @@ impl<'a> Cg<'a> {
                 _ => {}
             }
         }
+        // 文件名指针全局写在热递归里会占住一个跨调用寄存器（实测 fib 因此 +11.5%），
+        // 只在入口 main 的 prologue 写一次；其余函数只写行号，文件沿用入口文件名。
+        if f.name == "main" {
+            self.emit_loc_file();
+        }
         self.gen_block_inner(&f.body);
         self.etypes.pop();
         if sig.is_some() {
@@ -834,15 +925,20 @@ impl<'a> Cg<'a> {
         self.scopes.push(HashMap::new());
         self.kinds.push(HashMap::new());
         self.etypes.push(HashMap::new());
-        for s in &b.stats {
-            self.gen_stat(s);
+        for (s, pos) in b.stats.iter().zip(b.poss.iter()) {
+            self.gen_stat(s, pos);
         }
         self.scopes.pop();
         self.kinds.pop();
         self.etypes.pop();
     }
 
-    fn gen_stat(&mut self, s: &Stat) {
+    fn gen_stat(&mut self, s: &Stat, pos: &crate::token::Pos) {
+        // 降级口径：纯取值/控制流语句不在热循环里写全局位置；只在可能走致命出口
+        // 的语句前写行号（文件在函数 prologue 写一次）。未失败时位置无人读取。
+        if stat_may_fail(s) {
+            self.emit_loc_line(pos.line);
+        }
         match s {
             Stat::Local { binds, init } => {
                 if init.is_empty() {

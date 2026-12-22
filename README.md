@@ -1,7 +1,7 @@
-# Lumen v0.12.0
+# Lumen v0.13.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.12.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.13.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,16 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是把上一版留下的坑填了：跨模块结构体局部变量三档编得过、单 TU 构建接上同口径 manifest 缓存、LSP import 接上 `[deps]` 依赖根，GUI 界面终于能显示中文。
+这个版本的重点是错误能定位、基准不再骗人：运行时失败带 `[文件:行]`；同会话 A/B 复核九个内核零回归，护栏加机器状态指纹、基线在合并完成后空载重录（`bench/BENCH.md`）；标准库补上排序与测试两块；LSP 接上传递依赖根与 `textDocument/references`。
+
+## v0.13.0 新增了什么
+
+**运行时错误带定位，基准数字按空载复跑修正。**
+
+- **运行时错误定位**：编译档与解释档的运行时失败统一在原文案后追加 `[文件:行]`，例如 `lumen runtime error: 数组越界：下标 5，长度 3  [main.lm:12]`；原文案一字未改，只补位置信息。
+- **LSP 传递依赖与引用查找**：`[deps]` 传递依赖根接到 LSP 解析，补全与跳转定义按层序展开间接依赖；新增 `textDocument/references`，跨 import 文件返回引用位置。
+- **标准库排序与测试**：`std/sort.lm` 提供 `sort_int` / `sort_float` / `sort_str` / `bsearch_int`；`std/test.lm` 提供 `assert_true` / `assert_eq_int` / `assert_eq_str` / `test_summary` / `test_exit`。
+- **护栏口径修复**：v0.12.0 收工时护栏报 `arr` 慢 299%、`struct` 慢 409%；同会话交替 A/B（v0.6.0 vs v0.12.0 编译器，同一份内核源码，各 5 次取中位数）证明九内核零回归，`arr` 快 10%、`struct` 快 30%。根因是基线记在了 7 个 agent 同时编译的负载档（`arr` / `struct` 为访存带宽敏感内核）。修法不是重录了事：`bench/guard.sh` 现在每次运行都跑一个固定的内存带宽探针，把 `probe_ms` / `cpu_model` / `nproc` / `loadavg` 记进 `baseline.json`；读数与基线机器状态不一致时直接告警「本次读数不可比」，`--strict-state` 更进一步直接 `exit 2`。仓库里这份基线是在合并完成后、机器空载时重录的（带指纹）。
 
 ## v0.12.0 新增了什么
 

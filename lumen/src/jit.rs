@@ -1839,14 +1839,36 @@ fn gen_exp(
     }
 }
 
+/// 归还 env 句柄（块退出 / return 路径上调用）。
+///
+/// 安全前提：能走到代码生成的「绑定后按名调用」闭包，已在 Scan 阶段被约束在当前
+/// 词法块内——句柄不许进容器 / 跨函数传参 / 作返回值 / 整体重绑，也不许出现在
+/// 调用位置以外的表达式里（逃逸形状整只退回解释，JIT 不物化 env）。因此块结束时
+/// 已没有任何句柄引用这块 env，此刻归还可证安全；内层被捕获闭包的 env 仍按保守
+/// 策略不在此处释放（与 IIFE 既有实现一致）。
+fn free_owned_envs(b: &mut FunctionBuilder, cx: &Ctxg, owned: &[Variable]) {
+    let Some(free) = cx.refs.get("__env_free").copied() else {
+        return;
+    };
+    for ev in owned.iter().rev() {
+        let ptr = b.use_var(*ev);
+        b.ins().call(free, &[ptr]);
+    }
+}
+
 /// 返回 true 表示这个块已经以 return 收尾
+///
+/// `stack` 是当前函数内按绑定顺序累积的 env 句柄栈：块落到底只归还本块绑定的
+/// 后缀切片；块内 `return` 提前出函数时，归还栈上目前绑定的全部 env（外层 + 本块）。
 fn gen_block(
     b: &mut FunctionBuilder,
     vars: &mut HashMap<String, Var>,
     nv: &mut u32,
     cx: &Ctxg,
     stmts: &Block,
+    stack: &mut Vec<Variable>,
 ) -> bool {
+    let start = stack.len();
     let mut term = false;
     for s in &stmts.stats {
         if term {
@@ -1855,7 +1877,15 @@ fn gen_block(
             b.seal_block(dead);
             term = false;
         }
-        term = gen_stat(b, vars, nv, cx, s);
+        term = gen_stat(b, vars, nv, cx, s, stack);
+    }
+    if term {
+        // 提前 return：栈上 env 已由 Return 分支在 return_ 前统一归还；这里只做
+        // 代码gen 元数据回退，不重复插桩。
+        stack.truncate(start);
+    } else {
+        free_owned_envs(b, cx, &stack[start..]);
+        stack.truncate(start);
     }
     term
 }
@@ -1866,6 +1896,7 @@ fn gen_stat(
     nv: &mut u32,
     cx: &Ctxg,
     s: &Stat,
+    stack: &mut Vec<Variable>,
 ) -> bool {
     match s {
         Stat::Local { binds, init } => {
@@ -1875,6 +1906,9 @@ fn gen_stat(
                     let key = &init[i] as *const Exp as usize;
                     let synth = cx.clo_map.get(&key).cloned().unwrap_or_default();
                     let (envv, _env_ptr) = materialize_env(b, nv, vars, cx, &synth);
+                    if let Some(ev) = envv {
+                        stack.push(ev);
+                    }
                     // 零捕获时 envv 为 None，仍为句柄名声明一个占位变量（沿用原行为）。
                     let var = envv.unwrap_or_else(|| new_var(b, nv, Ty::I));
                     vars.insert(bd.name.clone(), Var { v: var, t: VTy::FnHandle(synth, envv) });
@@ -2049,7 +2083,7 @@ fn gen_stat(
                 b.ins().brif(c, then_b, &[], next, &[]);
                 b.switch_to_block(then_b);
                 b.seal_block(then_b);
-                let t = gen_block(b, vars, nv, cx, body);
+                let t = gen_block(b, vars, nv, cx, body, stack);
                 if !t {
                     b.ins().jump(join, &[]);
                 }
@@ -2057,7 +2091,7 @@ fn gen_stat(
                 b.seal_block(next);
             }
             if let Some(body) = els {
-                let t = gen_block(b, vars, nv, cx, body);
+                let t = gen_block(b, vars, nv, cx, body, stack);
                 if !t {
                     b.ins().jump(join, &[]);
                 }
@@ -2080,7 +2114,7 @@ fn gen_stat(
             b.ins().brif(c, body_b, &[], exit, &[]);
             b.switch_to_block(body_b);
             b.seal_block(body_b);
-            let t = gen_block(b, vars, nv, cx, body);
+            let t = gen_block(b, vars, nv, cx, body, stack);
             if !t {
                 b.ins().jump(header, &[]);
             }
@@ -2136,7 +2170,7 @@ fn gen_stat(
             b.ins().brif(c, body_b, &[], exit, &[]);
             b.switch_to_block(body_b);
             b.seal_block(body_b);
-            let t = gen_block(b, vars, nv, cx, body);
+            let t = gen_block(b, vars, nv, cx, body, stack);
             if !t {
                 let cur2 = b.use_var(ivar);
                 let st = b.use_var(step_v);
@@ -2168,6 +2202,8 @@ fn gen_stat(
             } else {
                 v
             };
+            // return 提前出函数：归还栈上目前绑定的全部 env（外层块 + 本块），再返回。
+            free_owned_envs(b, cx, stack);
             b.ins().return_(&[v]);
             true
         }
@@ -2566,7 +2602,8 @@ pub fn build(prog: &Program) -> Option<Jit> {
                 b.def_var(var, v);
                 vars.insert(p.name.clone(), Var { v: var, t: vt });
             }
-            let term = gen_block(&mut b, &mut vars, &mut nv, &cx, &f.body);
+            let mut env_stack: Vec<Variable> = Vec::new();
+            let term = gen_block(&mut b, &mut vars, &mut nv, &cx, &f.body, &mut env_stack);
             if !term {
                 let z = b.ins().iconst(I64, 0);
                 b.ins().return_(&[z]);

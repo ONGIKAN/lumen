@@ -30,6 +30,13 @@ typedef long long i64;
 #define LM_UNLIKELY(x) (x)
 #endif
 
+/* 当前出错语句的源码位置：C 后端在每条语句前写入，解释档在解释器侧跟踪。
+   line == 0（或 file == NULL）表示位置未设置：lm_fatal 优雅降级，只打印原文案，
+   绝不输出 `[:0]` / `[main.lm:0]` 这类垃圾后缀（自举编译器产出的程序不带位置）。
+   沿用 lm_errbuf 的 split 口径：头里 extern 声明，rt.c 里唯一实例。 */
+static const char* lm_rt_loc_file = NULL;
+static int lm_rt_loc_line = 0;
+
 /* 大块缓冲分配：256 KB 以上走 mmap，增长时用 mremap 原地扩（或整体搬移）。
    原因：realloc 在倍增时每次都要在一块全新的大内存上重新缺页，2e6 个 i64 的增长
    过程累计触碰约 32 MB 的页；mremap 只让「新增的那部分」缺页，页表项直接搬过来。 */
@@ -153,7 +160,11 @@ enum { T_VOID=0, T_INT, T_FLOAT, T_BOOL, T_STR, T_ARR, T_MAP, T_ST, T_PTR, T_CHA
 
 static void lm_fatal(const char* msg) {
   fflush(stdout);
-  fprintf(stderr, "lumen runtime error: %s\n", msg);
+  if (lm_rt_loc_file != NULL && lm_rt_loc_line > 0) {
+    fprintf(stderr, "lumen runtime error: %s  [%s:%d]\n", msg, lm_rt_loc_file, lm_rt_loc_line);
+  } else {
+    fprintf(stderr, "lumen runtime error: %s\n", msg);
+  }
   exit(1);
 }
 /* 越界：与解释器文案保持一致（下标 k，长度 n） */
@@ -1234,7 +1245,11 @@ static lm_val lm_parse_float(lm_val s) {
 static lm_val lm_error(lm_val s) {
   lm_val t = lm_to_string(s);
   fflush(stdout);
-  fprintf(stderr, "lumen runtime error: %.*s\n", (int)t.u.s->len, t.u.s->data);
+  if (lm_rt_loc_file != NULL && lm_rt_loc_line > 0) {
+    fprintf(stderr, "lumen runtime error: %.*s  [%s:%d]\n", (int)t.u.s->len, t.u.s->data, lm_rt_loc_file, lm_rt_loc_line);
+  } else {
+    fprintf(stderr, "lumen runtime error: %.*s\n", (int)t.u.s->len, t.u.s->data);
+  }
   exit(1);
   return Vvoid();
 }

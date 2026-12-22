@@ -14,8 +14,11 @@ time /tmp/mm_c ; time /tmp/mm_lumen
 ## 护栏留档（`guard.sh --json`）
 
 `./bench/guard.sh --json <path>` 在现有对照判定之外，另写一份机器可读 JSON：
-九内核各含 `name / median_ms / baseline_ms / ratio（实测÷基线）/ pct_over / over_threshold / checksum / checksum_drift`，
-顶层含 `overall`（pass/fail）与 `exit_code`，供当日留档与次日比对。退出码语义、`--tolerance` / `--update` 口径不变。
+九内核各含 `name / median_ms / baseline_ms / ratio（实测÷基线）/ pct_over / over_threshold / checksum / checksum_drift`；
+顶层含 `overall`（pass/fail）、`exit_code` 与 `state` 状态块（探针读数 / CPU / 核数 / loadavg / steal / `state_mismatch` / `state_reasons`），
+供当日留档与次日比对。退出码语义、`--tolerance` / `--update` 口径不变。
+
+状态指纹规则与基线重录协议见 `BENCH.md`「机器状态指纹与基线可比性」一节；`--strict-state` 在状态不一致时直接 `exit 2`，不进性能判定。
 
 ```
 ./bench/guard.sh --json guard-report/guard.json

@@ -48,9 +48,10 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 8 | v0.11.0 | GUI 13 / 网络 8 / 系统 14 运行时原语三档落地、语言侧 10 个框架模块（`gui`/`widgets`/`net`/`http`/`path`/`log`/`config`/`rand`/`task`/`app`）+ 3 个演示应用（`widget-gallery`/`http-lab`/`consoled`）、`dev/verify-framework.sh`、`read_entire` 读伪文件恒空修复、增量缓存纳入运行时哈希（manifest v2）。**遗留**：自举内建表没同步、`selfhost/rt.c` 没重生成（Wave-9 补） | 已合并并推送 |
 | Wave 9 | v0.12.0 | 跨模块未初始化结构体局部变量三档修复（+ 解释档零值递归补零）、单 TU 构建接入 manifest 同口径缓存 + `--emit-c` 头文件路径修复、LSP import 接 `[deps]` 根、GUI 文本 Xft 后端（中文可渲染，缺失回退核心字体）、**自举内建表 65/65 对齐 + `Vvoid` 静默吞改响亮报错 + bootstrap 框架内建冒烟闸门**、`selfhost/rt.c` 与 `rt.rs` 重新同步、验收链改验收 release 产物 + 护栏基线按 A/B 证据重录 | 已合并并推送 |
 
+| Wave 10 | v0.13.0 | 运行时错误带源位置三档统一 `[文件:行]`（S28，降级：只在可能失败语句前写、文件名只在 main 写一次，九内核最大 +6.7%）、闭包 env 按块边界回收（S24，N=10/100/1000 全部 `live=0`，逃逸形状退回解释）、LSP 传递依赖根 + `textDocument/references`（S26）、`std/sort.lm` 堆排序 + 二分 + `std/test.lm` 断言三件套（P4，合并前退役 `list.lm` 同名冒泡 `sort_int`）、**S25 结案：量测伪影，九内核零回归（A/B 同一份源码 v0.6.0 vs v0.12.0）+ 护栏加机器状态指纹 + 基线按 7×3 空载重录**（SYS）、官网 v0.13.0 版块与 README（UI） | 已合并并推送 |
 **硬顺序（Wave-7 教训）**：push → 等 CI 双 job 绿 → 再打 tag → 再 `gh release create` + `package.sh --tag … --upload-gh`。v0.10.0 那次先发版后看 CI，结果 tag 落在红提交上，只能再用 v0.10.1 补；不许再犯。
 
-排队区见 `dev/BACKLOG.md`。下一轮首选 **S25**「`arr` / `struct` 内核相对 v0.6.0 基线慢约 4 倍，二分定位历史漂移」（v0.12.0 已用 A/B 证明不是当日引入，并重录基线恢复护栏可用，但账没还）；其次 **S22**「结构体数组剩余形状回归」、**S26**「LSP `[deps]` 传递依赖根」、**S24**「绑定闭包 env 末使用点分析」、**S27**「自举编译器报错接行号」。S6 / S21c / M5 / M6 已于 Wave-9 完成，别再重提。
+排队区见 `dev/BACKLOG.md`。**S25 已于 Wave-10 结案**（量测伪影，九个内核零回归，证据 `dev/artifacts/2026-12-22/ab-v060-vs-v012.sh`），别再去二分「历史漂移」；真缺陷是基线口径，已由 SYS 的机器状态指纹接手。下一轮首选 **S27**「自举编译器报错接行号」（要改 parser/AST 携带位置，危及自举固定点，须先出设计），其次 **S22**「结构体数组剩余形状回归」、**S4**「`lmtypes.h` 跨模块共享 `lm_stdesc`」、**S3c2**「闭包跨边界封送」。三条 Wave-10 遗留尾巴：JIT 除零/取模零出口位置桩（S28 遗留）、内层被捕获 env 连带释放 + 逃逸形状（S24 遗留）、`struct` 内核高方差（CV 14~18%）。S6 / S21c / M5 / M6 / S24 / S26 / S28 已完成，别再重提。
 
 **Wave-9 给自己留的两条纪律**（已写进 `dev/ORG.md` 红线）：
 1. 改 `lumen/src/rt.rs` 的当轮必须 `python3 selfhost/sync_rt.py` 并把 `selfhost/rt.c` 一起提交——否则"跑一次自举就把工作树弄脏"，而且自举链编不过框架程序。

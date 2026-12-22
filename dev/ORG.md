@@ -28,6 +28,7 @@
 | 2026-12-20（第二轮） | v0.10.0 | **3** | 现场数包：S17（`rt.rs`/`builtins.rs`/`selfhost`/`std/fs.lm`）、S21b（`lsp.rs`）、S3c2（`jit.rs`/`jit_rt.rs`）三者零交集；**S4 要改 `rt.rs` 与 S17 抢同一文件**、**S6 依赖 S17/S21b 刚定的口径**、S22 只剩测试、S9 须先出设计、S10 无 Windows 机器——第 4 个包只能拆出抢文件的活，故开 3 名。理由与昨日两轮不同，不是沿用 |
 | 2026-12-20（第三轮，框架） | v0.11.0 | **3** | 现场数包：P1 占 `std/gui.lm`+`std/widgets.lm`+`apps/widget-gallery/**`、P2 占 `std/net.lm`+`std/http.lm`+`apps/http-lab/**`、P3 占 `std/path|log|config|rand|task.lm`，三条线源码零交集；总管串行做运行时与 `apps/consoled`（依赖三方产物，不能并行）。第 4 个包只能拆出抢 `lumen/src/rt.rs` 的活，故 3 名 |
 | 2026-12-21 | v0.12.0 | **5**（开局 4 + 中途加派 1） | 开局数包：P1（`codegen.rs`）、P2（`main.rs`+`manifest.rs`）、P3（`lsp.rs`）、P4（`rt.rs`+`std/gui.lm`）四个包文件零交集，故开 4 名；S24/S3c2/S4 都与它们抢文件、第 5 个包拆不出来。放出去之后总管自查发现 v0.11.0 漏项「selfhost 内建表只登记 29/65 条，自举编译器静默吞掉全部框架内建」，严重度高于其余四包，当场加派 P5 独占 `selfhost/**`（`rt.c` 除外）。**加人依据是当日新发现的工作量，不是沿用前一天人数** |
+| 2026-12-22 | v0.13.0 | **4** | 现场数包：P1（`rt.rs`/`codegen.rs`/`interp.rs`/`selfhost/rt.c`）、P2（`jit.rs`/`jit_rt.rs`）、P3（`lsp.rs`/`lsp_index.rs`）、P4（`std/sort.lm`/`std/test.lm` 新增文件）四个包文件零交集，故开 4 名。为什么不是 5 名（也不沿用前一天的 5 名）：BACKLOG 剩下的 S22 只剩新增测试文件（v0.8.0 已锁 8 形状、边际价值低）、S4 与 M6b 都必须动 `rt.rs`（与 P1 抢文件）、S3c2 与 P2 抢 `jit.rs`、S9（泛型）须先出设计、S10（Windows FFI）无 Windows 机器；硬拆第 5 个只能拆出抢同一文件的活，故 4 名。另开 3 个零交集非 Rust 岗：系统优化（`bench/**`/`scripts/**`/`dev/verify-all.sh`）、美术 UI（`index.html`/`README.md`）、刻薄项目经理（`dev/reviews/`） |
 
 ## 一轮（Wave）的固定流程
 

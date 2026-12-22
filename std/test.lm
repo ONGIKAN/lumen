@@ -1,0 +1,69 @@
+-- std/test.lm —— 可判定断言与测试计数（标准库 P4 批次）
+-- 边界（务必阅读）：
+-- 1. 断言失败只打印差异并累加失败计数，默认不中断进程；只有显式调用 test_exit() 才按失败数退出。
+-- 2. 计数载体：本语言没有模块级可变变量，也没有全局表，因此通过进程环境变量保存计数
+--    （固定键 LUMEN_TEST_PASS / LUMEN_TEST_FAIL）。环境变量在进程内持久、进程退出即清空；
+--    测试代码不要自行读写这两个键。同一进程内跑多个独立用例前，应清掉这两个键，避免串计数。
+-- 3. 差异文案：整数 / 字符串分别给出「期望」与「实际」，msg 为调用方传入的用例说明。
+
+module test
+  -- 私有：读计数（环境变量），未设置或非数字时按 0 处理。
+  function read_count(key: string): int
+    local v = env(key);
+    return parse_int(v)
+  end
+
+  -- 私有：对应计数 +1。
+  function bump(key: string): void
+    local n = read_count(key) + 1;
+    sys_setenv(key, to_string(n))
+  end
+
+  -- 断言条件为真；失败打印 msg 并计失败。
+  export function assert_true(cond: bool, msg: string): void
+    if cond then
+      bump("LUMEN_TEST_PASS")
+    else
+      bump("LUMEN_TEST_FAIL");
+      print("FAIL: " .. msg)
+    end
+  end
+
+  -- 断言两个整数相等；失败打印期望与实际并计失败。
+  export function assert_eq_int(got: int, want: int, msg: string): void
+    if got == want then
+      bump("LUMEN_TEST_PASS")
+    else
+      bump("LUMEN_TEST_FAIL");
+      print("FAIL: " .. msg .. " | 期望: " .. to_string(want) .. " | 实际: " .. to_string(got))
+    end
+  end
+
+  -- 断言两个字符串相等；失败打印期望与实际并计失败。
+  export function assert_eq_str(got: string, want: string, msg: string): void
+    if got == want then
+      bump("LUMEN_TEST_PASS")
+    else
+      bump("LUMEN_TEST_FAIL");
+      print("FAIL: " .. msg .. " | 期望: " .. want .. " | 实际: " .. got)
+    end
+  end
+
+  -- 已累计失败用例数；不打印。
+  export function test_failures(): int
+    return read_count("LUMEN_TEST_FAIL")
+  end
+
+  -- 打印汇总行 `PASS n / FAIL m`，返回失败数。
+  export function test_summary(): int
+    local p = read_count("LUMEN_TEST_PASS");
+    local f = read_count("LUMEN_TEST_FAIL");
+    print("PASS " .. to_string(p) .. " / FAIL " .. to_string(f));
+    return f
+  end
+
+  -- 按当前失败数退出进程：0 失败退出 0，否则退出失败数。放在 main 末尾调用。
+  export function test_exit(): void
+    exit(test_failures())
+  end
+end

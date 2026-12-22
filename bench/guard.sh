@@ -8,34 +8,45 @@
 #   - 子轮最小值的中位数：抵抗某个子轮整段被瞬态拖慢，是对已去尖刺最小值的稳健中心倾向。
 #   这套口径只在「采样 / 取中心值」层面降噪，不靠放宽 --tolerance 来变绿。
 #
+# 机器状态指纹（2026-12-22 起；见 bench/BENCH.md「机器状态指纹与基线可比性」一节）：
+#   基线若在编译负载档记的，访存敏感内核会被拖慢数倍，读数与基线不可比。每次运行
+#   现编现跑固定带宽探针（bench/probe_bw.c），连同 CPU 型号 / 核数 / loadavg /
+#   steal 一起记入基线；对照模式下比对，不一致就响亮告警，不再静默通过。
+#
 # 用法：
 #   ./bench/guard.sh                 # 对照基线，默认容差 25%，exit 0 通过 / exit 1 超阈值
 #   ./bench/guard.sh --tolerance 60  # 放宽容差（CI runner 噪声大时用，见 ci.yml 注释）
 #   ./bench/guard.sh --update        # 本机实测重写 baseline.json（含机器信息与方差标签）
-#   ./bench/guard.sh --json <path>   # 另写机器可读 JSON（九内核读数 + 总体判定），供留档与次日比对
+#   ./bench/guard.sh --json <path>   # 另写机器可读 JSON（九内核读数 + 总体判定 + 状态块）
 #
 # 选项：
 #   --tolerance <pct>   慢于基线多少百分比判失败（默认 25；硬门槛，不因高方差自动放宽）
-#   --rounds <N>        子轮个数（默认 5）；每子轮重复 --repeats 次取最小
+#   --rounds <N>        子轮个数（默认 7）；每子轮重复 --repeats 次取最小
 #   --repeats <M>       每个子轮内的重复次数（默认 3）
 #   --baseline <path>   基线文件路径（默认 bench/baseline.json）
 #   --update            重写基线，不做对照
 #   --json <path>       对照模式下把九内核 {名字, 实测 ms, 基线 ms, 比值, 是否超阈值} 与总体判定
 #                       写成 JSON；退出码、--tolerance / --update 语义均不变。
+#   --strict-state      状态指纹与基线不一致时直接 exit 2，不进性能判定（默认只告警）。
 #
-# 退出码：0 通过；1 超阈值或校验和漂移；2 环境/构建硬错误（不是性能问题）。
+# 退出码：0 通过；1 超阈值或校验和漂移；2 环境/构建/状态硬错误（不是性能问题）。
 # 说明：测量复用 v2 内核自带的内部 clock() 计时（输出末列毫秒），不改既有测量逻辑；
-#       护栏只做稳健采样、中位数比较与校验和核对，不替代 BENCH.md 的跨语言对测。
+#       护栏只做稳健采样、中位数比较、校验和核对与状态指纹比对，不替代 BENCH.md 的跨语言对测。
 set -u
-cd "$(dirname "$0")/.." || exit 2
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT" || exit 2
 
 # ---------- 参数 ----------
 TOLERANCE=25
-ROUNDS=5
+# 2026-12-22 总管定：默认子轮数 5 → 7。本机 arr/struct/float 的 CV 常有 10~20%，
+# 5 子轮取中位数的中心值不稳（struct 曾 5.875/7.194/8.046 三连跳）；7 子轮 × 3 次稳态下
+# 同一内核重复采样的中位数漂移收进 1~3%，护栏判定才有意义。基线也按 7×3 录，口径一致。
+ROUNDS=7
 REPEATS=3
 BASELINE="bench/baseline.json"
 UPDATE=0
 JSON_PATH=""
+STRICT_STATE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --tolerance) TOLERANCE="$2"; shift 2;;
@@ -44,11 +55,28 @@ while [ $# -gt 0 ]; do
     --baseline)  BASELINE="$2"; shift 2;;
     --update)    UPDATE=1; shift;;
     --json)      JSON_PATH="$2"; shift 2;;
+    --strict-state) STRICT_STATE=1; shift;;
     -h|--help)
-      sed -n '2,28p' "$0"; exit 0;;
+      sed -n '2,37p' "$0"; exit 0;;
     *) echo "guard.sh: 未知参数 $1（用 --help 查看用法）" >&2; exit 2;;
   esac
 done
+
+# 状态指纹判定阈值（依据本机实测样本标定，标定数据见 bench/BENCH.md）：
+#   STATE_PROBE_TOL_PCT：探针读数相对基线的允许偏差百分比；
+#   LOAD_IDLE_MAX：1 分钟 loadavg 上限，超过即视为非空闲。
+#
+# 2026-12-22 总管裁定（合并验收时实测，理由与数据见 dev/waves/2026-12-22.md §七）：
+#   本机 L3 = 320 MiB，8 MiB 探针是**缓存驻留**的，它测不出访存带宽争用（4 个 memchurn
+#   并发时读数 1.01~1.02 ms，与空载 1.05 ms 无差别），反而对"上一次负载留下的页/缓存状态"
+#   敏感：同一天空载复跑出现过 1.096 → 1.991（+82%）的漂移，把正常读数误判成"不可比"。
+#   所以它只作为**内存状态粗指标**保留（带宽=100%），真正的负载判定交给 loadavg
+#   （真实事故档 loadavg 4.2~5.3，空载 0.33，区分度足够）与 CPU 型号/核数。
+#   LOAD_IDLE_MAX 取 2.0 而不是 1.0：护栏**自己**要编九个内核，一次运行期间 1m loadavg
+#   会被自己顶到 0.9~1.1（实测），把阈值钉在 1.0 会让"空闲机器 + 正在跑护栏"这种正常情形
+#   反复告警。真实事故档（4 个 cargo build 并发）的 loadavg 是 4.2~5.3，2.0 仍能一刀切开。
+STATE_PROBE_TOL_PCT=100
+LOAD_IDLE_MAX=2.0
 
 # 九个内核（与 bench/v2/run.sh 一致；内部自计时，输出：校验和 <毫秒>）
 KERNELS="fib loop sieve arr float map sort struct matmul"
@@ -71,6 +99,28 @@ fi
 
 TMPDIR_BUILD="$(mktemp -d /tmp/lumen-guard.XXXXXX)" || exit 2
 trap 'rm -rf "$TMPDIR_BUILD"' EXIT
+
+# ---------- 机器状态指纹：探针现编现跑 + CPU/load/steal ----------
+# 采集失败属于环境硬错误（缺 cc、探针编译/运行失败），exit 2，不静默继续。
+FP_PROBE_MS=""; FP_CPU_MODEL=""; FP_NPROC=""; FP_LA1=""; FP_LA5=""; FP_LA15=""; FP_STEAL="0"
+FP_OUT="$(mktemp)" || exit 2
+if ! "$ROOT/scripts/state-fingerprint.sh" "$TMPDIR_BUILD/state" > "$FP_OUT" 2>"$TMPDIR_BUILD/state.err"; then
+  echo "guard.sh: 机器状态指纹采集失败：" >&2
+  sed -n '1,5p' "$TMPDIR_BUILD/state.err" >&2
+  exit 2
+fi
+while IFS='=' read -r k v; do
+  case "$k" in
+    probe_ms)   FP_PROBE_MS="$v";;
+    cpu_model)  FP_CPU_MODEL="$v";;
+    nproc)      FP_NPROC="$v";;
+    loadavg_1)  FP_LA1="$v";;
+    loadavg_5)  FP_LA5="$v";;
+    loadavg_15) FP_LA15="$v";;
+    steal)      FP_STEAL="${v:-0}";;
+  esac
+done < "$FP_OUT"
+rm -f "$FP_OUT"
 
 # ---------- 构建内核（一次） ----------
 echo "== 构建基准内核（$LUMEN）"
@@ -167,6 +217,19 @@ if [ "$UPDATE" -eq 1 ]; then
   LVER="$("$LUMEN" version 2>/dev/null | awk '{print $2}')"
   NOW="$(date +%Y-%m-%dT%H:%M:%S%:z)"
 
+  # 更新前先核当前机器状态：非空闲时响亮警告（不阻断写盘；按 BENCH.md 重录协议空载后再录）。
+  update_idle=1
+  update_reasons=()
+  if awk -v la="$FP_LA1" -v lim="$LOAD_IDLE_MAX" 'BEGIN{exit !(la>lim)}'; then
+    update_idle=0
+    update_reasons+=("当前非空闲（loadavg 1m=$FP_LA1 > $LOAD_IDLE_MAX）")
+  fi
+  if [ "$update_idle" -eq 0 ]; then
+    echo "guard.sh: ⚠ 机器状态非空闲，此刻 --update 会记出脏基线：" >&2
+    for r in "${update_reasons[@]}"; do echo "  - $r" >&2; done
+    echo "  请按 bench/BENCH.md「基线重录协议」确认空载后再跑 --update。" >&2
+  fi
+
   # 组装 kernels JSON
   kjson=""
   for k in $KERNELS; do
@@ -178,9 +241,9 @@ if [ "$UPDATE" -eq 1 ]; then
   mkdir -p "$(dirname "$BASELINE")"
   cat > "$BASELINE" <<EOF
 {
-  "schema": 2,
+  "schema": 3,
   "tool": "bench/guard.sh",
-  "note": "本机实测基线；跨机器不可直接比较，换机器后请重跑 --update。高方差标签由本轮样本方差计算，不等于放宽门槛。",
+  "note": "本机实测基线；跨机器不可直接比较，换机器后请重跑 --update。高方差标签由本轮样本方差计算，不等于放宽门槛。基线可比性以 fingerprint 状态指纹为准。",
   "generated_at": "$NOW",
   "machine": {
     "os": "$OS",
@@ -188,6 +251,16 @@ if [ "$UPDATE" -eq 1 ]; then
     "rustc": "$RUSTC",
     "lumen_binary": "$LUMEN",
     "lumen_version": "$LVER"
+  },
+  "fingerprint": {
+    "probe_ms": $FP_PROBE_MS,
+    "cpu_model": "$FP_CPU_MODEL",
+    "nproc": $FP_NPROC,
+    "loadavg_1": $FP_LA1,
+    "loadavg_5": $FP_LA5,
+    "loadavg_15": $FP_LA15,
+    "steal": $FP_STEAL,
+    "probe_at": "$NOW"
   },
   "rounds": $ROUNDS,
   "repeats": $REPEATS,
@@ -214,6 +287,18 @@ EOF
   "mode": "update",
   "baseline_file": "$BASELINE",
   "tolerance_pct": $TOLERANCE,
+  "state": {
+    "probe_ms": $FP_PROBE_MS,
+    "cpu_model": "$FP_CPU_MODEL",
+    "nproc": $FP_NPROC,
+    "loadavg_1": $FP_LA1,
+    "loadavg_5": $FP_LA5,
+    "loadavg_15": $FP_LA15,
+    "steal": $FP_STEAL,
+    "baseline_fingerprint_present": true,
+    "state_mismatch": false,
+    "state_reasons": []
+  },
   "overall": "updated",
   "exit_code": 0,
   "kernels": [$ukernels]
@@ -243,6 +328,55 @@ if [ -n "$base_repeats" ] && [ "$base_repeats" != "$REPEATS" ]; then
 fi
 if [ -n "$base_bin" ] && [ "$base_bin" != "$LUMEN" ]; then
   echo "guard.sh: 口径警告：基线基于 $base_bin，本次使用 $LUMEN（release/debug 口径可能不可比）" >&2
+fi
+
+# ---------- 状态指纹比对 ----------
+base_fp_probe="$(jq -r '.fingerprint.probe_ms // empty' "$BASELINE")"
+base_fp_cpu="$(jq -r '.fingerprint.cpu_model // empty' "$BASELINE")"
+base_fp_nproc="$(jq -r '.fingerprint.nproc // empty' "$BASELINE")"
+base_fp_la1="$(jq -r '.fingerprint.loadavg_1 // empty' "$BASELINE")"
+base_fp_steal="$(jq -r '.fingerprint.steal // empty' "$BASELINE")"
+
+state_ok=1
+state_reasons=()
+if [ -z "$base_fp_probe" ]; then
+  # 旧基线：没有指纹字段。读进来不许崩、不许直接判失败，但必须明确提示不可比。
+  state_ok=0
+  state_reasons+=("该基线无机器状态指纹，不可比，请空载重录")
+else
+  # 探针读数偏差（与基线同机同口径；偏差超阈值说明机器带宽争用状态不同）
+  probe_pct="$(awk -v c="$FP_PROBE_MS" -v b="$base_fp_probe" 'BEGIN{printf "%.1f",(c-b)/b*100}')"
+  if awk -v p="$probe_pct" -v t="$STATE_PROBE_TOL_PCT" 'BEGIN{exit !(p>t || p<-t)}'; then
+    state_ok=0
+    state_reasons+=("探针读数 $FP_PROBE_MS ms 偏离基线 $base_fp_probe ms（$probe_pct%，容差 $STATE_PROBE_TOL_PCT%）")
+  fi
+  # 当前机器是否非空闲
+  if awk -v la="$FP_LA1" -v lim="$LOAD_IDLE_MAX" 'BEGIN{exit !(la>lim)}'; then
+    state_ok=0
+    state_reasons+=("当前机器非空闲（loadavg 1m=$FP_LA1，上限 $LOAD_IDLE_MAX）")
+  fi
+  # CPU 型号 / 核数变化（跨机器不可比）
+  if [ -n "$base_fp_cpu" ] && [ "$base_fp_cpu" != "$FP_CPU_MODEL" ]; then
+    state_ok=0
+    state_reasons+=("CPU 型号与基线不同（基线：$base_fp_cpu；本次：$FP_CPU_MODEL）")
+  fi
+  if [ -n "$base_fp_nproc" ] && [ "$base_fp_nproc" != "$FP_NPROC" ]; then
+    state_ok=0
+    state_reasons+=("核数与基线不同（基线 $base_fp_nproc；本次 $FP_NPROC）")
+  fi
+fi
+
+if [ "$state_ok" -eq 0 ]; then
+  echo "guard.sh: ⚠ 机器状态与基线不可比——本次读数与基线不可比，结论仅供参考：" >&2
+  for r in "${state_reasons[@]}"; do echo "  - $r" >&2; done
+  echo "  当前指纹：probe_ms=$FP_PROBE_MS，cpu_model=$FP_CPU_MODEL，nproc=$FP_NPROC，loadavg=$FP_LA1/$FP_LA5/$FP_LA15，steal=$FP_STEAL" >&2
+  if [ -n "$base_fp_probe" ]; then
+    echo "  基线指纹：probe_ms=$base_fp_probe，cpu_model=$base_fp_cpu，nproc=$base_fp_nproc，loadavg 1m=$base_fp_la1，steal=$base_fp_steal" >&2
+  fi
+  if [ "$STRICT_STATE" -eq 1 ]; then
+    echo "  （--strict-state：状态不一致，退出 2，不进性能判定。）" >&2
+    exit 2
+  fi
 fi
 
 fail=0
@@ -292,12 +426,20 @@ for k in $KERNELS; do
   J_OVER+=("$over"); J_DRIFT+=(0); J_CS+=("${CHECKSUM[$k]}")
 done
 
-# ---------- --json 留档：九内核读数 + 总体判定（不影响退出码与屏幕判定） ----------
+# ---------- --json 留档：九内核读数 + 总体判定 + 状态块（不影响退出码与屏幕判定） ----------
 if [ -n "$JSON_PATH" ]; then
   mkdir -p "$(dirname "$JSON_PATH")" || exit 2
   J_NOW="$(date +%Y-%m-%dT%H:%M:%S%:z)"
   J_OVERALL="pass"; J_EXIT=0
   [ "$fail" -eq 1 ] && { J_OVERALL="fail"; J_EXIT=1; }
+  # 状态块：基线是否带指纹、本次是否状态不可比、不可比原因列表，供 CI 归档比对。
+  fp_present="false"; [ -n "$base_fp_probe" ] && fp_present="true"
+  fp_mismatch="false"; [ "$state_ok" -eq 0 ] && fp_mismatch="true"
+  jreasons=""
+  for r in "${state_reasons[@]}"; do
+    [ -n "$jreasons" ] && jreasons="$jreasons,"
+    jreasons="$jreasons\"$r\""
+  done
   jkernels=""
   for ((i=0; i<${#J_NAME[@]}; i++)); do
     [ -n "$jkernels" ] && jkernels="$jkernels,"
@@ -318,6 +460,18 @@ if [ -n "$JSON_PATH" ]; then
   "mode": "compare",
   "baseline_file": "$BASELINE",
   "tolerance_pct": $TOLERANCE,
+  "state": {
+    "probe_ms": $FP_PROBE_MS,
+    "cpu_model": "$FP_CPU_MODEL",
+    "nproc": $FP_NPROC,
+    "loadavg_1": $FP_LA1,
+    "loadavg_5": $FP_LA5,
+    "loadavg_15": $FP_LA15,
+    "steal": $FP_STEAL,
+    "baseline_fingerprint_present": $fp_present,
+    "state_mismatch": $fp_mismatch,
+    "state_reasons": [$jreasons]
+  },
   "overall": "$J_OVERALL",
   "exit_code": $J_EXIT,
   "kernels": [$jkernels]
@@ -327,7 +481,11 @@ EOF
 fi
 
 if [ "$fail" -eq 0 ]; then
-  echo "== 通过：全部用例在容差 ${TOLERANCE}% 内"
+  if [ "$state_ok" -eq 0 ]; then
+    echo "== 通过（注意：机器状态与基线不可比，结论仅供参考；详见上方告警）"
+  else
+    echo "== 通过：全部用例在容差 ${TOLERANCE}% 内"
+  fi
   exit 0
 else
   echo "== 失败：${fail_list# }"

@@ -1,13 +1,13 @@
-//! S3c2 闭包 env 生命周期统计测试。
+//! S3c2 / S24 闭包 env 生命周期统计测试。
 //!
 //! 口径（见 `docs/closure-env-lifetime.md`）：
-//! - `LUMEN_JIT_ENV_STATS=1` 时进程退出打印 `env: alloc=N free=M bytes=A`；
+//! - `LUMEN_JIT_ENV_STATS=1` 时进程退出打印 `env: alloc=N free=M live=L bytes=A`；
 //! - IIFE 窄情形（闭包字面量直接作为调用被调者）调用返回后 env 立即归还：alloc == free；
-//! - 其余形状（绑定到局部变量后按名调用 / 进容器 / 跨函数传递 / 作返回值等）保守不释放，
-//!   env 只分配不归还：alloc > free（泄漏上界 `8*nslots` 字节/次创建）。
+//! - 绑定到局部变量后按名调用、且未逃出当前词法块的闭包，在块边界归还 env：alloc == free；
+//! - 逃逸形状（进容器 / 跨函数传递 / 作返回值等）当前安全退回解释执行，JIT 不物化 env，
+//!   留作后续逃逸分析落地时的回归用例。
 //!
-//! 本文件里的逃逸反例形状标 `#[ignore]`：它们当前安全退回解释执行，JIT 不物化 env，
-//! 留作后续逃逸分析落地时的回归用例。
+//! 本文件里的逃逸反例形状标 `#[ignore]`：它们当前安全退回解释执行，JIT 不物化 env。
 
 use std::fs;
 use std::path::PathBuf;
@@ -167,7 +167,7 @@ fn iife_scalar_capture_env_freed_after_call() {
     assert!(alloc >= 1, "IIFE 带捕获应至少分配 1 个 env，实际 alloc={}", alloc);
 }
 
-/// 绑定到局部变量后按名调用：env 不证明可释放时机，保守不归还 → alloc > free。
+/// 绑定到局部变量后按名调用：句柄未逃出当前词法块，env 在块边界归还 → alloc == free。
 const BOUND_CLOSURE_SRC: &str = r#"
 function main(): int
   local y = 5;
@@ -180,14 +180,14 @@ end
 "#;
 
 #[test]
-fn bound_closure_keeps_env_leaked() {
+fn bound_closure_env_freed_at_block_end() {
     let golden = interp_golden(BOUND_CLOSURE_SRC);
     let (stdout, stderr) = jit_run(BOUND_CLOSURE_SRC, true);
     assert_eq!(stdout, golden, "JIT 档 stdout 必须与解释档逐字节一致");
     let (alloc, free, bytes) = parse_stats(&stderr);
-    assert!(
-        alloc > free,
-        "绑定闭包 env 保守不释放：alloc 应大于 free（alloc={} free={} bytes={}）",
+    assert_eq!(
+        alloc, free,
+        "绑定闭包（未逃出词法块）env 在块边界归还：alloc 应等于 free（alloc={} free={} bytes={}）",
         alloc, free, bytes
     );
     assert!(alloc >= 1, "应至少分配 1 个 env，实际 alloc={}", alloc);

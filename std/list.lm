@@ -1,5 +1,11 @@
 -- std/list.lm —— 数组工具函数
 -- 本语言没有泛型，因此按元素类型分别提供函数：整数 / 浮点 / 字符串各一套。
+--
+-- sort_int 自 v0.13.0 起由 std/sort.lm 提供（原地堆排序 O(n log n)），本模块不再自带冒泡实现：
+-- 两个模块各导出一份同名同签名的 sort_int 会让「同时 import list 与 sort」直接报重定义，
+-- 所以这里改成 import "sort.lm" 转出，全项目只有一处排序实现。
+
+import "sort.lm"
 
 module list
   export function sum_int(a: int[]): int
@@ -79,23 +85,7 @@ module list
     end
   end
 
-  -- 冒泡排序，就地升序（整数）；空数组或单元素原样返回。
-  export function sort_int(a: int[]): void
-    local n = #a;
-    local i = 0;
-    while i < n - 1 do
-      local j = 0;
-      while j < n - 1 - i do
-        if a[j] > a[j + 1] then
-          local t = a[j];
-          a[j] = a[j + 1];
-          a[j + 1] = t
-        end;
-        j = j + 1
-      end;
-      i = i + 1
-    end
-  end
+  -- sort_int 由 std/sort.lm 提供（见文件头说明），此处不再重复实现。
 
   export function sum_float(a: float[]): float
     local s = 0.0;

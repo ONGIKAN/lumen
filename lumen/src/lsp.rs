@@ -16,6 +16,7 @@
 //! 没有 serde：这里只需要"读一个对象、取几个键、发一个对象"，手写 JSON 更省事，
 //! 也让整个编译器继续保持零序列化依赖。
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
@@ -357,63 +358,118 @@ fn imports_of(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// 从一份 `lumen.toml` 解析 `[deps]` 依赖根目录列表。
+/// 依赖根解析缓存：按「最近的 `lumen.toml` 所在目录（canonical）」缓存传递展开后的根列表。
 ///
-/// 口径与 `toml::Manifest::resolved_deps` 对齐：相对路径按 toml 所在目录拼接，
-/// 绝对路径原样保留；依赖目录不存在 / 不是目录则跳过。LSP 侧不把缺目录当错误抛给
-/// 客户端，解析失败一律降级为空列表，不 panic、不猜路径。
-fn dep_roots_from_toml(toml: &std::path::Path) -> Vec<PathBuf> {
-    let m = match crate::toml::load(toml.to_str().unwrap_or_default()) {
-        Ok(m) => m,
-        Err(_) => return Vec::new(),
-    };
-    let base = toml
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let mut out = Vec::new();
-    for (_, raw) in &m.deps {
-        let p = if std::path::Path::new(raw).is_absolute() {
-            PathBuf::from(raw)
-        } else {
-            base.join(raw)
+/// 口径与编译侧 `toml::Manifest::resolved_deps_transitive` 对齐：本工程直接依赖在前
+/// （按声明顺序），间接依赖按 BFS 层序追加；按 canonical 绝对路径去重，先到先得。
+/// 编译侧遇到成环 / 缺目录会报错；LSP 侧不把缺目录 / 成环抛给客户端——解析失败降级为
+/// 单级直接依赖，再失败则空列表，全程不 panic、不猜路径。
+///
+/// 缓存键是 toml 所在目录，避免每个 LSP 请求都重读整棵 toml 依赖图；同一份 toml 在会话
+/// 内只展开一次。内部用 `RefCell` 做可共享的可变异，`roots_for` 拿 `&self` 即可。
+struct DepRootCache {
+    roots: RefCell<HashMap<PathBuf, Vec<PathBuf>>>,
+}
+
+impl DepRootCache {
+    fn new() -> Self {
+        Self {
+            roots: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// 从 `dir`（发起 import 的文件所在目录）向上逐级找最近的 `lumen.toml`，
+    /// 返回其传递展开后的依赖根（canonical 绝对路径，已去重）。找不到 toml / toml 损坏
+    /// / 无 `[deps]` → 空列表；不 panic。
+    fn roots_for(&self, dir: &std::path::Path) -> Vec<PathBuf> {
+        let start = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let mut cur: Option<&std::path::Path> = Some(&start);
+        let toml_path = loop {
+            let Some(d) = cur else { return Vec::new() };
+            let toml = d.join("lumen.toml");
+            if toml.is_file() {
+                break toml;
+            }
+            cur = d.parent();
         };
-        if p.is_dir() {
-            // 规范化为绝对路径，便于缓存键与跨文件 uri 去重；规范化失败则跳过。
-            if let Ok(abs) = std::fs::canonicalize(&p) {
+        let key = match toml_path.parent() {
+            Some(p) => std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()),
+            None => start.clone(),
+        };
+        if let Some(v) = self.roots.borrow().get(&key) {
+            return v.clone();
+        }
+        let roots = Self::resolve_transitive(&toml_path);
+        self.roots.borrow_mut().insert(key, roots.clone());
+        roots
+    }
+
+    /// 传递展开一份 toml 的 `[deps]`：优先复用编译侧同口径的 `resolved_deps_transitive`；
+    /// 解析失败（成环、缺目录、toml 损坏）降级为本工程直接依赖（缺目录跳过，不抛给客户端）。
+    fn resolve_transitive(toml_path: &std::path::Path) -> Vec<PathBuf> {
+        let manifest = match crate::toml::load(toml_path.to_str().unwrap_or_default()) {
+            Ok(m) => m,
+            Err(_) => return Vec::new(),
+        };
+        let resolved = match manifest.resolved_deps_transitive() {
+            Ok(deps) => deps,
+            Err(_) => return Self::direct_roots(&manifest),
+        };
+        let mut out: Vec<PathBuf> = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        for (_, p) in resolved {
+            let abs = match std::fs::canonicalize(&p) {
+                Ok(a) => a,
+                Err(_) => continue,
+            };
+            if seen.insert(abs.clone()) {
                 out.push(abs);
             }
         }
+        out
     }
-    out
-}
 
-/// 从 `dir`（发起 import 的文件所在目录）向上逐级找最近的 `lumen.toml`，
-/// 返回其 `[deps]` 依赖根目录。找不到 toml / toml 损坏 / 无 `[deps]` → 空列表；不 panic。
-fn dep_roots_for(dir: &std::path::Path) -> Vec<PathBuf> {
-    let start = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let mut cur: Option<&std::path::Path> = Some(&start);
-    while let Some(d) = cur {
-        let toml = d.join("lumen.toml");
-        if toml.is_file() {
-            return dep_roots_from_toml(&toml);
+    /// 单级直接依赖（旧 LSP 口径）：依赖目录不存在 / 不是目录则跳过；规范化为绝对路径去重。
+    fn direct_roots(manifest: &crate::toml::Manifest) -> Vec<PathBuf> {
+        let base = std::path::Path::new(&manifest.path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        let mut out: Vec<PathBuf> = Vec::new();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        for (_, raw) in &manifest.deps {
+            let p = if std::path::Path::new(raw).is_absolute() {
+                PathBuf::from(raw)
+            } else {
+                base.join(raw)
+            };
+            if !p.is_dir() {
+                continue;
+            }
+            let Ok(abs) = std::fs::canonicalize(&p) else { continue };
+            if seen.insert(abs.clone()) {
+                out.push(abs);
+            }
         }
-        cur = d.parent();
+        out
     }
-    Vec::new()
 }
 
 /// 解析一条 import 的候选绝对路径。
 ///
 /// 优先级（与 `loader::resolve_import` 对齐，顺序稳定可复现）：
-/// ① 当前文件所在目录；② 最近 `lumen.toml` 的 `[deps]` 各依赖根目录（按声明顺序）。
+/// ① 当前文件所在目录；② 最近 `lumen.toml` 传递展开后的各依赖根目录（先到先得）。
 /// 全都不存在 → None，调用方按"没有跨文件结果"处理，不猜路径、不 panic。
-fn resolve_import_candidate(dir: &std::path::Path, rel: &str) -> Option<PathBuf> {
+fn resolve_import_candidate(
+    dep_cache: &DepRootCache,
+    dir: &std::path::Path,
+    rel: &str,
+) -> Option<PathBuf> {
     let here = dir.join(rel);
     if here.exists() {
         return Some(here);
     }
-    for root in dep_roots_for(dir) {
+    for root in dep_cache.roots_for(dir) {
         let cand = root.join(rel);
         if cand.exists() {
             return Some(cand);
@@ -426,12 +482,13 @@ fn resolve_import_candidate(dir: &std::path::Path, rel: &str) -> Option<PathBuf>
 /// 读不到（文件不存在 / 非 file:// URI）返回 None，调用方按"没有跨文件结果"处理。
 fn load_imported(
     cache: &mut HashMap<String, String>,
+    dep_cache: &DepRootCache,
     current_uri: &str,
     rel: &str,
 ) -> Option<(String, String)> {
     let cur_path = uri_to_path(current_uri)?;
     let dir = cur_path.parent()?;
-    let candidate = resolve_import_candidate(dir, rel)?;
+    let candidate = resolve_import_candidate(dep_cache, dir, rel)?;
     let abs = std::fs::canonicalize(candidate).ok()?;
     let uri = format!("file://{}", abs.display());
     if let Some(t) = cache.get(&uri) {
@@ -486,15 +543,22 @@ struct Workspace<'a> {
     current: FileCtx,
     files: HashMap<String, FileCtx>,
     cache: &'a mut HashMap<String, String>,
+    dep_cache: &'a DepRootCache,
 }
 
 impl<'a> Workspace<'a> {
-    fn new(current_uri: &str, text: &str, cache: &'a mut HashMap<String, String>) -> Self {
+    fn new(
+        current_uri: &str,
+        text: &str,
+        cache: &'a mut HashMap<String, String>,
+        dep_cache: &'a DepRootCache,
+    ) -> Self {
         Self {
             current_uri: current_uri.to_string(),
             current: FileCtx::parse(text),
             files: HashMap::new(),
             cache,
+            dep_cache,
         }
     }
 
@@ -503,7 +567,7 @@ impl<'a> Workspace<'a> {
     fn load_rel(&mut self, from_uri: &str, rel: &str) -> Option<String> {
         let cur = uri_to_path(from_uri)?;
         let dir = cur.parent()?;
-        let candidate = resolve_import_candidate(dir, rel)?;
+        let candidate = resolve_import_candidate(self.dep_cache, dir, rel)?;
         let abs = std::fs::canonicalize(candidate).ok()?;
         let uri = format!("file://{}", abs.display());
         if !self.files.contains_key(&uri) {
@@ -524,7 +588,7 @@ impl<'a> Workspace<'a> {
     fn resolve_uri(&self, from_uri: &str, rel: &str) -> Option<String> {
         let cur = uri_to_path(from_uri)?;
         let dir = cur.parent()?;
-        let candidate = resolve_import_candidate(dir, rel)?;
+        let candidate = resolve_import_candidate(self.dep_cache, dir, rel)?;
         let abs = std::fs::canonicalize(candidate).ok()?;
         Some(format!("file://{}", abs.display()))
     }
@@ -687,6 +751,7 @@ fn completion_items(current: &Index, imported: &[Index], cursor_line: u32) -> J 
 fn definition(
     imported: &mut HashMap<String, String>,
     docs: &HashMap<String, String>,
+    dep_cache: &DepRootCache,
     uri: &str,
     line: u32,
     character: u32,
@@ -729,7 +794,7 @@ fn definition(
     }
     // 3) import 进来的模块
     for imp in imports_of(text) {
-        if let Some((imp_uri, imp_text)) = load_imported(imported, uri, &imp) {
+        if let Some((imp_uri, imp_text)) = load_imported(imported, dep_cache, uri, &imp) {
             let idx2 = lsp_index::build(&imp_text);
             if let Some(d) = idx2
                 .defs
@@ -741,6 +806,126 @@ fn definition(
         }
     }
     J::Null
+}
+
+// ---------------- 引用 textDocument/references ----------------
+
+/// `textDocument/references`：返回工程内命中的所有引用位置（Location 数组）。
+///
+/// 覆盖：当前文档内的调用 / 定义；经 import（含传递 import、跨依赖根）可达的文件内同名
+/// 函数 / 类型。局部变量 / 形参只收当前作用域行区间内的出现（与 rename 同口径）；
+/// 其他文件不可能引用到局部符号。
+///
+/// 容错约定：光标处拿不到标识符、或符号在当前文档与全部可达文件里都查不到定义 →
+/// 返回空数组 `[]`，不 panic、不中断会话。
+fn references(
+    imported: &mut HashMap<String, String>,
+    docs: &HashMap<String, String>,
+    dep_cache: &DepRootCache,
+    uri: &str,
+    line: u32,
+    character: u32,
+) -> J {
+    let empty = J::Arr(vec![]);
+    let text = match docs.get(uri) {
+        Some(t) => t,
+        None => return empty,
+    };
+    let map = LineMap::new(text);
+    let off = match map.offset_at(line, character) {
+        Some(o) => o,
+        None => return empty,
+    };
+    let (ident, _, _) = match lsp_index::ident_at(text, off) {
+        Some(x) => x,
+        None => return empty,
+    };
+
+    let idx = lsp_index::build(text);
+    let scope = lsp_index::scope_at(&idx, line);
+    let is_local = scope
+        .map(|s| {
+            s.params.iter().any(|p| p == &ident) || s.locals.iter().any(|l| l == &ident)
+        })
+        .unwrap_or(false);
+
+    // 跨文件可达集合：当前文档 + 传递 import（环保护在 Workspace 内按 canonical uri 去重）。
+    let mut ws = Workspace::new(uri, text, imported, dep_cache);
+    ws.ensure_transitive();
+
+    let mut files: Vec<(String, String)> = vec![(uri.to_string(), text.to_string())];
+    for furi in ws.files.keys() {
+        if let Some(t) = imported.get(furi) {
+            files.push((furi.clone(), t.clone()));
+        }
+    }
+
+    // 符号必须在某处有定义：当前文档局部 / 形参、当前文档函数 / 类型，或某个可达文件里的
+    // 函数 / 类型。三处都查不到 → 空数组（不把同名的无关标识符当引用返回）。
+    let mut known = is_local
+        || idx.defs.iter().any(|d| {
+            d.name == ident && (d.kind == DefKind::Func || d.kind == DefKind::Type)
+        });
+    if !known {
+        for (_furi, ftext) in &files {
+            let fidx = lsp_index::build(ftext);
+            if fidx.defs.iter().any(|d| {
+                d.name == ident && (d.kind == DefKind::Func || d.kind == DefKind::Type)
+            }) {
+                known = true;
+                break;
+            }
+        }
+    }
+    if !known {
+        return empty;
+    }
+
+    let mut locs: Vec<J> = Vec::new();
+    let mut seen: HashSet<(String, usize)> = HashSet::new();
+    for (furi, ftext) in &files {
+        let fmap = LineMap::new(ftext);
+        for o in occurrences(ftext, &ident) {
+            if is_local {
+                // 局部符号只收当前文件作用域内；其他文件不可能引用到。
+                if furi != uri {
+                    continue;
+                }
+                let Some(sc) = scope else { continue };
+                if o.line < sc.start_line || o.line > sc.end_line {
+                    continue;
+                }
+            }
+            if !seen.insert((furi.clone(), o.start)) {
+                continue;
+            }
+            let (sl, sc_col) = fmap.lsp_pos(o.start);
+            let (el, ec) = fmap.lsp_pos(o.end);
+            locs.push(J::Obj(vec![
+                ("uri".into(), J::Str(furi.clone())),
+                (
+                    "range".into(),
+                    J::Obj(vec![
+                        (
+                            "start".into(),
+                            J::Obj(vec![
+                                ("line".into(), J::Num(sl as f64)),
+                                ("character".into(), J::Num(sc_col as f64)),
+                            ]),
+                        ),
+                        (
+                            "end".into(),
+                            J::Obj(vec![
+                                ("line".into(), J::Num(el as f64)),
+                                ("character".into(), J::Num(ec as f64)),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ]));
+        }
+    }
+    J::Arr(locs)
 }
 
 // ---------------- 悬浮 textDocument/hover ----------------
@@ -1286,6 +1471,7 @@ fn field_access_content(
 fn hover(
     imported: &mut HashMap<String, String>,
     docs: &HashMap<String, String>,
+    dep_cache: &DepRootCache,
     uri: &str,
     line: u32,
     character: u32,
@@ -1304,7 +1490,7 @@ fn hover(
         None => return J::Null,
     };
 
-    let mut ws = Workspace::new(uri, text, imported);
+    let mut ws = Workspace::new(uri, text, imported, dep_cache);
     // 预加载全部传递 import（环保护在 ensure_transitive / find_* 内按 canonical uri 去重）
     ws.ensure_transitive();
 
@@ -1501,6 +1687,7 @@ type RErr = (i64, String);
 fn rename(
     imported: &mut HashMap<String, String>,
     docs: &HashMap<String, String>,
+    dep_cache: &DepRootCache,
     uri: &str,
     line: u32,
     character: u32,
@@ -1571,7 +1758,7 @@ fn rename(
                 // 可能是 import 进来的模块函数 / 类型：只认导出（export function / 顶层 export）
                 let mut cross = false;
                 for imp in imports_of(text) {
-                    if let Some((imp_uri, imp_text)) = load_imported(imported, uri, &imp) {
+                    if let Some((imp_uri, imp_text)) = load_imported(imported, dep_cache, uri, &imp) {
                         let idx2 = lsp_index::build(&imp_text);
                         let hit = idx2.defs.iter().any(|d| {
                             d.name == ident
@@ -1739,6 +1926,8 @@ pub fn serve() -> i32 {
     let mut docs: HashMap<String, String> = HashMap::new();
     // import 进来的模块文本缓存：uri → 全文
     let mut imported_cache: HashMap<String, String> = HashMap::new();
+    // 依赖根传递展开缓存：toml 目录 → 去重后的根列表（会话内复用）
+    let dep_cache = DepRootCache::new();
     loop {
         // 读头部直到空行
         let mut len: usize = 0;
@@ -1784,6 +1973,7 @@ pub fn serve() -> i32 {
                             ("completionProvider".into(), J::Obj(vec![])),
                             ("definitionProvider".into(), J::Bool(true)),
                             ("hoverProvider".into(), J::Bool(true)),
+                            ("referencesProvider".into(), J::Bool(true)),
                             ("renameProvider".into(), J::Bool(true)),
                             ("documentRangeFormattingProvider".into(), J::Bool(true)),
                             (
@@ -1913,7 +2103,7 @@ pub fn serve() -> i32 {
                 let idx = lsp_index::build(&text);
                 let mut imported: Vec<Index> = Vec::new();
                 for imp in imports_of(&text) {
-                    if let Some((_, t)) = load_imported(&mut imported_cache, &uri, &imp) {
+                    if let Some((_, t)) = load_imported(&mut imported_cache, &dep_cache, &uri, &imp) {
                         imported.push(lsp_index::build(&t));
                     }
                 }
@@ -1935,7 +2125,7 @@ pub fn serve() -> i32 {
                     .and_then(|p| p.get("character"))
                     .and_then(|p| p.as_i64())
                     .unwrap_or(0) as u32;
-                respond(&mut out, &id, definition(&mut imported_cache, &docs, &uri, line, character));
+                respond(&mut out, &id, definition(&mut imported_cache, &docs, &dep_cache, &uri, line, character));
             }
             "textDocument/hover" => {
                 let doc = params.get("textDocument");
@@ -1953,7 +2143,7 @@ pub fn serve() -> i32 {
                     .and_then(|p| p.get("character"))
                     .and_then(|p| p.as_i64())
                     .unwrap_or(0) as u32;
-                respond(&mut out, &id, hover(&mut imported_cache, &docs, &uri, line, character));
+                respond(&mut out, &id, hover(&mut imported_cache, &docs, &dep_cache, &uri, line, character));
             }
             "textDocument/rename" => {
                 let doc = params.get("textDocument");
@@ -1976,10 +2166,32 @@ pub fn serve() -> i32 {
                     .and_then(|n| n.as_str())
                     .unwrap_or("")
                     .to_string();
-                match rename(&mut imported_cache, &docs, &uri, line, character, &new_name) {
+                match rename(&mut imported_cache, &docs, &dep_cache, &uri, line, character, &new_name) {
                     Ok(edits) => respond(&mut out, &id, edits),
                     Err((code, msg)) => respond_err(&mut out, &id, code, &msg),
                 }
+            }
+            "textDocument/references" => {
+                let doc = params.get("textDocument");
+                let uri = doc
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let pos = params.get("position");
+                let line = pos
+                    .and_then(|p| p.get("line"))
+                    .and_then(|p| p.as_i64())
+                    .unwrap_or(0) as u32;
+                let character = pos
+                    .and_then(|p| p.get("character"))
+                    .and_then(|p| p.as_i64())
+                    .unwrap_or(0) as u32;
+                respond(
+                    &mut out,
+                    &id,
+                    references(&mut imported_cache, &docs, &dep_cache, &uri, line, character),
+                );
             }
             "textDocument/rangeFormatting" => {
                 let doc = params.get("textDocument");
@@ -2040,6 +2252,18 @@ mod import_deps_tests {
         std::fs::write(path, content).unwrap();
     }
 
+    /// 单测适配：每次调用自带一份依赖根缓存（单测之间不共享状态）。
+    fn resolve(dir: &std::path::Path, rel: &str) -> Option<PathBuf> {
+        let cache = DepRootCache::new();
+        resolve_import_candidate(&cache, dir, rel)
+    }
+
+    /// 单测适配：解析一份 toml 展开后的依赖根列表。
+    fn roots(dir: &std::path::Path) -> Vec<PathBuf> {
+        let cache = DepRootCache::new();
+        cache.roots_for(dir)
+    }
+
     /// ① 同目录优先：同目录与依赖根都有 `util.lm` 时，必须落到同目录那个。
     #[test]
     fn same_dir_shadows_dep_root() {
@@ -2053,7 +2277,7 @@ mod import_deps_tests {
         write(&proj.join("util.lm"), "function localOnly(): void\nend\n");
         write(&shared.join("util.lm"), "function sharedOnly(): void\nend\n");
 
-        let got = resolve_import_candidate(&proj, "util.lm").expect("同目录应命中");
+        let got = resolve(&proj, "util.lm").expect("同目录应命中");
         assert_eq!(got, proj.join("util.lm"));
     }
 
@@ -2069,7 +2293,7 @@ mod import_deps_tests {
         write(&proj.join("main.lm"), "import \"util.lm\"\n");
         write(&shared.join("util.lm"), "function depOnly(): void\nend\n");
 
-        let got = resolve_import_candidate(&proj, "util.lm").expect("依赖根应命中");
+        let got = resolve(&proj, "util.lm").expect("依赖根应命中");
         assert_eq!(got, shared.join("util.lm"));
     }
 
@@ -2085,7 +2309,7 @@ mod import_deps_tests {
         write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
         write(&shared.join("src/util.lm"), "function f(): void\nend\n");
 
-        let got = resolve_import_candidate(&proj, "src/util.lm").expect(".. 拼接后应命中");
+        let got = resolve(&proj, "src/util.lm").expect(".. 拼接后应命中");
         assert_eq!(got, shared.join("src/util.lm"));
     }
 
@@ -2105,7 +2329,7 @@ mod import_deps_tests {
         write(&proj.join("main.lm"), "import \"util.lm\"\n");
         write(&shared.join("util.lm"), "function f(): void\nend\n");
 
-        let got = resolve_import_candidate(&proj, "util.lm").expect("绝对依赖根应命中");
+        let got = resolve(&proj, "util.lm").expect("绝对依赖根应命中");
         assert_eq!(got, abs_shared.join("util.lm"));
     }
 
@@ -2125,11 +2349,11 @@ mod import_deps_tests {
         write(&proj.join("main.lm"), "import \"util.lm\"\n");
         write(&shared.join("util.lm"), "function f(): void\nend\n");
 
-        let roots = dep_roots_for(&proj);
+        let roots = roots(&proj);
         let shared_canon = std::fs::canonicalize(&shared).unwrap();
         assert_eq!(roots, vec![shared_canon.clone()]);
 
-        let got = resolve_import_candidate(&proj, "util.lm").expect("存在的依赖根应命中");
+        let got = resolve(&proj, "util.lm").expect("存在的依赖根应命中");
         assert_eq!(got, shared_canon.join("util.lm"));
     }
 
@@ -2144,12 +2368,12 @@ mod import_deps_tests {
         write(&proj.join("main.lm"), "import \"util.lm\"\n");
         write(&proj.join("util.lm"), "function f(): void\nend\n");
 
-        assert!(dep_roots_for(&proj.join("main.lm")).is_empty());
+        assert!(roots(&proj.join("main.lm")).is_empty());
         // 同目录文件不受损坏 toml 影响
-        let got = resolve_import_candidate(&proj, "util.lm").expect("同目录应命中");
+        let got = resolve(&proj, "util.lm").expect("同目录应命中");
         assert_eq!(got, proj.join("util.lm"));
         // 同目录与依赖根都没有 → None
-        assert!(resolve_import_candidate(&proj, "ghost.lm").is_none());
+        assert!(resolve(&proj, "ghost.lm").is_none());
     }
 
     /// ⑦ 向上查找：文件在嵌套子目录，toml 在上一级，能被找到。
@@ -2165,7 +2389,7 @@ mod import_deps_tests {
         write(&src.join("main.lm"), "import \"util.lm\"\n");
         write(&shared.join("util.lm"), "function f(): void\nend\n");
 
-        let got = resolve_import_candidate(&src, "util.lm").expect("向上找 toml 后应命中");
+        let got = resolve(&src, "util.lm").expect("向上找 toml 后应命中");
         assert_eq!(got, shared.join("util.lm"));
     }
 
@@ -2177,6 +2401,6 @@ mod import_deps_tests {
         std::fs::create_dir_all(&proj).unwrap();
         write(&proj.join("lumen.toml"), "[deps]\nlib = \"../shared\"\n");
         write(&proj.join("main.lm"), "import \"ghost.lm\"\n");
-        assert!(resolve_import_candidate(&proj, "ghost.lm").is_none());
+        assert!(resolve(&proj, "ghost.lm").is_none());
     }
 }

@@ -2,7 +2,7 @@
 
 > 版本基线：编译器 v0.5.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
-> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）。
+> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）；第四批：`sort` / `test`（见 §2.9–2.10）。
 
 ## 1. 引入方式
 
@@ -184,6 +184,88 @@ type IntSet = struct elems: int[] end
 | `wall_ms_since(t0: int): int` | 距 `t0` 的墙钟毫秒数 `time_ms() - t0` | 当前读数早于 `t0`（回拨）时返回 `0`，不产生负值 |
 | `wall_elapsed_str(t0: int): string` | 距 `t0` 的墙钟耗时，格式与 `elapsed_str` 一致：`S.MMMs` | 全程整数运算补零，不依赖浮点格式化；回拨情形按 `wall_ms_since` 钳 0 |
 
+### 2.9 `std/sort.lm`（module `sort`）
+
+> 没有泛型，按元素类型分函数：int / float / string 各一套，不存在通用 `T[]` 版本。
+> 算法为原地堆排序（heap sort），升序，最坏 O(n log n)，不分配临时数组；空数组 / 单元素原样返回。
+> 字符串比较按字节序（与 `strcmp` / `memcmp` 一致，无符号字节比较），不做 UTF-8 字符边界检测。
+
+| 签名 | 行为 | 复杂度 / 非法参数 |
+|---|---|---|
+| `sort_int(a: int[]): void` | 原地升序排序（整数） | O(n log n)；空数组 / 单元素原样返回 |
+| `sort_float(a: float[]): void` | 原地升序排序（浮点） | O(n log n)；空数组 / 单元素原样返回 |
+| `sort_str(a: string[]): void` | 原地升序排序（字符串，字节序） | O(n log n)；空数组 / 单元素原样返回 |
+| `bsearch_int(a: int[], x: int): int` | 二分查找；命中返回下标，未命中返回 `-1` | O(log n)；要求 `a` 已升序；空数组返回 `-1`，不写错误槽 |
+| `is_sorted_int(a: int[]): bool` | 自检：数组是否非降序（含相等） | O(n)；空数组 / 单元素返回 `true` |
+| `is_sorted_float(a: float[]): bool` | 自检：浮点数组是否非降序 | O(n)；空数组 / 单元素返回 `true` |
+| `is_sorted_str(a: string[]): bool` | 自检：字符串数组是否非降序（字节序） | O(n)；空数组 / 单元素返回 `true` |
+
+示例（解释档与编译档输出一致）：
+
+```lumen
+import "../std/sort.lm"
+
+function main(): int
+  local a: int[] = [5, 3, 9, 1, 7, 2, 8];
+  sort_int(a);
+  for v in a do
+    print(v)
+  end;
+  print(bsearch_int(a, 7));
+  return 0
+end
+```
+
+输出：
+
+```
+1
+2
+3
+5
+7
+8
+9
+4
+```
+
+### 2.10 `std/test.lm`（module `test`）
+
+> 断言失败只打印差异并累加失败计数，**默认不中断进程**；只有显式调用 `test_exit()` 才按失败数退出。
+>
+> **计数载体（已知限制）**：本语言没有模块级可变变量，也没有全局表，因此计数通过进程环境变量保存
+> （固定键 `LUMEN_TEST_PASS` / `LUMEN_TEST_FAIL`）。环境变量在进程内持久、进程退出即清空；测试代码
+> 不要自行读写这两个键。同一进程内跑多个独立用例前，应清掉这两个键，避免串计数。
+
+| 签名 | 行为 | 非法参数 / 限制 |
+|---|---|---|
+| `assert_true(cond: bool, msg: string): void` | 条件断言；为真计通过，为假打印 `msg` 并计失败 | 不中断进程 |
+| `assert_eq_int(got: int, want: int, msg: string): void` | 整数相等断言；失败打印「期望」与「实际」并计失败 | 不中断进程 |
+| `assert_eq_str(got: string, want: string, msg: string): void` | 字符串相等断言；失败打印「期望」与「实际」并计失败 | 不中断进程；比较为字节序 |
+| `test_failures(): int` | 返回已累计失败用例数；不打印 | 计数来自上述环境变量 |
+| `test_summary(): int` | 打印汇总行 `PASS n / FAIL m`，返回失败数 | 不中断进程 |
+| `test_exit(): void` | 按当前失败数退出进程：0 失败退出 0，否则退出失败数 | 放在 `main` 末尾调用；调用后进程不再继续 |
+
+示例（解释档与编译档输出一致）：
+
+```lumen
+import "../std/test.lm"
+
+function main(): int
+  assert_true(1 < 2, "one less than two");
+  assert_eq_int(42, 42, "same int");
+  assert_eq_int(1, 2, "int mismatch");
+  return test_summary()
+end
+```
+
+输出：
+
+```
+FAIL: int mismatch | 期望: 2 | 实际: 1
+PASS 2 / FAIL 1
+```
+
 ## 3. 错误约定
 
 1. 标准库没有异常，也没有 `Result` 类型；可恢复错误统一写入全局字符串错误槽：
@@ -253,7 +335,7 @@ type IntSet = struct elems: int[] end
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
   - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

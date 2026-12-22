@@ -375,6 +375,25 @@ section{scroll-margin-top:72px}
 }
 .mockwin .mw-status .ok{color:var(--red-deep);font-weight:600}
 
+/* ---------- v0.13.0 运行时错误定位 mockup（白底细边，等宽字体） ---------- */
+.errterm{
+  background:var(--paper);border:1px solid var(--line-2);border-radius:14px;
+  overflow:hidden;box-shadow:0 30px 60px -40px rgba(23,18,15,.55);
+  max-width:560px;margin:0 auto;width:100%;
+}
+.errterm .et-bar{
+  display:flex;align-items:center;gap:9px;padding:10px 14px;
+  background:var(--paper-2);border-bottom:1px solid var(--line);
+}
+.errterm .et-mark{width:10px;height:10px;border-radius:3px;background:var(--red);flex:none}
+.errterm .et-title{font-family:var(--mono);font-size:12.5px;color:var(--ink-2)}
+.errterm .et-body{padding:18px 18px 20px;display:flex;flex-direction:column;gap:14px}
+.et-row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:baseline}
+.et-row .et-tag{font-family:var(--mono);font-size:11.5px;color:var(--mute)}
+.et-row .et-msg{font-family:var(--mono);font-size:13px;line-height:1.7;color:var(--ink);word-break:break-word}
+.et-row.before .et-msg{color:var(--ink-2)}
+.et-row .et-msg .loc{color:var(--red-deep);font-weight:700}
+
 /* ---------- 性能 ---------- */
 .perf-top{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;justify-content:space-between;margin-bottom:18px}
 .seg{display:inline-flex;border:1px solid var(--line-2);border-radius:9px;overflow:hidden;background:var(--paper)}
@@ -609,11 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.12.0</span>
+      <span class="nav-ver">v0.13.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
+      <a href="#v0130">v0.13.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -635,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.12.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.13.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1233,6 +1253,90 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.13.0 新增 ===== -->
+<section class="sec release" id="v0130">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.13.0</span>
+      <h2>错误能定位，基准不再骗人</h2>
+      <p>这一轮先收口两处"说了不算"的地方：运行时失败带上文件与行号；被负载档抬高的基准数字，用同会话 A/B 重新核过一遍。标准库补上排序与测试两块。</p>
+    </div>
+
+    <!-- 1. 运行时错误定位 -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>运行时错误带 [文件:行]</h3>
+        <p>编译档与解释档的运行时失败统一在原文案后追加 <code>[文件:行]</code>，定位不再靠猜。</p>
+        <ul>
+          <li>越界、除零等运行时失败都带位置信息</li>
+          <li>错误原文案一字未改，只在末尾追加定位</li>
+        </ul>
+      </div>
+      <div class="errterm" role="img" aria-label="运行时错误对比：改前只有错误文案，改后追加 main.lm 第 12 行定位">
+        <div class="et-bar"><span class="et-mark"></span><span class="et-title">~/lumen · runtime error</span></div>
+        <div class="et-body">
+          <div class="et-row before">
+            <span class="et-tag">改前</span>
+            <span class="et-msg">lumen runtime error: 数组越界：下标 5，长度 3</span>
+          </div>
+          <div class="et-row">
+            <span class="et-tag">改后</span>
+            <span class="et-msg">lumen runtime error: 数组越界：下标 5，长度 3  <span class="loc">[main.lm:12]</span></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. 基准不再骗人 -->
+    <div class="relbox" style="margin-top:44px">
+      <h4>基准：护栏报慢 299%，A/B 证明零回归</h4>
+      <p class="hint">v0.12.0 收工时护栏报 <code>arr</code> 慢 299%、<code>struct</code> 慢 409%。今天同会话交替 A/B（v0.6.0 与 v0.12.0 编译器，同一份内核源码，各 5 次取中位数）：九个内核零回归，<code>arr</code> 快 10%、<code>struct</code> 快 30%。</p>
+      <div class="tblwrap" style="margin-top:18px;border:0">
+        <div class="tblscroll">
+          <table>
+            <thead><tr><th>内核</th><th>基线记录（负载档）</th><th>空载实测</th><th>A/B 结论</th></tr></thead>
+            <tbody>
+              <tr><td>arr</td><td>37.851 ms</td><td>6.818 ms</td><td>快 10%</td></tr>
+              <tr><td>struct</td><td>35.043 ms</td><td>4.288 ms</td><td>快 30%</td></tr>
+              <tr><td>九内核合计</td><td>—</td><td>—</td><td>零回归</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="tbl-note" style="margin-top:14px;border-top:0">根因：基线记在了 7 个 agent 同时编译的负载档；<code>arr</code> / <code>struct</code> 是访存带宽敏感内核，连代码零改动的 <code>matmul</code> 都从 5.354 ms 变成 7.301 ms。基线口径已按空载复跑修正。</p>
+    </div>
+
+    <!-- 3. 标准库补短板 -->
+    <div class="pgrid" style="margin-top:44px">
+      <div class="pcard">
+        <span class="tag">std/sort.lm</span>
+        <h4>排序与二分查找</h4>
+        <p><code>sort_int</code> · <code>sort_float</code> · <code>sort_str</code> · <code>bsearch_int</code>。按元素类型分函数，沿用标准库"无泛型"的既有口径。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">std/test.lm</span>
+        <h4>断言与测试汇总</h4>
+        <p><code>assert_true</code> · <code>assert_eq_int</code> · <code>assert_eq_str</code> · <code>test_summary</code> · <code>test_exit</code>。断言失败写错误槽并在汇总里计数，结束统一退出。</p>
+      </div>
+    </div>
+    <div class="code">
+      <div class="code-h"><span class="path">sort_test.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+      <pre><span class="k">import</span> <span class="s">"sort.lm"</span>
+<span class="k">import</span> <span class="s">"test.lm"</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> xs: <span class="k">int</span>[] = [<span class="n">3</span>, <span class="n">1</span>, <span class="n">4</span>, <span class="n">1</span>, <span class="n">5</span>, <span class="n">9</span>, <span class="n">2</span>, <span class="n">6</span>];
+  <span class="f">sort_int</span>(xs);
+  <span class="f">assert_eq_int</span>(xs[<span class="n">0</span>], <span class="n">1</span>, <span class="s">"排序后首元素"</span>);
+  <span class="f">assert_eq_int</span>(<span class="f">bsearch_int</span>(xs, <span class="n">5</span>), <span class="n">5</span>, <span class="s">"二分查找 5"</span>);
+  <span class="f">test_summary</span>();
+  <span class="f">test_exit</span>();
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 性能 ===== -->
 <section class="sec" id="perf">
   <div class="wrap">
@@ -1517,7 +1621,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.12.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.13.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -1827,6 +1931,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
+  {id:"v0130", href:"#v0130"},
   {id:"perf",  href:"#perf"},
   {id:"scale", href:"#scale"},
   {id:"start", href:"#start"},

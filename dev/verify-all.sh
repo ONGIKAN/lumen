@@ -52,6 +52,16 @@ fi
 # 第六项：性能护栏（dev/ORG.md 验收线第六步）。
 # 默认执行；SKIP_GUARD=1 时显式跳过并在输出里写明「护栏被跳过」，不许静默略过。
 # 注意：跳过时不算通过，只表示本轮未做护栏检查；总判定里 guard 失败仍会拉红。
+# 护栏前先打印当前机器状态（loadavg + 带宽探针读数）：提示性，不阻断判定；
+# 状态可比性判定由 bench/guard.sh 内部完成（见 bench/BENCH.md「机器状态指纹」一节）。
+STATE_DIR="$(mktemp -d /tmp/lumen-state.XXXXXX)"
+echo; echo "=== 机器状态（护栏前提示，不阻断判定） ==="
+if "$ROOT/scripts/state-fingerprint.sh" "$STATE_DIR"; then
+  :
+else
+  echo "[warn] 探针采集失败（不阻断护栏判定）"
+fi
+rm -rf "$STATE_DIR"
 if [ "${SKIP_GUARD:-0}" = "1" ]; then
   echo; echo "=== guard ==="
   echo "[SKIP] 护栏被跳过（SKIP_GUARD=1）：未执行 ./bench/guard.sh，本轮无护栏结论"

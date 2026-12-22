@@ -10,16 +10,18 @@
 use std::alloc::{alloc, dealloc, Layout};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// env 缓冲区生命周期统计（S3c2）。
+/// env 缓冲区生命周期统计（S3c2 / S24）。
 ///
-/// 口径：`alloc` = env 创建次数，`free` = 证明可释放后归还的次数，`bytes` = 累计
-/// 分配的 env 字节数。进程正常退出时（`lumen run` 主流程返回后）由
-/// `env_stats_report()` 向 stderr 打印一行 `env: alloc=N free=M bytes=A`。
+/// 口径：`alloc` = env 创建次数，`free` = 证明可释放后归还的次数，`live` = 当前
+/// 仍存活的 env 数（alloc - free 的实时游标），`bytes` = 累计分配的 env 字节数。
+/// 进程正常退出时（`lumen run` 主流程返回后）由 `env_stats_report()` 向 stderr 打印
+/// 一行 `env: alloc=N free=M live=L bytes=A`。
 ///
 /// 性能纪律：开关只在 env 创建 / 释放这两个点读取一次；关闭时不进入主要表达式
 /// 求值热路径，也不新增任何运行期指令。
 static ENV_ALLOC: AtomicU64 = AtomicU64::new(0);
 static ENV_FREE: AtomicU64 = AtomicU64::new(0);
+static ENV_LIVE: AtomicU64 = AtomicU64::new(0);
 static ENV_BYTES: AtomicU64 = AtomicU64::new(0);
 
 /// env 头部：指针前 16 字节存放负载长度。分配器把负载起始地址交给闭包
@@ -42,8 +44,9 @@ pub fn env_stats_report() {
     }
     let alloc = ENV_ALLOC.load(Ordering::Relaxed);
     let free = ENV_FREE.load(Ordering::Relaxed);
+    let live = ENV_LIVE.load(Ordering::Relaxed);
     let bytes = ENV_BYTES.load(Ordering::Relaxed);
-    eprintln!("env: alloc={} free={} bytes={}", alloc, free, bytes);
+    eprintln!("env: alloc={} free={} live={} bytes={}", alloc, free, live, bytes);
 }
 
 const ENV_HDR: usize = 16;
@@ -61,12 +64,13 @@ extern "C" fn jit_env_free(payload: *mut u8) {
         dealloc(header as *mut u8, layout);
     }
     ENV_FREE.fetch_add(1, Ordering::Relaxed);
+    ENV_LIVE.fetch_sub(1, Ordering::Relaxed);
 }
 
 /// 带标量捕获闭包的 env 缓冲区：`nslots` 个 8 字节槽，按声明顺序存放捕获值
 /// （int/bool 存位模式，float 存 f64 位模式）。由合成闭包函数的隐藏首参带入。
-/// 除「闭包字面量直接作为调用被调者」的窄情形外，其余 env 在 JIT 运行期不回收
-/// （进程结束随释放）；详见 `docs/closure-env-lifetime.md`。
+/// 回收策略见 `docs/closure-env-lifetime.md`：IIFE 调用后即时归还；绑定后按名
+/// 调用且未逃出当前词法块的闭包，在块边界归还；逃逸形状仍保守不释放。
 extern "C" fn jit_env_new(nslots: i64) -> *mut u8 {
     let slots = nslots.max(1);
     let n = (slots as usize) * 8;
@@ -83,6 +87,7 @@ extern "C" fn jit_env_new(nslots: i64) -> *mut u8 {
         p.add(ENV_HDR)
     };
     ENV_ALLOC.fetch_add(1, Ordering::Relaxed);
+    ENV_LIVE.fetch_add(1, Ordering::Relaxed);
     ENV_BYTES.fetch_add(n as u64, Ordering::Relaxed);
     p
 }

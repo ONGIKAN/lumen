@@ -54,3 +54,6 @@ std/examples/.tmp/
 # 从仓库根直接跑演示应用时落下的运行期目录（consoled 的 var/consoled.log 等）
 /var/
 
+
+# 护栏运行报告（CI 作为 artifact 上传，不入库）
+/guard-report/

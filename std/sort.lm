@@ -1,0 +1,194 @@
+-- std/sort.lm —— 原地排序与二分查找（标准库 P4 批次）
+-- 边界（务必阅读）：
+-- 1. 本语言没有泛型，因此排序按元素类型分函数：int / float / string 各一套，不存在通用 T[] 版本。
+-- 2. 算法为原地堆排序（heap sort），升序，O(n log n) 最坏时间复杂度；不分配临时数组。
+-- 3. 字符串比较按字节序（与 strcmp / memcmp 一致，无符号字节比较），不做 UTF-8 字符边界处理。
+-- 4. 二分查找要求入参数组已经升序；未命中返回 -1，不写错误槽。
+
+module sort
+  -- 私有：把下标 root 起的堆向下下沉到合法位置，堆区间 [start, heap_end)。
+  function sift_down_int(a: int[], start: int, heap_end: int): void
+    local root = start;
+    while true do
+      local child = root * 2 + 1;
+      if child >= heap_end then
+        break
+      end;
+      if child + 1 < heap_end and a[child] < a[child + 1] then
+        child = child + 1
+      end;
+      if a[root] < a[child] then
+        local t = a[root];
+        a[root] = a[child];
+        a[child] = t;
+        root = child
+      else
+        break
+      end
+    end
+  end
+
+  -- 原地升序排序（整数）；空数组 / 单元素原样返回。
+  export function sort_int(a: int[]): void
+    local n = #a;
+    if n < 2 then
+      return
+    end;
+    local start = n / 2 - 1;
+    while start >= 0 do
+      sift_down_int(a, start, n);
+      start = start - 1
+    end;
+    local last = n - 1;
+    while last > 0 do
+      local t = a[0];
+      a[0] = a[last];
+      a[last] = t;
+      sift_down_int(a, 0, last);
+      last = last - 1
+    end
+  end
+
+  -- 私有：浮点版下沉。
+  function sift_down_float(a: float[], start: int, heap_end: int): void
+    local root = start;
+    while true do
+      local child = root * 2 + 1;
+      if child >= heap_end then
+        break
+      end;
+      if child + 1 < heap_end and a[child] < a[child + 1] then
+        child = child + 1
+      end;
+      if a[root] < a[child] then
+        local t = a[root];
+        a[root] = a[child];
+        a[child] = t;
+        root = child
+      else
+        break
+      end
+    end
+  end
+
+  -- 原地升序排序（浮点）；空数组 / 单元素原样返回。
+  export function sort_float(a: float[]): void
+    local n = #a;
+    if n < 2 then
+      return
+    end;
+    local start = n / 2 - 1;
+    while start >= 0 do
+      sift_down_float(a, start, n);
+      start = start - 1
+    end;
+    local last = n - 1;
+    while last > 0 do
+      local t = a[0];
+      a[0] = a[last];
+      a[last] = t;
+      sift_down_float(a, 0, last);
+      last = last - 1
+    end
+  end
+
+  -- 私有：字符串版下沉（按字节序比较）。
+  function sift_down_str(a: string[], start: int, heap_end: int): void
+    local root = start;
+    while true do
+      local child = root * 2 + 1;
+      if child >= heap_end then
+        break
+      end;
+      if child + 1 < heap_end and a[child] < a[child + 1] then
+        child = child + 1
+      end;
+      if a[root] < a[child] then
+        local t = a[root];
+        a[root] = a[child];
+        a[child] = t;
+        root = child
+      else
+        break
+      end
+    end
+  end
+
+  -- 原地升序排序（字符串，字节序）；空数组 / 单元素原样返回。
+  export function sort_str(a: string[]): void
+    local n = #a;
+    if n < 2 then
+      return
+    end;
+    local start = n / 2 - 1;
+    while start >= 0 do
+      sift_down_str(a, start, n);
+      start = start - 1
+    end;
+    local last = n - 1;
+    while last > 0 do
+      local t = a[0];
+      a[0] = a[last];
+      a[last] = t;
+      sift_down_str(a, 0, last);
+      last = last - 1
+    end
+  end
+
+  -- 二分查找：要求 a 已升序；命中返回下标，未命中返回 -1。
+  export function bsearch_int(a: int[], x: int): int
+    local lo = 0;
+    local hi = #a - 1;
+    while lo <= hi do
+      local mid = (lo + hi) / 2;
+      if a[mid] == x then
+        return mid
+      end;
+      if a[mid] < x then
+        lo = mid + 1
+      else
+        hi = mid - 1
+      end
+    end;
+    return -1
+  end
+
+  -- 自检：数组是否非降序（升序含相等）；空数组 / 单元素返回 true。
+  export function is_sorted_int(a: int[]): bool
+    local n = #a;
+    local i = 1;
+    while i < n do
+      if a[i - 1] > a[i] then
+        return false
+      end;
+      i = i + 1
+    end;
+    return true
+  end
+
+  -- 自检：浮点数组是否非降序；空数组 / 单元素返回 true。
+  export function is_sorted_float(a: float[]): bool
+    local n = #a;
+    local i = 1;
+    while i < n do
+      if a[i - 1] > a[i] then
+        return false
+      end;
+      i = i + 1
+    end;
+    return true
+  end
+
+  -- 自检：字符串数组是否非降序（字节序）；空数组 / 单元素返回 true。
+  export function is_sorted_str(a: string[]): bool
+    local n = #a;
+    local i = 1;
+    while i < n do
+      if a[i - 1] > a[i] then
+        return false
+      end;
+      i = i + 1
+    end;
+    return true
+  end
+end
