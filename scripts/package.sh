@@ -242,11 +242,16 @@ if [ -n "$TAG" ]; then
   SRC_ARCHIVE="$DIST/${SRC_NAME}.tar.gz"
   echo "== 打包源码 $SRC_ARCHIVE（git archive $TAG）"
   git archive --format=tar.gz --prefix="${SRC_NAME}/" -o "$SRC_ARCHIVE" "$TAG"
-  # 源码包必须能解出条目，缺任一即失败（不允许静默出空包）。
-  if ! tar -tzf "$SRC_ARCHIVE" | grep -q .; then
+  # 源码包必须能解出条目（不允许静默出空包）。
+  # 注意：不要写 `tar -tzf … | grep -q .`——grep -q 命中即退出会给 tar 发 SIGPIPE，
+  # 在 `set -o pipefail` 下整条管道返回 141，把好好的包判成坏包（v0.14.0 首次发版踩到）。
+  # 用 wc -l 吃掉全部输出，既不产生 SIGPIPE 也能报出条目数。
+  SRC_ENTRIES=$(tar -tzf "$SRC_ARCHIVE" | wc -l)
+  if [ "${SRC_ENTRIES:-0}" -lt 1 ]; then
     echo "package.sh: 源码归档为空或不可读：$SRC_ARCHIVE" >&2
     exit 2
   fi
+  echo "== 源码归档条目：$SRC_ENTRIES"
 fi
 
 echo "== 生成 SHA256SUMS"
