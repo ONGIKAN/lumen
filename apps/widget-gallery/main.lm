@@ -16,20 +16,20 @@ function draw_frame(win: int, th: UiTheme)
   gclear(win, th.bg);
 
   -- 顶部标题栏
-  local bar = UiRect { x = 0, y = 0, w = w, h = 36 };
+  local bar = UiRect{x = 0, y = 0, w = w, h = 36};
   wg_titlebar(win, bar, "Lumen Widget Gallery", "P1 demo", th);
 
   -- 内容区：左右两组面板
-  local content = UiRect { x = 12, y = 48, w = w - 24, h = h - 60 };
+  local content = UiRect{x = 12, y = 48, w = w - 24, h = h - 60};
   local left = gsplit_row(content, 2, 12, 0);
   local right = gsplit_row(content, 2, 12, 1);
 
   -- 左面板：控件区
   wg_panel(win, left, "Controls", th);
-  local li = UiRect { x = left.x + 12, y = left.y + 30, w = left.w - 24, h = left.h - 42 };
+  local li = UiRect{x = left.x + 12, y = left.y + 30, w = left.w - 24, h = left.h - 42};
 
   -- 按钮行（三枚）
-  local btnrow = UiRect { x = li.x, y = li.y, w = li.w, h = 34 };
+  local btnrow = UiRect{x = li.x, y = li.y, w = li.w, h = 34};
   local b1 = gsplit_row(btnrow, 3, 10, 0);
   local b2 = gsplit_row(btnrow, 3, 10, 1);
   local b3 = gsplit_row(btnrow, 3, 10, 2);
@@ -38,8 +38,8 @@ function draw_frame(win: int, th: UiTheme)
   wg_button(win, b3, "Close", false, th);
 
   -- 进度条两枚
-  local p1 = UiRect { x = li.x, y = li.y + 46, w = li.w, h = 26 };
-  local p2 = UiRect { x = li.x, y = li.y + 82, w = li.w, h = 26 };
+  local p1 = UiRect{x = li.x, y = li.y + 46, w = li.w, h = 26};
+  local p2 = UiRect{x = li.x, y = li.y + 82, w = li.w, h = 26};
   wg_progress(win, p1, "Engine load", 64, 100, th);
   wg_progress(win, p2, "Battery", 82, 100, th);
 
@@ -53,24 +53,24 @@ function draw_frame(win: int, th: UiTheme)
   wg_badge(win, bx, badge_y, "NEW", th.accent, 0xFFFFFF);
 
   -- 键值行
-  local kv1 = UiRect { x = li.x, y = li.y + 150, w = li.w, h = 20 };
-  local kv2 = UiRect { x = li.x, y = li.y + 172, w = li.w, h = 20 };
-  local kv3 = UiRect { x = li.x, y = li.y + 194, w = li.w, h = 20 };
+  local kv1 = UiRect{x = li.x, y = li.y + 150, w = li.w, h = 20};
+  local kv2 = UiRect{x = li.x, y = li.y + 172, w = li.w, h = 20};
+  local kv3 = UiRect{x = li.x, y = li.y + 194, w = li.w, h = 20};
   wg_kv(win, kv1, "Mode", "FSAE", th);
   wg_kv(win, kv2, "Team", "Huauto", th);
   wg_kv(win, kv3, "Status", "Running", th);
 
   -- 表头示例
-  local head = UiRect { x = li.x, y = li.y + 224, w = li.w, h = 24 };
+  local head = UiRect{x = li.x, y = li.y + 224, w = li.w, h = 24};
   wg_table_head(win, head, ["Name", "Role", "No."], th);
 
   -- 右面板：图表区
   wg_panel(win, right, "Charts", th);
-  local ri = UiRect { x = right.x + 12, y = right.y + 30, w = right.w - 24, h = right.h - 42 };
+  local ri = UiRect{x = right.x + 12, y = right.y + 30, w = right.w - 24, h = right.h - 42};
   local third = ri.h / 3;
-  local bar_r = UiRect { x = ri.x, y = ri.y, w = ri.w, h = third };
-  local ser_r = UiRect { x = ri.x, y = ri.y + third + 8, w = ri.w, h = third };
-  local spa_r = UiRect { x = ri.x, y = ri.y + 2 * third + 16, w = ri.w, h = third };
+  local bar_r = UiRect{x = ri.x, y = ri.y, w = ri.w, h = third};
+  local ser_r = UiRect{x = ri.x, y = ri.y + third + 8, w = ri.w, h = third};
+  local spa_r = UiRect{x = ri.x, y = ri.y + 2 * third + 16, w = ri.w, h = third};
 
   gbars(win, bar_r, [35, 70, 48, 90, 62, 28], 100, th.accent);
   gseries(win, ser_r, [12, 30, 22, 45, 38, 60, 52, 74], 100, th.accent2);

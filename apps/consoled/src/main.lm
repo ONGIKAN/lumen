@@ -28,7 +28,7 @@ type Opts = struct port: int, headless: int, max_reqs: int, max_secs: int end
 -- ---------------- 参数与环境 ----------------
 
 function parse_opts(argv: string[]): Opts
-  local o = Opts { port = 0, headless = 0, max_reqs = 0, max_secs = 0 };
+  local o = Opts{port = 0, headless = 0, max_reqs = 0, max_secs = 0};
   local i = 0;
   while i < #argv do
     local a = argv[i];
@@ -198,11 +198,11 @@ function handle(fd: int, req: HttpReq, a: AppState, lg: Logger, reqs: shared[int
 
   if m == "GET" and path == "/api/metrics" then
     local pairs: string[] = [
-      "cpu_permille", json_int(permille),
-      "mem_pct", json_int(mem),
-      "requests", json_int(reqs.load()),
-      "uptime_ms", json_int(ap_uptime_ms(a)),
-      "pid", json_int(sys_pid()),
+    "cpu_permille", json_int(permille),
+    "mem_pct", json_int(mem),
+    "requests", json_int(reqs.load()),
+    "uptime_ms", json_int(ap_uptime_ms(a)),
+    "pid", json_int(sys_pid()),
     ];
     ht_send(fd, ht_res_json(200, json_obj(pairs)));
     return lg
@@ -279,10 +279,10 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
   local w = gwidth(win);
   local h = gheight(win);
   gclear(win, th.bg);
-  wg_titlebar(win, UiRect { x = 0, y = 0, w = w, h = 64 }, "LUMEN CONSOLED",
-    a.version .. "  built-in framework demo", th);
+  wg_titlebar(win, UiRect{x = 0, y = 0, w = w, h = 64}, "LUMEN CONSOLED",
+  a.version .. "  built-in framework demo", th);
 
-  local body = UiRect { x = 16, y = 76, w = w - 32, h = h - 132 };
+  local body = UiRect{x = 16, y = 76, w = w - 32, h = h - 132};
   local left = gsplit_row(body, 2, 12, 0);
   local right = gsplit_row(body, 2, 12, 1);
   local lt = gsplit_col(left, 2, 12, 0);
@@ -335,8 +335,8 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
   if #curl > 0 then
     cpu_now = curl[#curl - 1] / 10
   end;
-  wg_label(win, UiRect { x = cpu_r.x, y = cpu_r.y - 2, w = 120, h = 16 },
-    to_string(cpu_now) .. "%  " .. to_string(#hist) .. " samples", th.accent2, 19);
+  wg_label(win, UiRect{x = cpu_r.x, y = cpu_r.y - 2, w = 120, h = 16},
+  to_string(cpu_now) .. "%  " .. to_string(#hist) .. " samples", th.accent2, 19);
 
   -- 右下面板：内存 + 请求数
   local rb = gsplit_col(right, 2, 12, 1);
@@ -352,7 +352,7 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
   wg_badge(win, mr3.x + 146, mr3.y, "X11", th.ok, th.bg);
 
   -- 底部提示
-  wg_divider(win, UiRect { x = 16, y = h - 34, w = w - 32, h = 1 }, th.border);
+  wg_divider(win, UiRect{x = 16, y = h - 34, w = w - 32, h = 1}, th.border);
   gtext(win, 18, h - 16, "Q / Esc  quit    click  force refresh", th.muted, 14);
 end
 
@@ -388,10 +388,10 @@ function main(): int
 
   print(ap_banner(a));
 
-  local stop = shared[int](0);
-  local reqs = shared[int](0);
-  local last = shared[int](0);
-  local ch = chan[int](0);
+  local stop = shared[int] (0);
+  local reqs = shared[int] (0);
+  local last = shared[int] (0);
+  local ch = chan[int] (0);
   local fs = spawn sampler(ch, last, stop);
   local srv = spawn serve(listen, stop, reqs, a, lg, last, root);
 

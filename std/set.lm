@@ -26,7 +26,7 @@ module set
   -- 新建空集。
   export function set_new(): IntSet
     local e: int[] = [];
-    return IntSet { elems = e }
+    return IntSet{elems = e}
   end
 
   -- 加入元素；已存在则不重复插入。返回更新后的集合，调用方重新接回。

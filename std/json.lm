@@ -1,6 +1,19 @@
--- std/json.lm —— 最小 JSON 序列化原语（只做序列化，不做解析）
--- 边界：本语言没有泛型，数组按元素类型分函数（int[] / string[]）；
+-- std/json.lm —— JSON 序列化侧 + 解析侧原语
+--
+-- 【序列化侧】（json_escape / json_int / json_float / json_bool / json_null /
+-- json_str / json_arr_int / json_arr_str / json_obj）：把内存值拼成 JSON
+-- 片段，适用于调用方要向外输出 JSON 文本的场景；值由调用方组织，片段
+-- 合法性由调用方保证。
+--
+-- 【解析侧】（S35：json_valid / json_error / json_type / json_get_raw /
+-- json_get_string / json_get_int / json_get_float / json_get_bool /
+-- json_len / json_keys）：判断外部 JSON 文本是否合法、按路径取子片段
+-- 或解码取值，适用于调用方手里已有一段 JSON 文本、需要读回内存值的场景。
+-- 两侧互补、可独立使用；解析侧不构造 JSON，序列化侧不做格式校验。
+--
+-- 序列化侧边界：本语言没有泛型，数组按元素类型分函数（int[] / string[]）；
 -- 不提供通用对象嵌套构造，值由调用方序列化成片段后传入 json_obj。
+-- 解析侧边界见文件尾部解析侧函数上方的注释。
 
 module json
   -- 私有：0..15 转单个十六进制小写字符。
@@ -123,5 +136,777 @@ module json
     end;
     out = out .. "}";
     return out
+  end
+
+  -- ============================================================
+  -- 解析侧（S35 新增）：RFC 8259 校验、路径导航与取值
+  --
+  -- 适用场景：调用方手里有一段外部 JSON 文本，需要先判断合法性，再按
+  -- 路径取原始片段 / 解码取值；不构造 JSON、不做美化输出。
+  --
+  -- 解析边界（务必阅读）：
+  -- 1. 路径语法 `a.b[2].c`：根用 "" 或 "$"；`.键` 接对象成员名，
+  --    `[下标]` 只接在数组之后；键名步骤按 JSON 键的原始字节比对，
+  --    键名本身不得含 `.` `[` `]`（本语法不支持转义键名）。
+  -- 2. 重复键：后者覆盖前者（查找取最后一次出现）；json_keys 按首次
+  --    出现顺序返回去重后的键。
+  -- 3. 嵌套上限 200 层；超过判非法并写错误槽，不崩。
+  -- 4. 出错一律 set_error 并返回承诺零值：string → ""，int → 0，
+  --    float → 0.0，bool → false，string[] → []；json_valid / json_error
+  --    本身不写错误槽。
+  -- 5. 数字只认 RFC 8259 形态：前导零（01）、尾随小数点（1.）、指数
+  --    缺数字（1e）均判非法；整数 getter 遇到带小数 / 指数的数字判类型不符。
+
+  -- 私有：解析结果节点。ok=false 时 err/off 为拒绝原因与字节偏移；
+  -- kind ∈ object/array/string/number/bool/null；start/end 为原始片段
+  -- 字节区间；decoded 为字符串节点解码后的内容；count 为容器成员数；
+  -- keys 为对象键（去重、首次出现顺序）。
+  type JNode = struct
+    ok: bool,
+    err: string,
+    off: int,
+    next: int,
+    kind: string,
+    start: int,
+    stop: int,
+    decoded: string,
+    count: int,
+    keys: string[]
+  end
+
+  -- 私有：跳过 ASCII 空白（空格 / tab / CR / LF），返回下一非空白下标。
+  function j_ws(s: string, i: int): int
+    local n = #s;
+    while i < n do
+      local c = char_at(s, i);
+      if c == 32 or c == 9 or c == 13 or c == 10 then
+        i = i + 1
+      else
+        return i
+      end
+    end;
+    return i
+  end
+
+  function j_is_digit(c: int): bool
+    return c >= 48 and c <= 57
+  end
+
+  function j_is_hex(c: int): bool
+    if c >= 48 and c <= 57 then return true end;
+    if c >= 97 and c <= 102 then return true end;
+    if c >= 65 and c <= 70 then return true end;
+    return false
+  end
+
+  -- 私有：单个十六进制位 → 0..15；非法返回 -1。
+  function j_hex_val(c: int): int
+    if c >= 48 and c <= 57 then return c - 48 end;
+    if c >= 97 and c <= 102 then return c - 87 end;
+    if c >= 65 and c <= 70 then return c - 55 end;
+    return -1
+  end
+
+  function j_ok(kind: string, start: int, next: int, decoded: string, count: int, keys: string[]): JNode
+    return JNode{ok = true, err = "", off = 0, next = next, kind = kind, start = start, stop = next, decoded = decoded, count = count, keys = keys}
+  end
+
+  function j_fail(off: int, msg: string): JNode
+    local empty: string[] = [];
+    return JNode{ok = false, err = msg, off = off, next = off, kind = "", start = off, stop = off, decoded = "", count = 0, keys = empty}
+  end
+
+  -- 私有：码点编码为 UTF-8 字节串；语言无位运算，移位 / 掩码用除法 / 取模。
+  function j_utf8(cp: int): string
+    if cp <= 127 then
+      return chr(cp)
+    end;
+    if cp <= 2047 then
+      local b0 = 192 + cp / 64;
+      local b1 = 128 + cp % 64;
+      return chr(b0) .. chr(b1)
+    end;
+    if cp <= 65535 then
+      local b0 = 224 + cp / 4096;
+      local b1 = 128 + (cp / 64) % 64;
+      local b2 = 128 + cp % 64;
+      return chr(b0) .. chr(b1) .. chr(b2)
+    end;
+    local b0 = 240 + cp / 262144;
+    local b1 = 128 + (cp / 4096) % 64;
+    local b2 = 128 + (cp / 64) % 64;
+    local b3 = 128 + cp % 64;
+    return chr(b0) .. chr(b1) .. chr(b2) .. chr(b3)
+  end
+
+  -- 私有：解析字符串节点（入参 i 指向开引号）；返回解码后的内容。
+  function j_parse_string(s: string, i: int): JNode
+    local n = #s;
+    local start = i;
+    i = i + 1;
+    local out = "";
+    while true do
+      if i >= n then
+        return j_fail(start, "字符串未闭合")
+      end;
+      local c = char_at(s, i);
+      if c == 34 then
+        return j_ok("string", start, i + 1, out, 0, [])
+      end;
+      if c < 32 then
+        return j_fail(i, "字符串内出现非法控制字符")
+      end;
+      if c == 92 then
+        i = i + 1;
+        if i >= n then
+          return j_fail(start, "字符串未闭合（转义符后缺字符）")
+        end;
+        local e = char_at(s, i);
+        if e == 34 then
+          out = out .. chr(34); i = i + 1
+        elseif e == 92 then
+          out = out .. chr(92); i = i + 1
+        elseif e == 47 then
+          out = out .. chr(47); i = i + 1
+        elseif e == 98 then
+          out = out .. chr(8); i = i + 1
+        elseif e == 102 then
+          out = out .. chr(12); i = i + 1
+        elseif e == 110 then
+          out = out .. chr(10); i = i + 1
+        elseif e == 114 then
+          out = out .. chr(13); i = i + 1
+        elseif e == 116 then
+          out = out .. chr(9); i = i + 1
+        elseif e == 117 then
+          if i + 4 >= n then
+            return j_fail(i, "非法 Unicode 转义：缺十六进制位")
+          end;
+          local d0 = j_hex_val(char_at(s, i + 1));
+          local d1 = j_hex_val(char_at(s, i + 2));
+          local d2 = j_hex_val(char_at(s, i + 3));
+          local d3 = j_hex_val(char_at(s, i + 4));
+          if d0 < 0 or d1 < 0 or d2 < 0 or d3 < 0 then
+            return j_fail(i + 1, "非法 Unicode 转义：非十六进制位")
+          end;
+          local cp = d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+          i = i + 5;
+          if cp >= 0xD800 and cp <= 0xDBFF then
+            if i + 5 >= n or char_at(s, i) != 92 or char_at(s, i + 1) != 117 then
+              return j_fail(i, "孤立高位代理（缺低位代理）")
+            end;
+            local l0 = j_hex_val(char_at(s, i + 2));
+            local l1 = j_hex_val(char_at(s, i + 3));
+            local l2 = j_hex_val(char_at(s, i + 4));
+            local l3 = j_hex_val(char_at(s, i + 5));
+            if l0 < 0 or l1 < 0 or l2 < 0 or l3 < 0 then
+              return j_fail(i + 2, "非法 Unicode 转义：非十六进制位")
+            end;
+            local lo = l0 * 4096 + l1 * 256 + l2 * 16 + l3;
+            if lo < 0xDC00 or lo > 0xDFFF then
+              return j_fail(i + 2, "高位代理后不是低位代理")
+            end;
+            cp = 0x10000 + ( (cp - 0xD800) * 1024) + (lo - 0xDC00);
+            i = i + 6
+          elseif cp >= 0xDC00 and cp <= 0xDFFF then
+            return j_fail(i - 5, "孤立低位代理")
+          end;
+          out = out .. j_utf8(cp)
+        else
+          return j_fail(i, "非法转义符")
+        end
+      else
+        out = out .. chr(c);
+        i = i + 1
+      end
+    end
+  end
+
+  -- 私有：解析数字节点（RFC 8259 number）。
+  function j_parse_number(s: string, i: int): JNode
+    local n = #s;
+    local start = i;
+    if i < n and char_at(s, i) == 45 then i = i + 1 end;
+    if i >= n then
+      return j_fail(start, "非法数字：负号后缺数字")
+    end;
+    local c0 = char_at(s, i);
+    if c0 == 48 then
+      i = i + 1;
+      if i < n and j_is_digit(char_at(s, i)) then
+        return j_fail(i, "非法数字：前导零")
+      end
+    elseif j_is_digit(c0) then
+      while i < n and j_is_digit(char_at(s, i)) do i = i + 1 end
+    else
+      return j_fail(start, "非法数字：缺整数部分")
+    end;
+    if i < n and char_at(s, i) == 46 then
+      i = i + 1;
+      if i >= n or not j_is_digit(char_at(s, i)) then
+        return j_fail(i - 1, "非法数字：小数点后缺数字")
+      end;
+      while i < n and j_is_digit(char_at(s, i)) do i = i + 1 end
+    end;
+    if i < n and (char_at(s, i) == 101 or char_at(s, i) == 69) then
+      i = i + 1;
+      if i < n and (char_at(s, i) == 43 or char_at(s, i) == 45) then i = i + 1 end;
+      if i >= n or not j_is_digit(char_at(s, i)) then
+        return j_fail(i - 1, "非法数字：指数缺数字")
+      end;
+      while i < n and j_is_digit(char_at(s, i)) do i = i + 1 end
+    end;
+    return j_ok("number", start, i, "", 0, [])
+  end
+
+  -- 私有：从 i 起是否匹配单词（字节级）。
+  function j_match(s: string, i: int, w: string): bool
+    local lw = #w;
+    if i + lw > #s then return false end;
+    local q = 0;
+    while q < lw do
+      if char_at(s, i + q) != char_at(w, q) then return false end;
+      q = q + 1
+    end;
+    return true
+  end
+
+  function j_parse_literal(s: string, i: int): JNode
+    if j_match(s, i, "true") then
+      return j_ok("bool", i, i + 4, "true", 0, [])
+    end;
+    if j_match(s, i, "false") then
+      return j_ok("bool", i, i + 5, "false", 0, [])
+    end;
+    if j_match(s, i, "null") then
+      return j_ok("null", i, i + 4, "null", 0, [])
+    end;
+    return j_fail(i, "非法字面量（期望 true / false / null）")
+  end
+
+  -- 私有：解析标量（字符串 / 数字 / 布尔 / null）；容器不走此路。
+  function j_scan_scalar(s: string, i: int): JNode
+    local c = char_at(s, i);
+    if c == 34 then return j_parse_string(s, i) end;
+    if c == 45 or j_is_digit(c) then return j_parse_number(s, i) end;
+    if c == 116 or c == 102 or c == 110 then return j_parse_literal(s, i) end;
+    return j_fail(i, "非法值起始字符")
+  end
+
+  -- 私有：从 i 起跳过一个值的原始片段（容器按括号配平，字符串按转义跳过），返回结束下标。
+  function j_skip_value(s: string, i: int): int
+    local n = #s;
+    local c = char_at(s, i);
+    if c == 34 then
+      return j_parse_string(s, i).stop
+    end;
+    if c == 123 or c == 91 then
+      local depth = 0;
+      while i < n do
+        local d = char_at(s, i);
+        if d == 34 then
+          local kn = j_parse_string(s, i);
+          i = kn.stop
+        else
+          if d == 123 or d == 91 then depth = depth + 1 end;
+          if d == 125 or d == 93 then
+            depth = depth - 1;
+            if depth == 0 then return i + 1 end
+          end;
+          i = i + 1
+        end
+      end;
+      return i
+    end;
+    return j_scan_scalar(s, i).stop
+  end
+
+  -- 私有：显式栈迭代解析一个完整值（标量或容器），避免递归下降在深层嵌套时
+  -- 打爆解释器原生栈。帧栈用四个并行数组模拟，depth 为当前栈深。
+  function j_parse_value_iter(s: string, start: int): JNode
+    local n = #s;
+    local st_kind: string[] = [];
+    local st_state: string[] = [];
+    local st_count: int[] = [];
+    local st_start: int[] = [];
+    local st_key: string[] = [];
+    local depth = 0;
+    if start >= n then return j_fail(start, "缺 JSON 值") end;
+    local c = char_at(s, start);
+    if c == 123 then
+      if #st_kind == depth then
+        push(st_kind, "object"); push(st_state, "key"); push(st_count, 0); push(st_start, start); push(st_key, "")
+      else
+        st_kind[depth] = "object"; st_state[depth] = "key"; st_count[depth] = 0; st_start[depth] = start; st_key[depth] = ""
+      end;
+      depth = depth + 1
+    elseif c == 91 then
+      if #st_kind == depth then
+        push(st_kind, "array"); push(st_state, "value"); push(st_count, 0); push(st_start, start); push(st_key, "")
+      else
+        st_kind[depth] = "array"; st_state[depth] = "value"; st_count[depth] = 0; st_start[depth] = start; st_key[depth] = ""
+      end;
+      depth = depth + 1
+    else
+      return j_scan_scalar(s, start)
+    end;
+    local i = start + 1;
+    while depth > 0 do
+      local top = depth - 1;
+      local kind = st_kind[top];
+      local state = st_state[top];
+      i = j_ws(s, i);
+      if kind == "object" then
+        if state == "key" then
+          if i < n and char_at(s, i) == 125 then
+            local node = j_ok("object", st_start[top], i + 1, "", st_count[top], []);
+            depth = depth - 1;
+            if depth == 0 then return node end;
+            local p = depth - 1;
+            st_count[p] = st_count[p] + 1;
+            st_state[p] = "sep";
+            i = node.stop
+          else
+            if i >= n then return j_fail(st_start[top], "对象未闭合") end;
+            local kn = j_parse_string(s, i);
+            if not kn.ok then return kn end;
+            st_key[top] = kn.decoded;
+            st_state[top] = "colon";
+            i = j_ws(s, kn.stop)
+          end
+        elseif state == "colon" then
+          if i >= n or char_at(s, i) != 58 then
+            return j_fail(i, "对象成员后期望冒号")
+          end;
+          i = i + 1;
+          st_state[top] = "value"
+        elseif state == "value" then
+          if i >= n then return j_fail(st_start[top], "对象未闭合") end;
+          local d = char_at(s, i);
+          if d == 123 or d == 91 then
+            if depth >= 200 then return j_fail(i, "嵌套超过上限 200 层") end;
+            if #st_kind == depth then
+              push(st_kind, "object"); push(st_state, "key"); push(st_count, 0); push(st_start, i); push(st_key, "")
+            else
+              st_kind[depth] = "object"; st_state[depth] = "key"; st_count[depth] = 0; st_start[depth] = i; st_key[depth] = ""
+            end;
+            if d == 91 then st_kind[depth] = "array"; st_state[depth] = "value" end;
+            depth = depth + 1;
+            i = i + 1
+          else
+            local v = j_scan_scalar(s, i);
+            if not v.ok then return v end;
+            st_count[top] = st_count[top] + 1;
+            st_state[top] = "sep";
+            i = v.stop
+          end
+        else
+          if i >= n then return j_fail(st_start[top], "对象未闭合") end;
+          local d = char_at(s, i);
+          if d == 44 then
+            i = i + 1;
+            i = j_ws(s, i);
+            if i < n and char_at(s, i) == 125 then
+              return j_fail(i, "对象尾随逗号")
+            end;
+            st_state[top] = "key"
+          elseif d == 125 then
+            local node = j_ok("object", st_start[top], i + 1, "", st_count[top], []);
+            depth = depth - 1;
+            if depth == 0 then return node end;
+            local p = depth - 1;
+            st_count[p] = st_count[p] + 1;
+            st_state[p] = "sep";
+            i = node.stop
+          else
+            return j_fail(i, "对象成员后期望逗号或 }")
+          end
+        end
+      else
+        if state == "value" then
+          if i < n and char_at(s, i) == 93 then
+            local node = j_ok("array", st_start[top], i + 1, "", st_count[top], []);
+            depth = depth - 1;
+            if depth == 0 then return node end;
+            local p = depth - 1;
+            st_count[p] = st_count[p] + 1;
+            st_state[p] = "sep";
+            i = node.stop
+          else
+            if i >= n then return j_fail(st_start[top], "数组未闭合") end;
+            local d = char_at(s, i);
+            if d == 123 or d == 91 then
+              if depth >= 200 then return j_fail(i, "嵌套超过上限 200 层") end;
+              if #st_kind == depth then
+                push(st_kind, "array"); push(st_state, "value"); push(st_count, 0); push(st_start, i); push(st_key, "")
+              else
+                st_kind[depth] = "array"; st_state[depth] = "value"; st_count[depth] = 0; st_start[depth] = i; st_key[depth] = ""
+              end;
+              if d == 123 then st_kind[depth] = "object"; st_state[depth] = "key" end;
+              depth = depth + 1;
+              i = i + 1
+            else
+              local v = j_scan_scalar(s, i);
+              if not v.ok then return v end;
+              st_count[top] = st_count[top] + 1;
+              st_state[top] = "sep";
+              i = v.stop
+            end
+          end
+        else
+          if i >= n then return j_fail(st_start[top], "数组未闭合") end;
+          local d = char_at(s, i);
+          if d == 44 then
+            i = i + 1;
+            i = j_ws(s, i);
+            if i < n and char_at(s, i) == 93 then
+              return j_fail(i, "数组尾随逗号")
+            end;
+            st_state[top] = "value"
+          elseif d == 93 then
+            local node = j_ok("array", st_start[top], i + 1, "", st_count[top], []);
+            depth = depth - 1;
+            if depth == 0 then return node end;
+            local p = depth - 1;
+            st_count[p] = st_count[p] + 1;
+            st_state[p] = "sep";
+            i = node.stop
+          else
+            return j_fail(i, "数组元素后期望逗号或 ]")
+          end
+        end
+      end
+    end;
+    return j_fail(start, "缺 JSON 值")
+  end
+
+  -- 私有：整串校验（允许首尾空白，拒绝尾随垃圾）。
+  function j_doc(s: string): JNode
+    local i = j_ws(s, 0);
+    local v = j_parse_value_iter(s, i);
+    if not v.ok then return v end;
+    i = j_ws(s, v.stop);
+    if i != #s then
+      return j_fail(i, "尾随垃圾（JSON 值之后还有内容）")
+    end;
+    return v
+  end
+
+  -- 私有：解析路径到三个并行数组；语法非法返回 false。
+  function j_path_steps(path: string, kinds: string[], names: string[], idxs: int[]): bool
+    local n = #path;
+    if n == 0 or path == "$" then return true end;
+    local i = 0;
+    if char_at(path, 0) == 36 then i = 1 end;
+    while i < n do
+      local c = char_at(path, i);
+      if c == 46 then
+        i = i + 1;
+        local st = i;
+        while i < n do
+          local d = char_at(path, i);
+          if d == 46 or d == 91 then break end;
+          i = i + 1
+        end;
+        if i == st then return false end;
+        push(kinds, "name");
+        push(names, substr(path, st, i));
+        push(idxs, 0)
+      elseif c == 91 then
+        i = i + 1;
+        local st = i;
+        while i < n and j_is_digit(char_at(path, i)) do i = i + 1 end;
+        if i == st or i >= n or char_at(path, i) != 93 then return false end;
+        local idx = parse_int(substr(path, st, i));
+        i = i + 1;
+        push(kinds, "index");
+        push(names, "");
+        push(idxs, idx)
+      else
+        local st = i;
+        while i < n do
+          local d = char_at(path, i);
+          if d == 46 or d == 91 then break end;
+          i = i + 1
+        end;
+        push(kinds, "name");
+        push(names, substr(path, st, i));
+        push(idxs, 0)
+      end
+    end;
+    return true
+  end
+
+  -- 私有：在对象节点内按解码键取成员值（后者覆盖，取最后一次命中）。
+  function j_obj_member(s: string, obj: JNode, key: string): JNode
+    local n = #s;
+    local i = obj.start + 1;
+    local found = false;
+    local cand = j_fail(obj.stop, "对象键不存在");
+    i = j_ws(s, i);
+    if i < n and char_at(s, i) == 125 then return cand end;
+    while true do
+      i = j_ws(s, i);
+      local kn = j_parse_string(s, i);
+      if not kn.ok then return kn end;
+      i = j_ws(s, kn.stop);
+      if i >= n or char_at(s, i) != 58 then
+        return j_fail(i, "对象成员后期望冒号")
+      end;
+      i = i + 1;
+      i = j_ws(s, i);
+      local v = j_parse_value_iter(s, i);
+      if not v.ok then return v end;
+      if kn.decoded == key then
+        found = true;
+        cand = v
+      end;
+      i = j_ws(s, v.stop);
+      if i >= n then return j_fail(obj.stop, "对象未闭合") end;
+      local c = char_at(s, i);
+      if c == 44 then
+        i = i + 1;
+        i = j_ws(s, i)
+      elseif c == 125 then
+        break
+      else
+        return j_fail(i, "对象成员后期望逗号或 }")
+      end
+    end;
+    if found then return cand end;
+    return j_fail(obj.stop, "对象键不存在: " .. key)
+  end
+
+  -- 私有：在数组节点内按下标取元素。
+  function j_arr_elem(s: string, arr: JNode, idx: int): JNode
+    local n = #s;
+    local i = arr.start + 1;
+    i = j_ws(s, i);
+    if i < n and char_at(s, i) == 93 then
+      return j_fail(arr.stop, "数组下标越界")
+    end;
+    local k = 0;
+    while true do
+      i = j_ws(s, i);
+      local v = j_parse_value_iter(s, i);
+      if not v.ok then return v end;
+      if k == idx then return v end;
+      k = k + 1;
+      i = j_ws(s, v.stop);
+      if i >= n then return j_fail(arr.stop, "数组下标越界") end;
+      local c = char_at(s, i);
+      if c == 44 then
+        i = i + 1
+      elseif c == 93 then
+        return j_fail(arr.stop, "数组下标越界")
+      else
+        return j_fail(i, "数组元素后期望逗号或 ]")
+      end
+    end
+  end
+
+  -- 私有：收集对象节点的键（去重、首次出现顺序）；值片段用括号配平跳过，不递归建树。
+  function j_obj_keys(s: string, obj: JNode): string[]
+    local n = #s;
+    local out: string[] = [];
+    local i = obj.start + 1;
+    i = j_ws(s, i);
+    if i < n and char_at(s, i) == 125 then return out end;
+    while true do
+      i = j_ws(s, i);
+      local kn = j_parse_string(s, i);
+      if not kn.ok then return out end;
+      local dup = false;
+      local q = 0;
+      while q < #out do
+        if out[q] == kn.decoded then dup = true end;
+        q = q + 1
+      end;
+      if not dup then push(out, kn.decoded) end;
+      i = j_ws(s, kn.stop);
+      if i >= n or char_at(s, i) != 58 then return out end;
+      i = i + 1;
+      i = j_ws(s, i);
+      local vstop = j_skip_value(s, i);
+      i = j_ws(s, vstop);
+      if i >= n then return out end;
+      local d = char_at(s, i);
+      if d == 44 then
+        i = i + 1;
+        i = j_ws(s, i)
+      elseif d == 125 then
+        break
+      else
+        return out
+      end
+    end;
+    return out
+  end
+
+  -- 私有：按路径解析到目标节点；失败节点带原因与偏移。
+  function j_resolve(s: string, path: string): JNode
+    local root = j_doc(s);
+    if not root.ok then return root end;
+    local kinds: string[] = [];
+    local names: string[] = [];
+    local idxs: int[] = [];
+    if not j_path_steps(path, kinds, names, idxs) then
+      return j_fail(0, "非法路径语法")
+    end;
+    local cur = root;
+    local q = 0;
+    while q < #kinds do
+      if cur.kind == "object" then
+        if kinds[q] != "name" then
+          return j_fail(cur.stop, "对象不能用数组下标访问")
+        end;
+        local nv = j_obj_member(s, cur, names[q]);
+        if not nv.ok then return nv end;
+        cur = nv
+      elseif cur.kind == "array" then
+        if kinds[q] != "index" then
+          return j_fail(cur.stop, "数组不能用成员名访问")
+        end;
+        local nv = j_arr_elem(s, cur, idxs[q]);
+        if not nv.ok then return nv end;
+        cur = nv
+      else
+        return j_fail(cur.stop, "叶子值不能继续下钻")
+      end;
+      q = q + 1
+    end;
+    return cur
+  end
+
+  -- ===== 解析侧公开 API =====
+
+  -- 严格按 RFC 8259 判整串合法（允许首尾空白，拒绝尾随垃圾）；不写错误槽。
+  export function json_valid(s: string): bool
+    local v = j_doc(s);
+    return v.ok
+  end
+
+  -- 合法返回 ""；不合法返回 "字节偏移 N：原因" 一句话；不写错误槽。
+  export function json_error(s: string): string
+    local v = j_doc(s);
+    if v.ok then return "" end;
+    return "字节偏移 " .. to_string(v.off) .. "：" .. v.err
+  end
+
+  -- 返回 object / array / string / number / bool / null；路径不存在或整串非法 → 写错误槽，返回 ""。
+  export function json_type(s: string, path: string): string
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_type: " .. v.err);
+      return ""
+    end;
+    return v.kind
+  end
+
+  -- 取该路径的原始 JSON 片段（字符串含引号、对象含花括号）；失败 → 写错误槽，返回 ""。
+  export function json_get_raw(s: string, path: string): string
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_get_raw: " .. v.err);
+      return ""
+    end;
+    return substr(s, v.start, v.stop)
+  end
+
+  -- 取字符串值并解转义；类型不符或路径不存在 → 写错误槽，返回 ""。
+  export function json_get_string(s: string, path: string): string
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_get_string: " .. v.err);
+      return ""
+    end;
+    if v.kind != "string" then
+      set_error("json_get_string: 不是字符串");
+      return ""
+    end;
+    return v.decoded
+  end
+
+  -- 取整数值；带小数 / 指数的数字、类型不符或路径不存在 → 写错误槽，返回 0。
+  export function json_get_int(s: string, path: string): int
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_get_int: " .. v.err);
+      return 0
+    end;
+    if v.kind != "number" then
+      set_error("json_get_int: 不是数字");
+      return 0
+    end;
+    local raw = substr(s, v.start, v.stop);
+    local complex = false;
+    local q = 0;
+    while q < #raw do
+      local c = char_at(raw, q);
+      if c == 46 or c == 101 or c == 69 then complex = true end;
+      q = q + 1
+    end;
+    if complex then
+      set_error("json_get_int: 数字带小数或指数，不是整数");
+      return 0
+    end;
+    if #raw > 20 then
+      set_error("json_get_int: 整数超出 int64 范围");
+      return 0
+    end;
+    return parse_int(raw)
+  end
+
+  -- 取浮点值；类型不符或路径不存在 → 写错误槽，返回 0.0。
+  export function json_get_float(s: string, path: string): float
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_get_float: " .. v.err);
+      return 0.0
+    end;
+    if v.kind != "number" then
+      set_error("json_get_float: 不是数字");
+      return 0.0
+    end;
+    return parse_float(substr(s, v.start, v.stop))
+  end
+
+  -- 取布尔值；类型不符或路径不存在 → 写错误槽，返回 false。
+  export function json_get_bool(s: string, path: string): bool
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_get_bool: " .. v.err);
+      return false
+    end;
+    if v.kind != "bool" then
+      set_error("json_get_bool: 不是布尔值");
+      return false
+    end;
+    return v.decoded == "true"
+  end
+
+  -- 数组元素数 / 对象成员数（重复键计为两个成员）；不是容器 → 写错误槽，返回 0。
+  export function json_len(s: string, path: string): int
+    local v = j_resolve(s, path);
+    if not v.ok then
+      set_error("json_len: " .. v.err);
+      return 0
+    end;
+    if v.kind != "object" and v.kind != "array" then
+      set_error("json_len: 不是对象或数组");
+      return 0
+    end;
+    return v.count
+  end
+
+  -- 对象的键（按首次出现顺序，重复键去重）；不是对象 → 写错误槽，返回空表。
+  export function json_keys(s: string, path: string): string[]
+    local v = j_resolve(s, path);
+    if not v.ok or v.kind != "object" then
+      local empty: string[] = [];
+      set_error("json_keys: 路径不存在或不是对象");
+      return empty
+    end;
+    return j_obj_keys(s, v)
   end
 end

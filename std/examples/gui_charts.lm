@@ -38,23 +38,23 @@ function main(): int
   local rh = 60;
   local gap = 10;
 
-  local r1 = UiRect { x = 12, y = top, w = 656, h = rh };
+  local r1 = UiRect{x = 12, y = top, w = 656, h = rh};
   draw_row(win, r1, zero, th);
 
-  local r2 = UiRect { x = 12, y = top + (rh + gap), w = 656, h = rh };
+  local r2 = UiRect{x = 12, y = top + (rh + gap), w = 656, h = rh};
   draw_row(win, r2, single, th);
 
-  local r3 = UiRect { x = 12, y = top + 2 * (rh + gap), w = 656, h = rh };
+  local r3 = UiRect{x = 12, y = top + 2 * (rh + gap), w = 656, h = rh};
   draw_row(win, r3, many, th);
 
-  local r4 = UiRect { x = 12, y = top + 3 * (rh + gap), w = 656, h = rh };
+  local r4 = UiRect{x = 12, y = top + 3 * (rh + gap), w = 656, h = rh};
   draw_row(win, r4, empty, th);
 
-  local r5 = UiRect { x = 12, y = top + 4 * (rh + gap), w = 656, h = rh };
+  local r5 = UiRect{x = 12, y = top + 4 * (rh + gap), w = 656, h = rh};
   draw_row(win, r5, over, th);
 
   -- 进度条边界：0、50、100、-20（夹 0）、150（夹 100）
-  local gbar = UiRect { x = 12, y = 330, w = 656, h = 18 };
+  local gbar = UiRect{x = 12, y = 330, w = 656, h = 18};
   local g0 = gsplit_row(gbar, 5, 8, 0);
   local g1 = gsplit_row(gbar, 5, 8, 1);
   local g2 = gsplit_row(gbar, 5, 8, 2);

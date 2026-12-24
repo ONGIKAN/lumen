@@ -6,7 +6,7 @@ function main(): int
   local s = set_new();
   s = set_add(s, 3);
   s = set_add(s, 1);
-  s = set_add(s, 3); -- 重复插入
+  s = set_add(s, 3);  -- 重复插入
   s = set_add(s, 7);
   s = set_add(s, 2);
   print(set_len(s));
@@ -19,7 +19,7 @@ function main(): int
   print(set_has(s, 9));
 
   s = set_del(s, 3);
-  s = set_del(s, 99); -- 不存在，静默无操作
+  s = set_del(s, 99);  -- 不存在，静默无操作
   print(set_len(s));
   print(set_has(s, 3));
 

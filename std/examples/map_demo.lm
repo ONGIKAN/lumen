@@ -20,7 +20,7 @@ function main(): int
   m = map_put(m, "alpha", 10);
   m = map_put(m, "beta", 20);
   m = map_put(m, "gamma", 30);
-  m = map_put(m, "alpha", 11); -- 覆盖原值
+  m = map_put(m, "alpha", 11);  -- 覆盖原值
 
   print(map_len(m));
   print(map_get(m, "alpha"));
@@ -36,7 +36,7 @@ function main(): int
   end;
 
   m = map_del(m, "beta");
-  m = map_del(m, "ghost"); -- 不存在，静默无操作
+  m = map_del(m, "ghost");  -- 不存在，静默无操作
   print(map_len(m));
   print(map_has(m, "beta"));
   print(map_has(m, "gamma"));

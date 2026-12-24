@@ -64,6 +64,10 @@ run() { # run <名字> <命令...>
 run docs-liquid bash -c "cd '$ROOT' && ./scripts/check-docs-liquid.sh"
 
 run cargo-build bash -c "cd '$ROOT/lumen' && cargo build --release --offline"
+# 源码格式化闸门（Wave-13）：对手写源码作用域（std/examples/apps）内的 .lm 逐个跑
+# `lumen fmt --check`，二进制来自上一步 cargo-build 的 release 产物；脚本自己不自动构建。
+# 判定/退出码口径与既有步骤一致：非零即 fail，并按原样落 timings.json。
+run fmt-check bash -c "cd '$ROOT' && ./scripts/fmt-check.sh"
 # 测试口径与 dev/ORG.md 验收线一致：debug profile 跑单元/集成测试；
 # debug 与 release 的测试等价性本轮已实测（两边均 107 passed / 0 failed，见报告实测表）。
 run cargo-test  bash -c "cd '$ROOT/lumen' && cargo test --offline"

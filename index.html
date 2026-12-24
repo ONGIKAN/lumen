@@ -628,12 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.15.0</span>
+      <span class="nav-ver">v0.16.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0150">v0.15.0</a>
+      <a href="#v0160">v0.16.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.15.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.16.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1253,6 +1253,79 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.16.0 新增 ===== -->
+<section class="sec release" id="v0160">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.16.0</span>
+      <h2>JSON 能读回来，格式化不再压错层</h2>
+      <p>这一轮收口工具链对自己人不友好的三处：<code>std/json</code> 补上解析侧，能校验外部 JSON 文本并按路径取值；<code>lumen fmt</code> 修好 <code>elseif</code> / <code>else</code> 缩进；字符串越界文案在 fast / <code>--legacy</code> / 解释档三档统一为同一句话并带位置。</p>
+    </div>
+
+    <!-- 1. std/json 解析侧 -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>std/json：从只会写，到能读回来</h3>
+        <p>解析侧按 RFC 8259 校验整串（允许首尾空白，拒绝尾随垃圾），路径语法 <code>a.b[2].c</code>，根用 <code>""</code> 或 <code>"$"</code>。新增 <code>json_valid</code> / <code>json_error</code> / <code>json_type</code> / <code>json_get_raw</code> / <code>json_get_string</code> / <code>json_get_int</code> / <code>json_get_float</code> / <code>json_get_bool</code> / <code>json_len</code> / <code>json_keys</code>；既有序列化函数一行未改。</p>
+        <ul>
+          <li>合法串 <code>json_valid</code> 为真，<code>json_error</code> 返回 <code>""</code>；不合法返回「字节偏移 + 原因」一句话。</li>
+          <li>取值按类型解码；路径不存在或类型不符写错误槽并返回承诺零值（string <code>""</code>、int <code>0</code>、float <code>0.0</code>、bool <code>false</code>、<code>string[]</code> 空表）。</li>
+          <li>边界：解析侧只做合法性校验与路径取值，不构造通用对象模型；键名步骤按原始字节比对，不支持含 <code>.</code> <code>[</code> <code>]</code> 的键名；嵌套上限 200 层。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">json_parse.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">import</span> <span class="s">"../json.lm"</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> doc = <span class="s">"{\"name\":\"车队\",\"tags\":[\"fsa\",\"ev\"],\"score\":95,\"ok\":true}"</span>;
+  <span class="k">if</span> <span class="f">json_valid</span>(doc) <span class="k">then</span>
+    <span class="f">print</span>(<span class="f">json_type</span>(doc, <span class="s">"tags[1]"</span>));      <span class="c">-- string</span>
+    <span class="f">print</span>(<span class="f">json_get_string</span>(doc, <span class="s">"name"</span>));   <span class="c">-- 车队</span>
+    <span class="f">print</span>(<span class="f">json_get_int</span>(doc, <span class="s">"score"</span>));     <span class="c">-- 95</span>
+    <span class="f">print</span>(<span class="f">json_get_bool</span>(doc, <span class="s">"ok"</span>));       <span class="c">-- true</span>
+    <span class="f">print</span>(<span class="f">json_len</span>(doc, <span class="s">"tags"</span>));          <span class="c">-- 2</span>
+    <span class="f">print</span>(<span class="f">json_get_raw</span>(doc, <span class="s">"tags"</span>));     <span class="c">-- ["fsa","ev"]</span>
+  <span class="k">else</span>
+    <span class="f">print</span>(<span class="s">"invalid: "</span> .. <span class="f">json_error</span>(doc))
+  <span class="k">end</span>;
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <!-- 2. lumen fmt 缩进 -->
+    <div class="relbox" style="margin-top:44px">
+      <h4>lumen fmt：修好 elseif / else 缩进</h4>
+      <p class="hint">此前格式化后 <code>elseif</code> 比 <code>if</code> 深一级，分支体反倒与 <code>elseif</code> 同层；现在 <code>elseif</code> / <code>else</code> 与 <code>if</code> 同层，分支体相对它们再深一级。缩进口径修好后，格式化工具可以把自家标准库格式化干净。</p>
+      <div class="code">
+        <div class="code-h"><span class="path">if_elseif.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">if</span> n &lt; <span class="n">0</span> <span class="k">then</span>
+  <span class="f">print</span>(<span class="s">"neg"</span>)
+<span class="k">elseif</span> n == <span class="n">0</span> <span class="k">then</span>
+  <span class="f">print</span>(<span class="s">"zero"</span>)
+<span class="k">else</span>
+  <span class="f">print</span>(<span class="s">"pos"</span>)
+<span class="k">end</span>;</pre>
+      </div>
+    </div>
+
+    <!-- 3. 三档文案一致 / 解析边界 -->
+    <div class="pgrid" style="margin-top:44px">
+      <div class="pcard">
+        <span class="tag">三档一致</span>
+        <h4>字符串越界，三档说同一句话</h4>
+        <p>此前 native 与解释档对字符串下标越界各说一句话；本轮统一为 <code>字符串越界：下标 N，长度 M</code>，<code>char_at</code> 为 <code>char_at 越界：下标 N，长度 M</code>。fast / <code>--legacy</code> / 解释档三档逐字节相同，位置带 <code>[文件:行]</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">解析边界</span>
+        <h4>只做校验与取值，不做对象模型</h4>
+        <p>解析侧不构造 JSON、不做美化输出；重复键取最后一次出现，<code>json_keys</code> 按首次出现顺序返回去重后的键；数字只认 RFC 8259 形态，前导零、尾随小数点、指数缺数字均判非法。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== v0.15.0 新增 ===== -->
 <section class="sec release" id="v0150">
   <div class="wrap">
@@ -1749,7 +1822,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.15.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.16.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -2059,6 +2132,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
+  {id:"v0160", href:"#v0160"},
   {id:"v0150", href:"#v0150"},
   {id:"v0140", href:"#v0140"},
   {id:"perf",  href:"#perf"},

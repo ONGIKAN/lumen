@@ -1,0 +1,11 @@
+apps/http-lab/main.lm
+examples/wordcount.lm
+std/examples/http_parse_test.lm
+std/fs.lm
+std/json.lm
+std/math.lm
+std/path.lm
+std/sort.lm
+std/string.lm
+std/test.lm
+std/time.lm

@@ -41,7 +41,7 @@ struct Case {
 }
 
 /// 五个覆盖类：数组越界、字符串下标越界、除零、取模零（数组写越界顺带覆盖）。
-/// 注：字符串越界的三档文案本就不一致（既有差异，本波次不改文案），故分档断言。
+/// S30 起字符串越界三档文案已统一（`字符串越界：下标 X，长度 N`），不再分档断言。
 const CASES: &[Case] = &[
     Case {
         name: "array_oob",
@@ -61,7 +61,7 @@ const CASES: &[Case] = &[
         name: "string_oob",
         src: "function main(): int\n  local s = \"abc\";\n  local c = s[5];\n  return 0\nend\n",
         msg_interp: "字符串越界：下标 5，长度 3",
-        msg_native: "字符串越界，下标 5",
+        msg_native: "字符串越界：下标 5，长度 3",
         line: 3,
     },
     Case {

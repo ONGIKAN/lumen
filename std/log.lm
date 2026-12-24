@@ -43,7 +43,7 @@ module log
 
   -- 新建 logger。level 为写入阈值（见文件头）；echo 控制是否同步打印到 stdout。
   export function lg_open(path: string, level: int, echo: bool): Logger
-    return Logger { path = path, level = level, echo = echo, count = 0 }
+    return Logger{path = path, level = level, echo = echo, count = 0}
   end
 
   -- 私有：按级别写一条；返回更新后的 logger（count+1，仅计入实际写出的消息）。

@@ -1,5 +1,5 @@
 -- 函数返回新数组；空数组 push 到 50 个元素（走容量扩张）
-function squares(n: int) : int[]
+function squares(n: int): int[]
   local a: int[] = [];
   for i = 0, n - 1 do push(a, i * i) end;
   return a

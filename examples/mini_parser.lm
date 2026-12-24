@@ -29,11 +29,11 @@ end
 
 function parse_factor(s: string, p: int[]): int
   skip_spaces(s, p);
-  if p[0] < #s and s[p[0]] == 45 then        -- 负号
+  if p[0] < #s and s[p[0]] == 45 then  -- 负号
     p[0] = p[0] + 1;
     return -parse_factor(s, p)
   end;
-  if p[0] < #s and s[p[0]] == 40 then        -- '('
+  if p[0] < #s and s[p[0]] == 40 then  -- '('
     p[0] = p[0] + 1;
     local v = parse_expr(s, p);
     skip_spaces(s, p);
@@ -99,12 +99,12 @@ end
 
 function main(): int
   local cases: string[] = [
-    "1 + 2 * 3",
-    "(1 + 2) * 3",
-    "10 - 4 - 3",
-    "2 * (3 + 4) * 5",
-    "-7 + 20 / 4",
-    "((((42))))"
+  "1 + 2 * 3",
+  "(1 + 2) * 3",
+  "10 - 4 - 3",
+  "2 * (3 + 4) * 5",
+  "-7 + 20 / 4",
+  "((((42))))"
   ];
   for i = 0, #cases - 1 do
     print(cases[i] .. " = " .. to_string(eval_str(cases[i])))

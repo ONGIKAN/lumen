@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "tool": "bench/buildtime.sh",
+  "generated_at": "2026-12-25T06:18:48+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/build_baseline.json",
+  "tolerance_pct": 50,
+  "state": {
+    "cpu_model": "Intel(R) Xeon(R) Platinum 8457C",
+    "nproc": 4,
+    "rustc": "1.100.1",
+    "state_mismatch": true,
+    "state_reasons": ["CPU 型号与基线不同（基线：Intel(R) Xeon(R) 6986P-C；本次：Intel(R) Xeon(R) Platinum 8457C）"]
+  },
+  "overall": "fail",
+  "exit_code": 1,
+  "timings": {"full_seconds": 15.385, "incremental_seconds": 5.154, "full_pct": 29.6, "incremental_pct": 102.7, "full_over_threshold": 0, "incremental_over_threshold": 1}
+}

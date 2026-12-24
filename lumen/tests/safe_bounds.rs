@@ -8,7 +8,7 @@
 //!
 //! 另含一个负对照：`for i = 0, #a - 1` 不得报错、退出码 0、输出与解释档逐字节一致。
 //!
-//! 注意：字符串越界的三档文案本就不一致（既有差异，本波次不改文案），故分档断言。
+//! S30 起字符串越界三档文案已统一（`字符串越界：下标 X，长度 N`），不再分档断言。
 
 use std::fs;
 use std::path::PathBuf;
@@ -91,11 +91,11 @@ const CASES: &[Case] = &[
         want_stdout: "",
     },
     Case {
-        // 5. string 下标越界（文案三档不一致，分档断言）
+        // 5. string 下标越界（S30 起三档文案统一）
         name: "string_oob",
         src: "function main(): int\n  local s = \"abc\";\n  local c = s[5];\n  return 0\nend\n",
         msg_interp: "字符串越界：下标 5，长度 3",
-        msg_native: "字符串越界，下标 5",
+        msg_native: "字符串越界：下标 5，长度 3",
         line: 3,
         good: false,
         want_stdout: "",

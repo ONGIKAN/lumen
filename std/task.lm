@@ -16,7 +16,7 @@ module task
 
   -- 空调度器。
   export function tk_sched(): Sched
-    return Sched { names = [], every_ms = [], last_ms = [], runs = [] }
+    return Sched{names = [], every_ms = [], last_ms = [], runs = []}
   end
 
   -- 注册周期任务；now 为注册时刻（同时记为上次执行时刻）。返回更新后的调度器。
@@ -100,12 +100,12 @@ module task
 
   -- 建一个容量为 cap 的 int 通道（cap=0 为无缓冲）。
   export function tk_chan(cap: int): chan[int]
-    return chan[int](cap)
+    return chan[int] (cap)
   end
 
   -- 建一个初值 0 的共享 int 计数。
   export function tk_counter(): shared[int]
-    return shared[int](0)
+    return shared[int] (0)
   end
 
   -- 起 n 个工人消费 jobs；返回 n。工人在 chan 关闭后排空剩余任务退出。

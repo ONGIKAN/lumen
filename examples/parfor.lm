@@ -11,7 +11,7 @@ end
 
 function main(): int
   local n = 600;
-  local acc = shared[int](0);
+  local acc = shared[int] (0);
   parfor i = 1, n do
     acc.fetch_add(cell(i))
   end;

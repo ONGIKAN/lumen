@@ -179,6 +179,18 @@ static void lm_fatal_idx(i64 i, i64 n) {
   snprintf(b, sizeof b, "数组越界：下标 %lld，长度 %lld", (long long)i, (long long)n);
   lm_fatal(b);
 }
+/* 字符串越界：与解释器文案保持一致（下标 k，长度 n） */
+static void lm_fatal_str_idx(i64 i, i64 n) {
+  char b[320];
+  snprintf(b, sizeof b, "字符串越界：下标 %lld，长度 %lld", (long long)i, (long long)n);
+  lm_fatal(b);
+}
+/* char_at 越界：与解释器文案保持一致（下标 k，长度 n） */
+static void lm_fatal_char_at_idx(i64 i, i64 n) {
+  char b[320];
+  snprintf(b, sizeof b, "char_at 越界：下标 %lld，长度 %lld", (long long)i, (long long)n);
+  lm_fatal(b);
+}
 /* 下标检查。默认被 -DLM_NO_BOUNDS 编译掉 —— 与 C 基准同一口径（C 也不查边界）。
    要诊断越界请用 `lumen build --safe`，那时这里的 do{}while 才真的存在。 */
 #ifdef LM_NO_BOUNDS
@@ -188,11 +200,6 @@ static void lm_fatal_idx(i64 i, i64 n) {
     if (LM_UNLIKELY((unsigned long long)(i) >= (unsigned long long)(n))) lm_fatal_idx((i), (n)); \
   } while (0)
 #endif
-static void lm_fatal_i(const char* msg, i64 x) {
-  char b[320];
-  snprintf(b, sizeof b, "%s %lld", msg, x);
-  lm_fatal(b);
-}
 
 static inline lm_val Vvoid(void) { lm_val v; memset(&v,0,sizeof v); v.t=T_VOID; return v; }
 static inline lm_val Vint(i64 i) { lm_val v; memset(&v,0,sizeof v); v.t=T_INT; v.u.i=i; return v; }
@@ -1105,7 +1112,7 @@ static lm_val lm_len(lm_val v) {
 static lm_val lm_idx_get(lm_val c, lm_val i) {
   if (c.t == T_STR) {
     i64 k = lm_numi(i);
-    if (k < 0 || k >= c.u.s->len) lm_fatal_i("字符串越界，下标", k);
+    if (k < 0 || k >= c.u.s->len) lm_fatal_str_idx(k, c.u.s->len);
     return Vint((unsigned char)c.u.s->data[k]);
   }
   if (c.t == T_ARR) {
@@ -1220,7 +1227,7 @@ static lm_val lm_find(lm_val h, lm_val n) {
 static lm_val lm_char_at(lm_val s, lm_val i) {
   if (s.t != T_STR) lm_fatal("char_at 第一个参数必须是 string");
   i64 k = lm_numi(i);
-  if (k < 0 || k >= s.u.s->len) lm_fatal_i("char_at 越界，下标", k);
+  if (k < 0 || k >= s.u.s->len) lm_fatal_char_at_idx(k, s.u.s->len);
   return Vint((unsigned char)s.u.s->data[k]);
 }
 static lm_val lm_ord(lm_val s) {

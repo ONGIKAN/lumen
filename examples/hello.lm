@@ -7,7 +7,7 @@ function main(): int
   local x: int = 42;
   local s = "hi" .. "!";
   local arr: int[] = [1, 2, 3];
-  local m: map[string, int] = { a = 1, b = 2 };
+  local m: map[string, int] = {a = 1, b = 2};
   print("hello, lumen");
   print(add(x, 1));
   print(#arr);

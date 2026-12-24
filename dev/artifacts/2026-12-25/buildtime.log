@@ -1,0 +1,173 @@
+== 全量构建：touch src/*.rs → cargo build --release --offline
+   Compiling lumen v0.15.0 (lumen)
+warning: unreachable expression
+   --> src/interp.rs:362:13
+    |
+ 54 |       ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+    |                          ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+362 | /             return rterr!(
+363 | |                 "extern {} 需要 {} 个实参，实际 {} 个",
+364 | |                 e.name,
+365 | |                 need,
+366 | |                 args.len()
+367 | |             );
+    | |_____________^ unreachable expression
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable expression
+   --> src/interp.rs:485:13
+    |
+ 54 |       ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+    |                          ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+485 | /             return rterr!(
+486 | |                 "闭包期望 {} 个参数，实际 {}",
+487 | |                 cv.params.len(),
+488 | |                 args.len()
+489 | |             );
+    | |_____________^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1103:29
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1103 |                     None => return rterr!("spawn 的目标函数 {} 不存在", fname),
+     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1185:21
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1185 |                     return rterr!("future 只有 get()，没有 {}()", name);
+     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1196:25
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1196 |                         return rterr!("向已关闭的 chan 发送");
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable pattern
+   --> src/ast.rs:436:32
+    |
+435 |         Exp::Unary(_, a) | Exp::SharedCtor(_, a) | Exp::Index(a, _) => exp_names(a, locals, out, seen),
+    |                                                    ---------------- matches all the relevant values
+436 |         Exp::Binary(_, a, b) | Exp::Index(a, b) => {
+    |                                ^^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `term` is never read
+    --> src/jit.rs:1890:13
+     |
+1890 |             term = false;
+     |             ^^^^^^^^^^^^ this value is reassigned later and never used
+1891 |         }
+1892 |         term = gen_stat(b, vars, nv, cx, s, *pos, stack);
+     |         ------------------------------------------------ `term` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `lumen` (lib) generated 7 warnings
+    Finished `release` profile [optimized] target(s) in 15.22s
+   全量构建 15.385s
+== 增量构建：touch src/main.rs → cargo build --release --offline
+warning: unreachable expression
+   --> src/interp.rs:362:13
+    |
+ 54 |       ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+    |                          ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+362 | /             return rterr!(
+363 | |                 "extern {} 需要 {} 个实参，实际 {} 个",
+364 | |                 e.name,
+365 | |                 need,
+366 | |                 args.len()
+367 | |             );
+    | |_____________^ unreachable expression
+    |
+    = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable expression
+   --> src/interp.rs:485:13
+    |
+ 54 |       ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+    |                          ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+485 | /             return rterr!(
+486 | |                 "闭包期望 {} 个参数，实际 {}",
+487 | |                 cv.params.len(),
+488 | |                 args.len()
+489 | |             );
+    | |_____________^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1103:29
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1103 |                     None => return rterr!("spawn 的目标函数 {} 不存在", fname),
+     |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1185:21
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1185 |                     return rterr!("future 只有 get()，没有 {}()", name);
+     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable expression
+    --> src/interp.rs:1196:25
+     |
+  54 |     ($($arg:tt)*) => { return Err(RtError { msg: format!($($arg)*), short: None, loc: None }) };
+     |                        ---------------------------------------------------------------------- any code following this expression is unreachable
+...
+1196 |                         return rterr!("向已关闭的 chan 发送");
+     |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ unreachable expression
+
+warning: unreachable pattern
+   --> src/ast.rs:436:32
+    |
+435 |         Exp::Unary(_, a) | Exp::SharedCtor(_, a) | Exp::Index(a, _) => exp_names(a, locals, out, seen),
+    |                                                    ---------------- matches all the relevant values
+436 |         Exp::Binary(_, a, b) | Exp::Index(a, b) => {
+    |                                ^^^^^^^^^^^^^^^^ no value can reach this
+    |
+    = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `term` is never read
+    --> src/jit.rs:1890:13
+     |
+1890 |             term = false;
+     |             ^^^^^^^^^^^^ this value is reassigned later and never used
+1891 |         }
+1892 |         term = gen_stat(b, vars, nv, cx, s, *pos, stack);
+     |         ------------------------------------------------ `term` is overwritten here before the previous value is read
+     |
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `lumen` (lib) generated 7 warnings
+   Compiling lumen v0.15.0 (lumen)
+    Finished `release` profile [optimized] target(s) in 4.92s
+   增量构建 5.154s
+buildtime.sh: ⚠ 机器状态与基线不可比——本次读数与基线不可比，结论仅供参考：
+  - CPU 型号与基线不同（基线：Intel(R) Xeon(R) 6986P-C；本次：Intel(R) Xeon(R) Platinum 8457C）
+  当前指纹：cpu_model=Intel(R) Xeon(R) Platinum 8457C，nproc=4，rustc=1.100.1，loadavg=2.67/2.05/1.02
+  基线指纹：cpu_model=Intel(R) Xeon(R) 6986P-C，nproc=4，rustc_major=1.100
+  全量          15.385s  基线    11.868s     29.6%
+  增量           5.154s  基线     2.543s    102.7%
+  ✗ 增量构建超阈值 50%
+== 构建耗时 JSON 已写入 dev/artifacts/2026-12-25/buildtime.json（总体：fail）
+== 失败：inc(+102.7%)

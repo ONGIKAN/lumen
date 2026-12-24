@@ -27,7 +27,7 @@ function main(): int
   end;
 
   -- 2. ginset：四周内缩，宽高收到合法值
-  local r = UiRect { x = 10, y = 20, w = 100, h = 60 };
+  local r = UiRect{x = 10, y = 20, w = 100, h = 60};
   local q = ginset(r, 5, 4);
   if q.x == 15 and q.y == 24 and q.w == 90 and q.h == 52 then
     pass = pass + 1
@@ -46,7 +46,7 @@ function main(): int
   end;
 
   -- 3. gsplit_row：3 列均分，gap=10，宽 300 → 每格 (300-20)/3=93
-  local base = UiRect { x = 0, y = 0, w = 300, h = 60 };
+  local base = UiRect{x = 0, y = 0, w = 300, h = 60};
   local col0 = gsplit_row(base, 3, 10, 0);
   local col2 = gsplit_row(base, 3, 10, 2);
   if col0.x == 0 and col0.w == 93 and col2.x == 206 and col2.w == 93 then
@@ -76,7 +76,7 @@ function main(): int
   end;
 
   -- 5. ghit：命中 / 边界 / 外侧
-  local hr = UiRect { x = 10, y = 10, w = 50, h = 50 };
+  local hr = UiRect{x = 10, y = 10, w = 50, h = 50};
   if ghit(hr, 20, 20) and ghit(hr, 10, 10) then
     pass = pass + 1
   else

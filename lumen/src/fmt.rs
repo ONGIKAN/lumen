@@ -26,14 +26,36 @@
 
 use crate::token::{Kw, Sym, Tok, Token};
 
-/// 统计每一行的"打开块"与"关闭块"次数
-fn scan(src: &str, toks: &[Token]) -> Vec<(usize, usize)> {
+/// 行首关键字种类：用于决定本行是否先回退一层缩进。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Lead {
+    /// 普通行
+    Normal = 0,
+    /// `end` 开头：本行对齐到上一层，且本行结束后深度真正减一。
+    End = 1,
+    /// `elseif` / `else` 开头：与对应 `if` 同层对齐；本行结束后深度不变，
+    /// 后续分支体仍回到 `if` 块内部这一层。
+    Alt = 2,
+}
+
+/// 统计每一行的"打开块"与"关闭块"次数，以及行首关键字种类。
+fn scan(src: &str, toks: &[Token]) -> (Vec<(usize, usize)>, Vec<Lead>) {
     let last_line = src.lines().count().max(1);
     let mut per: Vec<(usize, usize)> = vec![(0, 0); last_line + 1];
+    let mut lead: Vec<Lead> = vec![Lead::Normal; last_line + 1];
+    let mut seen: Vec<bool> = vec![false; last_line + 1];
     for t in toks {
         let ln = t.pos.line as usize;
         if ln == 0 || ln > last_line {
             continue;
+        }
+        if !seen[ln] {
+            seen[ln] = true;
+            lead[ln] = match kw(t) {
+                Some(Kw::End) => Lead::End,
+                Some(Kw::Elseif) | Some(Kw::Else) => Lead::Alt,
+                _ => Lead::Normal,
+            };
         }
         let slot = &mut per[ln];
         match &t.tok {
@@ -44,17 +66,7 @@ fn scan(src: &str, toks: &[Token]) -> Vec<(usize, usize)> {
             _ => {}
         }
     }
-    per
-}
-
-/// 行首是否以 `end` 开头（用于把 end 对齐到上一层）
-fn line_starts_with_end(src: &str, line_no: usize) -> bool {
-    if let Some(l) = src.lines().nth(line_no.saturating_sub(1)) {
-        let t = l.trim_start();
-        t == "end" || t.starts_with("end;") || t.starts_with("end ") || t.starts_with("end,")
-    } else {
-        false
-    }
+    (per, lead)
 }
 
 /// 逐行扫描得到的行级信息
@@ -448,7 +460,7 @@ pub fn format_src(src: &str) -> String {
         return src.to_string();
     }
 
-    let per = scan(src, &toks);
+    let (per, lead) = scan(src, &toks);
     let scans = scan_lines(src);
     let mut out = String::new();
     let mut depth: i64 = 0;
@@ -466,8 +478,10 @@ pub fn format_src(src: &str) -> String {
         }
         blank_run = 0;
         let (opens, closes) = per.get(ln).copied().unwrap_or((0, 0));
-        let starts_end = line_starts_with_end(src, ln);
-        let lead_close = if starts_end { 1 } else { 0 };
+        let lead_close = match lead.get(ln) {
+            Some(Lead::End) | Some(Lead::Alt) => 1,
+            _ => 0,
+        };
         let indent = (depth - lead_close).max(0) as usize;
 
         let line_toks: Vec<&Token> = toks

@@ -155,7 +155,20 @@ type IntSet = struct elems: int[] end
 
 ### 2.6 `std/json.lm`（module `json`）
 
-> 最小 JSON **序列化**原语，**不做解析**。**无泛型**：数组按元素类型分函数（`int[]` / `string[]`），不存在通用元素版本。
+> 本模块分**序列化侧**与**解析侧**两组原语，互补可独立使用。**无泛型**：序列化数组按元素类型分函数（`int[]` / `string[]`）；解析侧按路径取值，不构造通用对象。
+>
+> - **序列化侧**：把内存值拼成 JSON 片段，适用于向外输出 JSON 文本；片段合法性由调用方保证。
+> - **解析侧**：判断外部 JSON 文本是否合法、按路径取原始片段 / 解码取值，适用于手里已有一段 JSON 文本、需要读回内存值的场景；不构造 JSON、不做美化输出。
+
+**选型表**
+
+| 你的需求 | 用哪一侧 |
+|---|---|
+| 把内存值拼成 JSON 文本 / 报文 | 序列化侧（§2.6.1） |
+| 校验一段外部 JSON 是否合法、拿拒绝原因 | 解析侧 `json_valid` / `json_error` |
+| 按路径判断类型、取原始片段 / 解码取值 / 数成员 / 取键名 | 解析侧（§2.6.2 `json_type` / `json_get_raw` / `json_get_*` / `json_len` / `json_keys`） |
+
+#### 2.6.1 序列化侧
 
 | 签名 | 行为 | 非法参数行为 |
 |---|---|---|
@@ -168,6 +181,32 @@ type IntSet = struct elems: int[] end
 | `json_arr_int(a: int[]): string` | 整数数组 → JSON 数组；空数组 `[]` | — |
 | `json_arr_str(a: string[]): string` | 字符串数组 → JSON 数组；空数组 `[]` | — |
 | `json_obj(pairs: string[]): string` | 对象序列化。`pairs` 为扁平键值对 `["k1","v1","k2","v2"]`，值是调用方已序列化好的片段，键经 `json_str` 转义后拼接 `{...}` | 元素个数为奇数：`set_error("json_obj: 键值对个数必须为偶数")`，返回 `"{}"` |
+
+#### 2.6.2 解析侧（S35）
+
+严格按 RFC 8259 校验与取值。路径语法 `a.b[2].c`：根用 `""` 或 `"$"`；`.键` 接对象成员名，`[下标]` 只接在数组之后；键名步骤按 JSON 键的原始字节比对，键名本身不得含 `.` `[` `]`（本语法不支持转义键名）。
+
+| 签名 | 行为 | 非法参数行为 / 承诺值 |
+|---|---|---|
+| `json_valid(s: string): bool` | 判整串是否合法（允许首尾空白，拒绝尾随垃圾）；不写错误槽 | 非法返回 `false` |
+| `json_error(s: string): string` | 合法返回 `""`；非法返回 `"字节偏移 N：原因"` 一句话；不写错误槽 | — |
+| `json_type(s: string, path: string): string` | 返回 `object` / `array` / `string` / `number` / `bool` / `null` | 路径不存在或整串非法：`set_error`，返回 `""` |
+| `json_get_raw(s: string, path: string): string` | 取该路径的原始 JSON 片段（字符串含引号、对象含花括号、数组含方括号） | 失败：`set_error`，返回 `""` |
+| `json_get_string(s: string, path: string): string` | 取字符串值并解转义（`\" \\ \/ \b \f \n \r \t \uXXXX`，含代理对 `\uD83D\uDE00`） | 类型不符 / 路径不存在：`set_error`，返回 `""` |
+| `json_get_int(s: string, path: string): int` | 取整数值（含负号） | 带小数 / 指数的数字、类型不符、路径不存在：`set_error`，返回 `0`；超出 int64 位数（>20 位）按越界处理 |
+| `json_get_float(s: string, path: string): float` | 取浮点值（整数也按浮点读回） | 类型不符 / 路径不存在：`set_error`，返回 `0.0` |
+| `json_get_bool(s: string, path: string): bool` | 取布尔值 | 类型不符 / 路径不存在：`set_error`，返回 `false` |
+| `json_len(s: string, path: string): int` | 数组元素数 / 对象成员数（重复键计为两个成员） | 不是容器：`set_error`，返回 `0` |
+| `json_keys(s: string, path: string): string[]` | 对象的键，按首次出现顺序返回，重复键去重 | 不是对象 / 路径不存在：`set_error`，返回空表 |
+
+**解析边界（务必阅读）**
+
+- **数字形态**：只认 RFC 8259 形态。`01`（前导零）、`1.`（小数点后缺数字）、`1e`（指数缺数字）、`+1`、`.5`、`-`、`1e+` 均判非法；`json_get_int` 遇到带小数 / 指数的数字判类型不符。
+- **转义**：`\" \\ \/ \b \f \n \r \t` 全量支持；`\uXXXX` 解码为 UTF-8 字节；高位代理（`D800..DBFF`）后必须紧跟低位代理（`DC00..DFFF`），孤立代理 / 高位代理后接非低位代理判非法；其余转义符（如 `\x`）判非法。字符串内裸控制字符（< 0x20，含裸 tab / CR / LF）判非法。
+- **重复键**：后者覆盖前者（查找取最后一次出现）；`json_keys` 按首次出现顺序返回去重后的键。
+- **嵌套上限**：解析显式栈迭代，嵌套超过 200 层判非法并写错误槽，不崩；200 层及以内合法。
+- **路径失败**：下标越界、对象用下标、数组用成员名、叶子值继续下钻、键不存在，一律 `set_error` 并返回承诺零值，不崩、不返回半截片段。
+- **整串非法**：上述取值 API 在整串非法时按「路径不存在」处理并写错误槽；`json_valid` / `json_error` 本身不写错误槽。
 
 ### 2.7 `std/fs.lm`（module `fs`）
 
@@ -304,7 +343,7 @@ PASS 2 / FAIL 1
 - **字符串按字节复制**：拼接、切分都会产生新字符串，没有 rope 或写时共享；长文本处理性能见使用手册第 18 章。
 - **第二批类型固定**：`map` 键固定 `string` / 值固定 `int`，`set` 元素固定 `int`，JSON 数组只提供 `int[]` / `string[]` 两套；没有泛型，不存在 `T` 版本。
 - **第二批值语义**：`map` / `set` 的写操作因结构体按值拷贝，必须返回更新后的容器并由调用方重新接回；直接丢弃返回值会导致标量字段（容量 / 长度）不回写。
-- **JSON 只序列化不解析**：`json_obj` 的值片段由调用方保证是合法 JSON；本批不做对象嵌套构造、不做格式校验（除键值对偶数个）。
+- **JSON 双侧分工**：序列化侧（`json_obj` 等）的值片段由调用方保证是合法 JSON，不做对象嵌套构造；解析侧（S35，见 §2.6.2）负责 RFC 8259 校验、路径导航与解码取值，不构造 JSON。
 - **哈希表键顺序**：`map_keys` 按槽位下标顺序返回，不等于插入顺序；需要有序输出时由调用方自行排序。
 - **`bool[]` 读写缺口（已修）**：此前运行时 `lm_push` / `lm_idx_get` / `lm_idx_set` 缺少 `T_BARR` 分支，结构体字段上的 `bool[]` 在默认 C 后端报“push 的第一个参数必须是数组”，在 `--legacy` 档报“该类型不支持下标赋值”。现已在运行时补齐 `T_BARR` 的 `push`、下标读、下标写路径（越界检查复用与解释器同文案的 `LM_CHECK_IDX`），代码生成侧补全 `for..in` 遍历 `bool[]` 的特化分支；`StrIntMap.used` 已从 `int[]` 的 0/1 标志改回原生 `bool[]`。元素读 / 元素写 / `push` / `#b` 长度 / 遍历 / 越界报错文案在解释档、默认 C 后端、`--legacy` 三档逐字节一致，回归用例见 `lumen/tests/barr.rs`。剩余边界：`T_SARR`（结构体数组）的槽位写回路径不在本批范围内。
 
@@ -355,7 +394,7 @@ PASS 2 / FAIL 1
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
   - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_json_parse.rs`（S35 JSON 解析侧：六类合法文档与全部非法边界、`json_error` 偏移与原因、类型判定、原始片段保留、转义 / `\uXXXX` / 代理对解码、四类取值兜底、容器长度与键顺序、路径越界 / 类型错配 / 叶子下钻、重复键后者覆盖、200 / 250 层嵌套；解释档、fast 后端、`--legacy` 三档逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

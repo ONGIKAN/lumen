@@ -15,7 +15,7 @@ function moved(p: Point, dx: int, dy: int): Point
 end
 
 function main(): int
-  local p: Point = Point { x = 1, y = 2 };
+  local p: Point = Point{x = 1, y = 2};
   print(p);
   print(p.x);
 
@@ -33,7 +33,7 @@ function main(): int
   print(r.x);
 
   -- 嵌套结构体 + 数组字段（数组是引用，共享缓冲）
-  local l: Line = Line { a = p, b = r, name = "seg", tags = [1, 2] };
+  local l: Line = Line{a = p, b = r, name = "seg", tags = [1, 2]};
   print(l.a.x);
   print(l.b.x);
   print(l.name);
@@ -43,10 +43,10 @@ function main(): int
   m.name = "copy";
   print(l.name);
   push(m.tags, 3);
-  print(#l.tags);          -- 数组字段共享缓冲 → 3
+  print(#l.tags);  -- 数组字段共享缓冲 → 3
 
   -- 缺省字段补零值
-  local z: Point = Point { x = 7 };
+  local z: Point = Point{x = 7};
   print(z.x);
   print(z.y);
   return 0

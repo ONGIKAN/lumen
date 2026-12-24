@@ -163,7 +163,7 @@ module http
   function h_reject(peer: string, code: string): HttpReq
     local h: string[] = [];
     push(h, "Lumen-Reject: " .. code);
-    return HttpReq { method = "", path = "", query = "", version = "", headers = h, body = "", peer = peer }
+    return HttpReq{method = "", path = "", query = "", version = "", headers = h, body = "", peer = peer}
   end
 
   -- 状态码 reason 短语；未收录返回空串（序列化时状态行不带短语）。
@@ -191,7 +191,7 @@ module http
   -- 构造响应：status 状态码，ctype Content-Type，body 响应体（按字节）。
   export function ht_res(status: int, ctype: string, body: string): HttpRes
     local e: string[] = [];
-    return HttpRes { status = status, ctype = ctype, body = body, extra = e }
+    return HttpRes{status = status, ctype = ctype, body = body, extra = e}
   end
 
   -- text/plain 响应（UTF-8 声明）。
@@ -308,7 +308,7 @@ module http
     if #body > cl then
       body = substr(body, 0, cl)
     end;
-    return HttpReq { method = method, path = path, query = query, version = version, headers = headers, body = body, peer = peer }
+    return HttpReq{method = method, path = path, query = query, version = version, headers = headers, body = body, peer = peer}
   end
 
   -- 从 fd 读一个完整请求：先攒到头部块结束，再按 Content-Length 收 body。
@@ -412,7 +412,7 @@ module http
   export function ht_route_new(): Router
     local n: string[] = [];
     local ids: int[] = [];
-    return Router { names = n, ids = ids }
+    return Router{names = n, ids = ids}
   end
 
   -- 注册一条路由：method 如 "GET"，path 如 "/health"，id 为命中后返回的编号。

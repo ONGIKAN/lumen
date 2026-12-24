@@ -1,6 +1,6 @@
 -- map 的值是数组：按 key 取出后 push 与读回
 function main(): int
-  local m: map[string, int[]] = { a = [1, 2], b = [] };
+  local m: map[string, int[]] = {a = [1, 2], b = []};
   push(m["a"], 3);
   push(m["b"], 7);
   print(#m["a"], #m["b"], m["a"][2], m["b"][0]);

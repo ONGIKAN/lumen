@@ -1,5 +1,5 @@
 -- 数组传参是共享引用：被调函数 push/写回都影响调用方
-function grow(a: int[], k: int) : int
+function grow(a: int[], k: int): int
   for i = 0, k - 1 do push(a, i * 3) end;
   return #a
 end

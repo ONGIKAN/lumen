@@ -20,7 +20,7 @@ module widgets
   export function wg_titlebar(win: int, r: UiRect, title: string, subtitle: string, th: UiTheme)
     gfill(win, r, th.panel2);
     -- 左侧强调色竖条
-    gfill(win, UiRect { x = r.x, y = r.y, w = 4, h = r.h }, th.accent);
+    gfill(win, UiRect{x = r.x, y = r.y, w = 4, h = r.h}, th.accent);
     gtext(win, r.x + 14, r.y + 18, title, th.text, 19);
     if #subtitle > 0 then
       gtext_right(win, r.x + r.w - 12, r.y + 18, subtitle, th.muted, 14)
@@ -69,7 +69,7 @@ module widgets
     end;
     local pct = to_string(pc) .. "%";
     gtext_right(win, r.x + r.w - 4, r.y + 10, pct, th.muted, 14);
-    local track = UiRect { x = r.x, y = r.y + 18, w = r.w, h = 8 };
+    local track = UiRect{x = r.x, y = r.y + 18, w = r.w, h = 8};
     ggauge(win, track, pc, th.accent)
   end
 
@@ -79,7 +79,7 @@ module widgets
     local pad = 6;
     local bw = tw + pad * 2;
     local bh = 16;
-    gfill(win, UiRect { x = x, y = y, w = bw, h = bh }, bg);
+    gfill(win, UiRect{x = x, y = y, w = bw, h = bh}, bg);
     gtext(win, x + pad, y + 11, s, fg, 14);
     return bw
   end

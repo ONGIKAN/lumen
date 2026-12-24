@@ -26,8 +26,8 @@ module gui
 
   -- 主题调色板；面板/背景/文本/强调色等集中在这里，widgets 按字段取色。
   type UiTheme = struct bg: int, panel: int, panel2: int, text: int, muted: int,
-                       accent: int, accent2: int, ok: int, warn: int, danger: int,
-                       border: int end
+    accent: int, accent2: int, ok: int, warn: int, danger: int,
+    border: int end
 
   -- 私有：把分量夹到 0..255（避免越界颜色导致不可预期的低位污染）。
   function byte(v: int): int
@@ -71,7 +71,7 @@ module gui
     local h = r.h - pad * 2;
     if w < 0 then w = 0 end;
     if h < 0 then h = 0 end;
-    return UiRect { x = x, y = y, w = w, h = h }
+    return UiRect{x = x, y = y, w = w, h = h}
   end
 
   -- 私有：把数组元素夹到 [0, mv]；负值按 0，满格按 mv。
@@ -87,21 +87,21 @@ module gui
 
   -- 深色主题（契约参考色值）。
   export function gtheme_dark(): UiTheme
-    return UiTheme {
-      bg = 0x0B1220, panel = 0x111C2E, panel2 = 0x16233A,
-      text = 0xE2E8F0, muted = 0x94A3B8, accent = 0x8B5CF6,
-      accent2 = 0x22D3EE, ok = 0x34D399, warn = 0xFBBF24,
-      danger = 0xF87171, border = 0x1E293B
+    return UiTheme{
+    bg = 0x0B1220, panel = 0x111C2E, panel2 = 0x16233A,
+    text = 0xE2E8F0, muted = 0x94A3B8, accent = 0x8B5CF6,
+    accent2 = 0x22D3EE, ok = 0x34D399, warn = 0xFBBF24,
+    danger = 0xF87171, border = 0x1E293B
     }
   end
 
   -- 浅色主题；与深色同字段，便于 widgets 直接换肤。
   export function gtheme_light(): UiTheme
-    return UiTheme {
-      bg = 0xF1F5F9, panel = 0xFFFFFF, panel2 = 0xE2E8F0,
-      text = 0x0F172A, muted = 0x64748B, accent = 0x7C3AED,
-      accent2 = 0x0891B2, ok = 0x059669, warn = 0xD97706,
-      danger = 0xDC2626, border = 0xCBD5E1
+    return UiTheme{
+    bg = 0xF1F5F9, panel = 0xFFFFFF, panel2 = 0xE2E8F0,
+    text = 0x0F172A, muted = 0x64748B, accent = 0x7C3AED,
+    accent2 = 0x0891B2, ok = 0x059669, warn = 0xD97706,
+    danger = 0xDC2626, border = 0xCBD5E1
     }
   end
 
@@ -152,7 +152,7 @@ module gui
     local key = (e / 281474976710656) % 256;
     local x = (e / 16777216) % 16777216;
     local y = e % 16777216;
-    return UiEvent { kind = kind, key = key, x = x, y = y }
+    return UiEvent{kind = kind, key = key, x = x, y = y}
   end
 
   -- 直接转发内建文本绘制；size 为真实像素字号（<=0 取默认 14，夹紧到 8..96）；Xft 后端可渲染中文等 CJK，缺字自动换 CJK 后备字体，回退核心字体时非 ASCII 画成 `?`。
@@ -209,7 +209,7 @@ module gui
     local h = r.h - dy * 2;
     if w < 0 then w = 0 end;
     if h < 0 then h = 0 end;
-    return UiRect { x = x, y = y, w = w, h = h }
+    return UiRect{x = x, y = y, w = w, h = h}
   end
 
   -- 私有：n 格均分（横/竖共用），返回第 i 格；n<=1 原样返回 r。
@@ -227,13 +227,13 @@ module gui
       local cell = total / n;
       if cell < 0 then cell = 0 end;
       local y = r.y + idx * (cell + g);
-      return UiRect { x = r.x, y = y, w = r.w, h = cell }
+      return UiRect{x = r.x, y = y, w = r.w, h = cell}
     end;
     local total = r.w - g * (n - 1);
     local cell = total / n;
     if cell < 0 then cell = 0 end;
     local x = r.x + idx * (cell + g);
-    return UiRect { x = x, y = r.y, w = cell, h = r.h }
+    return UiRect{x = x, y = r.y, w = cell, h = r.h}
   end
 
   -- 横排均分：把 r 分成 n 列（列间 gap 像素），返回第 i 列（从 0 起）。
@@ -284,7 +284,7 @@ module gui
       end;
       local bx = p.x + i * cellw + (cellw - bw) / 2;
       local by = p.y + p.h - bh;
-      gfill(win, UiRect { x = bx, y = by, w = bw, h = bh }, color);
+      gfill(win, UiRect{x = bx, y = by, w = bw, h = bh}, color);
       i = i + 1
     end
   end
@@ -331,7 +331,7 @@ module gui
     gfill(win, p, 0x1E293B);
     local fw = p.w * pc / 100;
     if fw > 0 then
-      gfill(win, UiRect { x = p.x, y = p.y, w = fw, h = p.h }, color)
+      gfill(win, UiRect{x = p.x, y = p.y, w = fw, h = p.h}, color)
     end;
     gstroke(win, p, 0x334155, 1)
   end

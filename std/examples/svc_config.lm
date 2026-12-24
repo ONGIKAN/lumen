@@ -18,18 +18,18 @@ function main(): int
   local r = 0;
 
   local text = "# 顶层注释\n" ..
-    "; 分号注释\n" ..
-    "\n" ..
-    "host = example.com\n" ..
-    "port = 8080\n" ..
-    "port = 9090\n" ..
-    "\n" ..
-    "[server]\n" ..
-    "name = \"Alpha Server\"\n" ..
-    "greeting = hello world\n" ..
-    "mode = production\n" ..
-    "debug = yes\n" ..
-    "features = \"a;b\"\n";
+  "; 分号注释\n" ..
+  "\n" ..
+  "host = example.com\n" ..
+  "port = 8080\n" ..
+  "port = 9090\n" ..
+  "\n" ..
+  "[server]\n" ..
+  "name = \"Alpha Server\"\n" ..
+  "greeting = hello world\n" ..
+  "mode = production\n" ..
+  "debug = yes\n" ..
+  "features = \"a;b\"\n";
 
   local c = cf_parse(text, "inline-test");
 

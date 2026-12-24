@@ -79,7 +79,7 @@ module config
 
   -- 解析一段配置文本。source 记录来源（文件路径或描述），随 Cfg 带出。
   export function cf_parse(text: string, source: string): Cfg
-    local c = Cfg { keys = [], vals = [], source = source };
+    local c = Cfg{keys = [], vals = [], source = source};
     local n = #text;
     if n == 0 then
       return c
@@ -129,7 +129,7 @@ module config
     local text = read_file_ok(path);
     if has_error() == 1 then
       clear_error();
-      return Cfg { keys = [], vals = [], source = "config: 读取失败: " .. path }
+      return Cfg{keys = [], vals = [], source = "config: 读取失败: " .. path}
     end;
     return cf_parse(text, path)
   end

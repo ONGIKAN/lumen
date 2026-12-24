@@ -1,7 +1,7 @@
-# Lumen v0.15.0
+# Lumen v0.16.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.15.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.16.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,30 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是界面文本与中文处理：GUI 文本字号按真实像素给出，字体家族可换、缺字回退 CJK 后备；`std/string` 补上按 UTF-8 码点的一组 API；借用读越界的报错行号三档对齐到绑定点；验收链补上逐步计时与构建耗时护栏。
+这个版本的重点是工具链与标准库收口：`std/json` 补上解析侧，能校验外部 JSON 文本并按路径取值；`lumen fmt` 修好 `elseif` / `else` 缩进；字符串越界文案在 fast / `--legacy` / 解释档三档统一为同一句话并带位置。
+
+## v0.16.0 新增了什么
+
+**`std/json` 补上解析侧；`lumen fmt` 修好分支缩进；字符串越界文案三档对齐。**
+
+- **`std/json` 解析侧**：新增 `json_valid` / `json_error` / `json_type` / `json_get_raw` / `json_get_string` / `json_get_int` / `json_get_float` / `json_get_bool` / `json_len` / `json_keys`，路径语法 `a.b[2].c`（根用 `""` 或 `"$"`）。合法串 `json_valid` 为真，`json_error` 返回 `""`；不合法返回「字节偏移 + 原因」一句话。取值按类型解码，路径不存在或类型不符写错误槽并返回承诺零值（string `""`、int `0`、float `0.0`、bool `false`、`string[]` 空表）。既有序列化函数一行未改。
+- **解析边界（不夸大）**：解析侧只做合法性校验与路径取值，不构造通用对象模型、不做美化输出；键名步骤按原始字节比对，不支持含 `.` `[` `]` 的键名；嵌套上限 200 层；重复键取最后一次出现，`json_keys` 按首次出现顺序返回去重后的键。
+
+```lm
+import "../json.lm"
+
+function main(): int
+  local doc = "{\"name\":\"车队\",\"score\":95,\"ok\":true}";
+  if json_valid(doc) then
+    print(json_get_string(doc, "name"));  -- 车队
+    print(json_get_int(doc, "score"));    -- 95
+  end;
+  return 0
+end
+```
+
+- **`lumen fmt` 修好 `elseif` / `else` 缩进**：此前格式化后 `elseif` 比 `if` 深一级、分支体反倒与 `elseif` 同层；现在 `elseif` / `else` 与 `if` 同层，分支体相对它们再深一级。缩进口径修好后，格式化工具可以把自家标准库格式化干净。
+- **字符串越界文案三档统一**：native 与解释档此前各说一句话；本轮统一为 `字符串越界：下标 N，长度 M`，`char_at` 为 `char_at 越界：下标 N，长度 M`。fast / `--legacy` / 解释档三档逐字节相同，位置带 `[文件:行]`。
 
 ## v0.15.0 新增了什么
 
@@ -250,7 +273,7 @@ lumen/            编译器（Rust）：src/ 是全部实现
   src/lsp.rs      lumen lsp
 selfhost/         用 Lumen 写的编译器 + 自举脚本
 examples/         21 个示例程序（verify.sh 双档比对的对象）
-std/              标准库：math / string / list（第一批）、map / set / json（第二批）、fs / time（第三批，见 docs/std.md）
+std/              标准库：math / string / list（第一批）、map / set / json（第二批，json 为序列化 + 解析）、fs / time（第三批，见 docs/std.md）
 grammar-tests/    语法用例：valid 33 / invalid 30
 tests/cases/      编译版端到端用例
 bench/            基准（BENCH.md 数据说明；guard.sh 是带基线的性能护栏，baseline.json 为实测基线）

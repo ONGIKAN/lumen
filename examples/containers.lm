@@ -25,7 +25,7 @@ function main(): int
   m["x"] = 11;
   print(#m);
   print(m["x"]);
-  print(m["nope"]);        -- 缺失键 → 零值 0
+  print(m["nope"]);  -- 缺失键 → 零值 0
 
   -- 遍历 map
   local total: int = 0;
@@ -42,7 +42,7 @@ function main(): int
   print(acc);
 
   -- 嵌套：map 里放数组
-  local g: map[string, int[]] = { row = [1, 2, 3] };
+  local g: map[string, int[]] = {row = [1, 2, 3]};
   print(#g["row"]);
   g["row"][0] = 100;
   print(g["row"][0]);

@@ -23,13 +23,13 @@ module rand
     if s == 0 then
       s = 1
     end;
-    return Rng { state = s }
+    return Rng{state = s}
   end
 
   -- 推进一格状态，返回新 Rng（调用方接回）。
   export function rd_next(r: Rng): Rng
     local s = (1664525 * r.state + 1013904223) % 4294967296;
-    return Rng { state = s }
+    return Rng{state = s}
   end
 
   -- 取 [0, n) 整数；n <= 0 返回 0。读当前状态，不推进。

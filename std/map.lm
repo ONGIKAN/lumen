@@ -119,7 +119,7 @@ module hashmap
       push(used, false);
       i = i + 1
     end;
-    return StrIntMap { keys = keys, vals = vals, used = used, cap = c, len = 0 }
+    return StrIntMap{keys = keys, vals = vals, used = used, cap = c, len = 0}
   end
 
   -- 写入：键已存在则覆盖原值；不存在则插入。装载因子 > 0.7 时先扩容。
