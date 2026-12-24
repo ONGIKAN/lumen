@@ -209,4 +209,228 @@ module str
     end;
     return out
   end
+
+  -- ===== 按码点（UTF-8 字符）处理的 API =====
+  -- 与上面的字节 API 互补：这一组的下标 / 长度 / 区间都是码点，切分只落在码点边界，
+  -- 输出的任一段都是合法 UTF-8。判定规则见 utf8_valid 的注释。
+
+  -- 私有：判断字节是否为 UTF-8 续字节（0x80..0xBF）。
+  function u8_is_cont(b: int): bool
+    return b >= 0x80 and b <= 0xBF
+  end
+
+  -- 私有：按首字节推断一个码点占几个字节；非法首字节（裸续字节 / 0xF5..0xFF）
+  -- 按 1 个字节处理，避免扫描时卡死。
+  function u8_seq_len(b: int): int
+    if b <= 0x7F then
+      return 1
+    end;
+    if b >= 0xC0 and b <= 0xDF then
+      return 2
+    end;
+    if b >= 0xE0 and b <= 0xEF then
+      return 3
+    end;
+    if b >= 0xF0 and b <= 0xF4 then
+      return 4
+    end;
+    return 1
+  end
+
+  -- 码点数量（不是字节数）。空串返回 0；非法 UTF-8 串按首字节归类计数，
+  -- 计数口径以 utf8_valid 判定为准。
+  export function utf8_len(s: string): int
+    local n = #s;
+    local i = 0;
+    local k = 0;
+    while i < n do
+      i = i + u8_seq_len(char_at(s, i));
+      k = k + 1
+    end;
+    return k
+  end
+
+  -- 是否合法 UTF-8。判据：
+  --   1. 截断的多字节序列（结尾缺续字节）；
+  --   2. 长度非法的首字节（裸续字节 0x80..0xBF，或 0xF5..0xFF）；
+  --   3. 超长编码（overlong）：2 字节编码 < U+0080，3 字节 < U+0800，4 字节 < U+10000；
+  --   4. UTF-16 代理区 U+D800..U+DFFF；
+  --   5. 码点 > U+10FFFF（0xF4 后接 > 0x8F 的续字节）。
+  export function utf8_valid(s: string): bool
+    local n = #s;
+    local i = 0;
+    while i < n do
+      local b0 = char_at(s, i);
+      if b0 <= 0x7F then
+        i = i + 1
+      elseif b0 >= 0xC0 and b0 <= 0xDF then
+        if i + 1 >= n then
+          return false
+        end;
+        local b1 = char_at(s, i + 1);
+        if not u8_is_cont(b1) then
+          return false
+        end;
+        local cp = (b0 - 0xC0) * 64 + (b1 - 0x80);
+        if cp < 0x80 then
+          return false
+        end;
+        i = i + 2
+      elseif b0 >= 0xE0 and b0 <= 0xEF then
+        if i + 2 >= n then
+          return false
+        end;
+        local b1 = char_at(s, i + 1);
+        local b2 = char_at(s, i + 2);
+        if not u8_is_cont(b1) or not u8_is_cont(b2) then
+          return false
+        end;
+        local cp = (b0 - 0xE0) * 4096 + (b1 - 0x80) * 64 + (b2 - 0x80);
+        if cp < 0x800 then
+          return false
+        end;
+        if b0 == 0xE0 and b1 < 0xA0 then
+          return false
+        end;
+        if b0 == 0xED and b1 > 0x9F then
+          return false
+        end;
+        if cp >= 0xD800 and cp <= 0xDFFF then
+          return false
+        end;
+        i = i + 3
+      elseif b0 >= 0xF0 and b0 <= 0xF4 then
+        if i + 3 >= n then
+          return false
+        end;
+        local b1 = char_at(s, i + 1);
+        local b2 = char_at(s, i + 2);
+        local b3 = char_at(s, i + 3);
+        if not u8_is_cont(b1) or not u8_is_cont(b2) or not u8_is_cont(b3) then
+          return false
+        end;
+        local cp = (b0 - 0xF0) * 262144 + (b1 - 0x80) * 4096 + (b2 - 0x80) * 64 + (b3 - 0x80);
+        if cp < 0x10000 then
+          return false
+        end;
+        if b0 == 0xF0 and b1 < 0x90 then
+          return false
+        end;
+        if b0 == 0xF4 and b1 > 0x8F then
+          return false
+        end;
+        if cp > 0x10FFFF then
+          return false
+        end;
+        i = i + 4
+      else
+        return false
+      end
+    end;
+    return true
+  end
+
+  -- 按码点区间 [lo, hi) 切片；只切在码点边界，输出是合法 UTF-8。
+  -- lo < 0 / hi > utf8_len(s) / lo > hi：写错误槽并返回空串。
+  export function char_substr(s: string, lo: int, hi: int): string
+    local total = utf8_len(s);
+    if lo < 0 or hi > total or lo > hi then
+      set_error("char_substr: 码点区间越界");
+      return ""
+    end;
+    local m = #s;
+    local out = "";
+    local i = 0;
+    local idx = 0;
+    while i < m do
+      local k = u8_seq_len(char_at(s, i));
+      if idx >= lo and idx < hi then
+        local j = i;
+        while j < i + k do
+          out = out .. chr(char_at(s, j));
+          j = j + 1
+        end
+      end;
+      i = i + k;
+      idx = idx + 1
+    end;
+    return out
+  end
+
+  -- 保留前 n 个码点；n < 0：写错误槽返回空串；n >= utf8_len(s)：原样返回 s。
+  export function truncate_chars(s: string, n: int): string
+    if n < 0 then
+      set_error("truncate_chars: 长度不能为负");
+      return ""
+    end;
+    local total = utf8_len(s);
+    if n >= total then
+      return s
+    end;
+    local m = #s;
+    local out = "";
+    local i = 0;
+    local idx = 0;
+    while idx < n do
+      local k = u8_seq_len(char_at(s, i));
+      local j = i;
+      while j < i + k do
+        out = out .. chr(char_at(s, j));
+        j = j + 1
+      end;
+      i = i + k;
+      idx = idx + 1
+    end;
+    return out
+  end
+
+  -- 私有：去掉串尾一个回车符（用于 \r\n 归一）。
+  function strip_cr_end(f: string): string
+    local l = #f;
+    if l > 0 and char_at(f, l - 1) == 13 then
+      return bytes_substr(f, 0, l - 1)
+    end;
+    return f
+  end
+
+  -- 按 \n 切分；\r\n 归一为 \n（不留 \r）。空串 → [""]；末尾 \n 产生一个空尾元素，
+  -- 与主流 split 行为一致（"a\n" → ["a", ""]）。
+  export function split_lines(s: string): string[]
+    local out: string[] = [];
+    local n = #s;
+    local start = 0;
+    local i = 0;
+    while i < n do
+      if char_at(s, i) == 10 then
+        push(out, strip_cr_end(bytes_substr(s, start, i)));
+        start = i + 1
+      end;
+      i = i + 1
+    end;
+    push(out, strip_cr_end(bytes_substr(s, start, n)));
+    return out
+  end
+
+  -- 非重叠、从左到右替换所有 from 为 to；from 为空：写错误槽并原样返回 s；
+  -- 找不到 from：原样返回 s。
+  export function replace_all(s: string, from: string, to: string): string
+    local m = #from;
+    if m == 0 then
+      set_error("replace_all: 查找串不能为空");
+      return s
+    end;
+    local n = #s;
+    local out = "";
+    local i = 0;
+    while i < n do
+      if i + m <= n and bytes_substr(s, i, i + m) == from then
+        out = out .. to;
+        i = i + m
+      else
+        out = out .. chr(char_at(s, i));
+        i = i + 1
+      end
+    end;
+    return out
+  end
 end

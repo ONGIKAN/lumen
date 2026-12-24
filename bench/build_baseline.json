@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "tool": "bench/buildtime.sh",
+  "note": "本机实测构建耗时基线；跨机器不可直接比较，换机器/核数/rustc 大版本后请重跑 --update。绝对值受磁盘类型与并行负载影响，仅作同机同档对照。录制负载档见 fingerprint.loadavg_*；若非空闲档（1m > 2.0）录得，读数被邻居负载抬高，须空载后重录 --update。",
+  "generated_at": "2026-12-24T08:32:18+08:00",
+  "machine": {
+    "os": "Linux 6.6.95.bck.4-rc6-amd64 x86_64",
+    "nproc": 4,
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "rustc": "1.100.1"
+  },
+  "caliber": {
+    "full": "touch src/*.rs 后 cargo build --release --offline（墙钟秒；本包全量重编，依赖产物复用 target 缓存）",
+    "incremental": "touch src/main.rs 后 cargo build --release --offline（墙钟秒；仅本包单文件失效）"
+  },
+  "tolerance_pct_default": 50,
+  "fingerprint": {
+    "nproc": 4,
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "rustc": "1.100.1",
+    "rustc_major": "1.100",
+    "loadavg_1": 0.73,
+    "loadavg_5": 0.94,
+    "loadavg_15": 0.61
+  },
+  "timings": {
+    "full_seconds": 11.868,
+    "incremental_seconds": 2.543
+  }
+}

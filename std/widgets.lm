@@ -16,23 +16,23 @@ module widgets
     return r.y + r.h / 2 + 4
   end
 
-  -- 标题栏：左侧强调色竖条 + 主标题（大字号），副标题右对齐（小字号，可为空串）。
+  -- 标题栏：左侧强调色竖条 + 主标题（19px），副标题右对齐（14px，可为空串）。
   export function wg_titlebar(win: int, r: UiRect, title: string, subtitle: string, th: UiTheme)
     gfill(win, r, th.panel2);
     -- 左侧强调色竖条
     gfill(win, UiRect { x = r.x, y = r.y, w = 4, h = r.h }, th.accent);
-    gtext(win, r.x + 14, r.y + 18, title, th.text, 1);
+    gtext(win, r.x + 14, r.y + 18, title, th.text, 19);
     if #subtitle > 0 then
-      gtext_right(win, r.x + r.w - 12, r.y + 18, subtitle, th.muted, 0)
+      gtext_right(win, r.x + r.w - 12, r.y + 18, subtitle, th.muted, 14)
     end
   end
 
-  -- 面板：底色 + 描边 + 顶部标题；标题为空时只画底板与边框。
+  -- 面板：底色 + 描边 + 顶部标题（19px；标题基线 r.y+16、分隔线 r.y+24 按 19px 排版留距）。
   export function wg_panel(win: int, r: UiRect, title: string, th: UiTheme)
     gfill(win, r, th.panel);
     gstroke(win, r, th.border, 1);
     if #title > 0 then
-      gtext(win, r.x + 10, r.y + 16, title, th.text, 1);
+      gtext(win, r.x + 10, r.y + 16, title, th.text, 19);
       -- 标题下分隔细线
       gline(win, r.x + 10, r.y + 24, r.x + r.w - 10, r.y + 24, th.border, 1)
     end
@@ -54,13 +54,13 @@ module widgets
     end;
     gfill(win, r, bg);
     gstroke(win, r, th.border, 1);
-    gtext_center(win, r.x + r.w / 2, mid_baseline(r), label, fg, 0);
+    gtext_center(win, r.x + r.w / 2, mid_baseline(r), label, fg, 14);
     return hot
   end
 
-  -- 进度条：上方左侧标签、右侧百分比，下方轨道 + 填充；value/maxv 越界先归一化。
+  -- 进度条：上方左侧标签（14px）、右侧百分比（14px），下方轨道 + 填充；value/maxv 越界先归一化。
   export function wg_progress(win: int, r: UiRect, label: string, value: int, maxv: int, th: UiTheme)
-    gtext(win, r.x, r.y + 10, label, th.text, 0);
+    gtext(win, r.x, r.y + 10, label, th.text, 14);
     local pc = 0;
     if maxv > 0 then
       pc = value * 100 / maxv;
@@ -68,26 +68,26 @@ module widgets
       if pc > 100 then pc = 100 end
     end;
     local pct = to_string(pc) .. "%";
-    gtext_right(win, r.x + r.w - 4, r.y + 10, pct, th.muted, 0);
+    gtext_right(win, r.x + r.w - 4, r.y + 10, pct, th.muted, 14);
     local track = UiRect { x = r.x, y = r.y + 18, w = r.w, h = 8 };
     ggauge(win, track, pc, th.accent)
   end
 
   -- 徽章（胶囊标签）：底色 bg、文字 fg；返回胶囊像素宽度（含左右内边距）。
   export function wg_badge(win: int, x: int, y: int, s: string, bg: int, fg: int): int
-    local tw = gtext_w(s, 0);
+    local tw = gtext_w(s, 14);
     local pad = 6;
     local bw = tw + pad * 2;
     local bh = 16;
     gfill(win, UiRect { x = x, y = y, w = bw, h = bh }, bg);
-    gtext(win, x + pad, y + 11, s, fg, 0);
+    gtext(win, x + pad, y + 11, s, fg, 14);
     return bw
   end
 
   -- 键值行：左侧键（弱化色），右侧值（正文色，右对齐）。
   export function wg_kv(win: int, r: UiRect, k: string, v: string, th: UiTheme)
-    gtext(win, r.x, mid_baseline(r), k, th.muted, 0);
-    gtext_right(win, r.x + r.w - 4, mid_baseline(r), v, th.text, 0)
+    gtext(win, r.x, mid_baseline(r), k, th.muted, 14);
+    gtext_right(win, r.x + r.w - 4, mid_baseline(r), v, th.text, 14)
   end
 
   -- 水平分隔线：落在 r 的纵向中线，横贯 r 宽度。
@@ -107,7 +107,7 @@ module widgets
     local i = 0;
     while i < n do
       local x = r.x + i * cw;
-      gtext(win, x + 8, r.y + 14, cols[i], th.text, 0);
+      gtext(win, x + 8, r.y + 14, cols[i], th.text, 14);
       i = i + 1
     end;
     gline(win, r.x, r.y + r.h - 1, r.x + r.w, r.y + r.h - 1, th.border, 1)

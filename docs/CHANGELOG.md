@@ -2,6 +2,56 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.15.0] - 2026-12-24（Wave-12）
+
+**字号是真的字号，中文不再被切碎，行号三档一致。**
+
+三件用户天天摸得到的事：界面文字只有两档字号（小 14 / 大 19 px）且字体家族写死；`std/string` 全是按字节切，
+中文串一刀下去就是半个 UTF-8 序列；同一个越界错误，fast 档报使用行、legacy 与解释档报绑定点。
+
+### 新增
+
+- **GUI 文本字号就是真实像素**（M6b）：`gui_text` / `gui_text_width` 的 `size` 参数改成真实像素字号，
+  有效区间 8..96（越界夹紧），`<=0` 取 14。实测 14 / 19 / 28 三档渲染行高 **19 / 26 / 38 px**（28 与 14 之比
+  2.000），同串文本宽度 **161 / 219 / 328 px**，与直连 libXft 的 C 对照值一致。字体按字号缓存（8 档 LRU），
+  关窗全部释放，不再每次绘制都 `XftFontOpenName`；`gui_text_width` 与 `gui_text` 走同一套选字逻辑，宽度与实际
+  绘制同源。
+- **字体家族可换、缺字自动换字体**：新增环境变量 `LUMEN_GUI_FONT`（例 `LUMEN_GUI_FONT="DejaVu Sans"`），
+  缺省走 fontconfig 匹配链 `sans-serif`；输入会剔除 `:` `,` `=` 三个字符，避免污染 pattern。给一个不存在的家族名
+  不会崩，中文仍出字。绘制前用 `XftCharExists` 判主字体覆盖，缺字段换 CJK 后备字体——实测 U+20BB7、U+9F98
+  这类主字体没有的字也能画出笔画，而不是画成空白。
+- **`std/string` 增加按码点（UTF-8 字符）的 API**（S32）：`utf8_len` / `utf8_valid` / `char_substr` /
+  `truncate_chars` / `split_lines` / `replace_all`。`utf8_valid` 判截断序列、非法首字节、超长编码、代理区
+  （U+D800–U+DFFF）、超出 U+10FFFF 五类。**既有按字节的函数一行未改**，两套并存：协议解析/纯 ASCII 用字节 API，
+  界面文本用码点 API（`docs/std.md` 有选型表）。
+- **验收链逐步计时与构建耗时护栏**：`dev/verify-all.sh` 现在给每一步记墙钟耗时并落
+  `dev/artifacts/<日期>/timings.json`（各步秒数、通过/跳过、总计、HEAD、机器指纹）。新增 `bench/buildtime.sh`：
+  量全量 release 构建与增量构建耗时，写/对照 `bench/build_baseline.json`，支持 `--update` / `--json` /
+  `--tolerance`（默认 50%）/ `--strict-state`；机器指纹（核数、CPU 型号、rustc 大版本）不一致时响亮告警。
+  本机空载实测基线：**全量 11.868 s、增量 2.543 s**（4 核 + 网络盘；只作基线陈述，不是性能承诺）。
+- **官网无障碍**：装饰性图标补 `aria-hidden`，首页终端示例的 Tab 补 `role=tab` / `aria-controls` /
+  `role=tabpanel` 接线。
+
+### 修复
+
+- **借用读的越界行号三档统一到绑定点**（S29）：`local p = ps[i]` 后读 `p.x` 越界，fast 档原报使用行（第 9 行），
+  legacy 与解释档报绑定点（第 8 行）。现在 `strefs` 记下绑定语句行号，三档同一程序报同一 `[文件:行]`、同一退出码；
+  空表、两层嵌套结构体数组、helper 函数内借用读三种形状都一致（`lumen/tests/borrow_oob_line.rs`）。
+- **`std/widgets.lm` 的字号调用点迁移**：`wg_titlebar` / `wg_panel` 原来传 `1`（旧语义 = 大字号）。新语义下
+  `1` 会被夹到 8 px，标题栏和面板标题直接从 19 px 掉到 8 px——复审在干净基线上实测发现（宽度 92 vs 基线 218），
+  决定当日修掉：标题栏 19 px、副标题 14 px、面板标题 19 px，`consoled` 与 `widget-gallery` 一并对齐。
+  同时补了一条**像素断言**用例（走真实 `wg_titlebar` API 量 bbox 行高，落在 [18,28] 才算过），
+  把"有人又把 1 塞回去"这类回归堵在框架验收之外。
+- **主/备字体指针别名的潜伏 double-close**：主字体与后备字体任一打开失败时两者曾指向同一个 `XftFont`，
+  淘汰与关窗路径会各 `XftFontClose` 一次。现在任一侧失败即整体关闭并回退核心字体路径，不再共享指针。
+
+### 交付的回归网
+
+`lumen/tests/gui_xft_size.rs`（6 个用例：三档行高单调与比值、宽度单调、`LUMEN_GUI_FONT` 覆盖与非法家族回退、
+缺字回退、widgets 标题像素断言、核心字体回退路径）、`lumen/tests/borrow_oob_line.rs`、
+`lumen/tests/stdlib_string_utf8.rs`、`bench/buildtime.sh`。本轮验收：`cargo test` 218 passed / 0 failed、
+自举固定点 C1==C2（195190 字节的 C）、`verify.sh` 21/21、`fastcmp` 零问题、框架验收 34 项、九内核护栏通过。
+
 ## [0.14.0] - 2026-12-23（Wave-11）
 
 **报错都要指到行：`lumen run` 的 JIT 出口与自举编译器都补上位置。**

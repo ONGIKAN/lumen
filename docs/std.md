@@ -41,7 +41,7 @@ end
 
 ### 2.2 `std/string.lm`（module `str`）
 
-> **全部下标、长度、区间都是字节，不是 Unicode 字符。** 多字节字符（如中文 UTF-8 序列）按原始字节透传，本模块不做按字符切割、不做 UTF-8 边界检测。证据：`len("中文abc") == 9`（3 个汉字 × 3 字节 + 3 个 ASCII）。
+> 本模块有两套口径：下表前半部分（`len` / `substr` / `split` / `trim` …）**全部按字节**工作，多字节字符按原始字节透传，证据：`len("中文abc") == 9`（3 个汉字 × 3 字节 + 3 个 ASCII）；后半部分码点 API 按 Unicode 字符工作，选型见 2.2.1。
 
 | 签名 | 行为 | 非法参数行为 |
 |---|---|---|
@@ -60,6 +60,26 @@ end
 | `from_int(v: int): string` | 整数转十进制字符串 | — |
 | `to_upper_ascii(s: string): string` | 仅 `a–z` 转大写；其余字节原样透传 | 多字节字符的首/尾字节不会被误转 |
 | `to_lower_ascii(s: string): string` | 仅 `A–Z` 转小写；其余字节原样透传 | 同上 |
+
+以下为**按码点（UTF-8 字符）**工作的一层，下标 / 长度 / 区间都是码点，切分只落在码点边界，输出的任一段都是合法 UTF-8：
+
+| 签名 | 行为 | 非法参数行为 |
+|---|---|---|
+| `utf8_len(s: string): int` | 码点数量（不是字节数） | 非法 UTF-8 串按首字节归类计数，判定口径以 `utf8_valid` 为准 |
+| `utf8_valid(s: string): bool` | 是否合法 UTF-8：查截断序列、非法首字节、超长编码（overlong）、代理区 U+D800..U+DFFF、码点 > U+10FFFF | — |
+| `char_substr(s: string, lo: int, hi: int): string` | 按码点区间 `[lo, hi)` 切片；只切在码点边界 | `lo < 0` / `hi > utf8_len(s)` / `lo > hi`：写错误槽，返回空串 |
+| `truncate_chars(s: string, n: int): string` | 保留前 `n` 个码点，不会切出半个字符 | `n < 0`：写错误槽返回空串；`n >= utf8_len(s)`：原样返回 `s` |
+| `split_lines(s: string): string[]` | 按 `\n` 切分，`\r\n` 归一为 `\n`（不留 `\r`）；空串 → `[""]`；末尾 `\n` 产生一个空尾元素（`"a\n" → ["a", ""]`） | — |
+| `replace_all(s: string, from: string, to: string): string` | 非重叠、从左到右替换所有 `from` | `from` 为空：写错误槽并原样返回 `s`；找不到 `from`：原样返回 `s` |
+
+### 2.2.1 字节 API vs 码点 API 怎么选
+
+`std/string.lm` 同时存在两套口径，**不要混用**：
+
+- **码点 API（`utf8_len` / `char_substr` / `truncate_chars` / `split_lines` / `replace_all` / `utf8_valid`）**：面向人读的界面文本——中文标题截断、分页切行、对话框按字符计数、日志按行拆分、多语言文案替换。这些场景下字节切片会把一个 UTF-8 序列切成两半，得到非法串。
+- **字节 API（`len` / `substr` / `split` / `trim` / `index_of` / `starts_with` / `ends_with` …）**：面向 ASCII 或协议解析——固定宽度字段、分隔符为单字节的格式、哈希 / 校验 / 编码变换、只含 `a–z` / `0–9` 的标识符。这些场景下按字节算更省，也不需要 Unicode 边界判断。
+
+选型判据：这段文本最终会不会显示给用户看？会 → 码点 API；只是在搬运 / 比对原始字节 → 字节 API。两套 API 的下标口径不同，同一个串在 `len`（字节）与 `utf8_len`（码点）下长度可能差好几倍，互相传下标会直接越界。
 
 ### 2.3 `std/list.lm`（module `list`）
 
@@ -277,7 +297,7 @@ PASS 2 / FAIL 1
 
 ## 4. 已知边界（务必阅读）
 
-- **字节语义，不是字符语义**：`substr` / `split` / `trim` / `len` / 下标全部按字节工作。中文、emoji 等多字节序列可能被切到字符中间；本批不声称支持 UTF-8 字符切割。需要按字符处理时，应等后续加入 Unicode 边界能力。
+- **字节语义，不是字符语义**：`substr` / `split` / `trim` / `len` / 下标全部按字节工作。中文、emoji 等多字节序列可能被切到字符中间。按字符（码点）切割请用 2.2 节的码点 API（`char_substr` / `truncate_chars` / `utf8_len` 等）；那一组只切在码点边界，但不做整词换行、等宽字体宽度（全角 / 半角）等排版语义。
 - **无泛型**：数组工具按元素类型分函数（`sum_int` / `sum_float` / `contains_string` …），不存在通用容器函数。
 - **溢出不检测**：`pow_int` / `lcm` / 乘法等结果超出 `int64` 时按整数回绕，本批不做溢出检查。
 - **同名内建遮蔽（已统一两档口径）**：`str.len`、`str.substr` 与语言内建函数同名。现行解析规则为**用户定义优先于内建**：顶层用户函数 / `extern` / 局部绑定遮蔽同名内建，内建只在没有任何用户定义时才参与解析；调用表达式、标识符当值、checker 签名判定三处口径一致，解释档（`lumen run`）与 C 后端（`lumen build`）行为逐字节一致。标准库模块内部不依赖被遮蔽的内建同名函数；需要访问原内建语义时，本语言不提供绕过遮蔽的语法，应在遮蔽前另起名字调用。
@@ -335,7 +355,7 @@ PASS 2 / FAIL 1
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
   - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

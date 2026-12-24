@@ -164,8 +164,10 @@ pub struct Cg<'a> {
     sarrs: std::collections::HashSet<String>,
     /// 上面这些变量对应的结构体名
     sarr_ty: HashMap<String, String>,
-    /// 借用数组元素（local p = ps[i]，p 只读）：(sarr 变量, 下标变量, 结构体名)
-    strefs: HashMap<String, (String, String, String)>,
+    /// 借用数组元素（local p = ps[i]，p 只读）：(sarr 变量, 下标变量, 结构体名, 绑定语句行号)
+    /// 行号记的是绑定语句（`local p = ps[i]`）所在行；解引用处的越界检查用它，
+    /// 与 legacy / 解释档对齐报绑定点，而不是使用点。
+    strefs: HashMap<String, (String, String, String, u32)>,
     /// 本函数内被写过的局部变量名（赋值目标/实参/元素 push），只读变量可免深拷贝
     mutated: std::collections::HashSet<String>,
     /// 本函数内局部变量/形参的静态类型（用于把字段访问编成下标）
@@ -1008,7 +1010,8 @@ impl<'a> Cg<'a> {
                                             self.emit(&format!("lm_sarr* {} = ({}).u.sa;", sa_n, arr));
                                             self.emit(&format!("i64 {} = {};", si_n, iv));
                                             self.set_elem_type(&b.name, Some(Type::Named(sty.clone())));
-                                            self.strefs.insert(b.name.clone(), (sa_n, si_n, sty));
+                                            self.strefs
+                                                .insert(b.name.clone(), (sa_n, si_n, sty, pos.line));
                                             continue;
                                         }
                                     }
@@ -1981,7 +1984,10 @@ impl<'a> Cg<'a> {
             Exp::Field(a, n) => {
                 // local p = ps[i] 之后的 p.f：直接按槽位取
                 if let Exp::Name(v) = a.as_ref() {
-                    if let Some((sa, si, sty)) = self.strefs.get(v).cloned() {
+                    if let Some((sa, si, sty, bline)) = self.strefs.get(v).cloned() {
+                        // 越界检查在解引用时（rt.rs 的 lm_sarr_slot）才触发；位置用绑定语句行号，
+                        // 与 legacy / 解释档一致（绑定点），不用当前使用语句的行号。
+                        self.emit_loc_line(bline);
                         let fdefs = self.structs.field_types(&sty).unwrap_or_default();
                         if let Some(fi) = fdefs.iter().position(|(fname, _)| fname == n) {
                             let fk = k_of_type(&fdefs[fi].1);

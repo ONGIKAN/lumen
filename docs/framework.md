@@ -50,7 +50,7 @@
 | `gui_stroke(id, x, y, w, h, color, thick)` | 矩形描边 |
 | `gui_line(id, x0, y0, x1, y1, color, thick)` | 直线 |
 | `gui_circle(id, cx, cy, r, color, fill)` | 圆（`fill=1` 填充） |
-| `gui_text(id, x, y, s, color, size)` | 文本；`size=0` 14px、`size=1` 19px；Xft 后端可渲染中文等 CJK，回退核心字体时非 ASCII 画成 `?` |
+| `gui_text(id, x, y, s, color, size)` | 文本；`size` 为真实像素字号，`<=0` 取默认 14，夹紧到 8..96；Xft 后端可渲染中文等 CJK、缺字自动换 CJK 后备字体，回退核心字体时非 ASCII 画成 `?`；主字体家族可用环境变量 `LUMEN_GUI_FONT` 覆盖 |
 | `gui_text_width(s, size) -> int` | 文本像素宽 |
 | `gui_present(id)` | 把后台位图提交到窗口（双缓冲，无闪烁） |
 | `gui_poll(id) -> int` | 取一个事件，打包格式见下 |

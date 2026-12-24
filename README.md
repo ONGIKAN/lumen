@@ -1,7 +1,7 @@
-# Lumen v0.14.0
+# Lumen v0.15.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.14.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.15.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,25 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是报错都要指到行：`lumen run` 里被 JIT 接手的热函数，整数除零与取模零补齐 `[文件:行]`，文案与编译两档统一；自举编译器 `lumenc` 的未定义函数/内建、未知方法报错带 `（文件:行）`；`--safe` 边界检查与结构体数组形状锁成回归网。
+这个版本的重点是界面文本与中文处理：GUI 文本字号按真实像素给出，字体家族可换、缺字回退 CJK 后备；`std/string` 补上按 UTF-8 码点的一组 API；借用读越界的报错行号三档对齐到绑定点；验收链补上逐步计时与构建耗时护栏。
+
+## v0.15.0 新增了什么
+
+**GUI 文本字号按真实像素给出，字体家族可换、缺字回退；`std/string` 补上按 UTF-8 码点的 API。**
+
+- **GUI 文本真像素字号**：`gui_text` 的 size 参数现在是真实像素字号（有效 8..96，越界夹紧，`<=0` 取 14）。实测 14 / 19 / 28 三档行高 19 / 26 / 38 px，文本宽度 161 / 219 / 328 px；此前只有小 14 / 大 19 两档。GUI 文本能力走 C 后端界面。
+- **字体家族可换**：新增环境变量 `LUMEN_GUI_FONT`（例 `LUMEN_GUI_FONT="DejaVu Sans"`）；不给则走 fontconfig 的 `sans-serif` 匹配链；填一个不存在的家族名不会崩，中文照常出字。输入会剔除 `:` `,` `=` 三个字符。
+- **缺字自动回退**：主字体没有的字（如 U+20BB7、U+9F98 这类）自动用 CJK 后备字体画出，不再落成方框 / 空白；字体按字号缓存 8 档，关窗全部释放。
+- **`std/string` 按码点 API**：新增 `utf8_len` / `utf8_valid` / `char_substr` / `truncate_chars` / `split_lines` / `replace_all`；此前 `substr` 按字节切，中文串一刀可能切出半个字符，新接口按码点切，不会切碎。既有按字节的函数一个没改，两套并存。
+
+```lm
+print(utf8_len("中文"))             # 2（码点数，不是字节数）
+print(char_substr("中文abc", 0, 2)) # "中文"
+```
+
+- **报错行号三档一致**：`local p = ps[i]` 这类"借用读"的越界，此前 fast 档报使用行、legacy / 解释档报绑定点；现在三档都报绑定点，同一程序三档 `[文件:行]` 逐字节相同。
+- **工程健康护栏**：`dev/verify-all.sh` 逐步计时并落 `dev/artifacts/<日期>/timings.json`；新增 `bench/buildtime.sh` 构建耗时护栏（全量 / 增量基线对照，容差 50%）。本机空载基线：全量 release 构建 11.868 s、增量构建 2.543 s（4 核、网络盘；机器指纹不一致会告警）。本轮只加护栏，不构成性能优化承诺。
+- **官网无障碍**：页面装饰图标补 `aria-hidden`；终端示例的 Tab 补全 `role=tab` / `aria-controls` / `role=tabpanel` 接线。
 
 ## v0.14.0 新增了什么
 

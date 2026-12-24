@@ -28,18 +28,54 @@
 | S24 | **闭包 env 句柄末使用点分析**：把「绑定名后按名调用」的 env 也回收（现在只回收 IIFE 窄情形，绑定闭包仍是 `8×槽数`/次创建泄漏） | 已合并（Wave-10 P2，v0.13.0，块边界回收）；遗留：内层被捕获 env 不连带释放、逃逸形状不覆盖 | 已合并 |
 | S26 | **LSP `[deps]` 传递依赖根**：v0.12.0 只做了单级依赖根解析（S21c），`loader::resolve_import` 侧的 `resolved_deps_transitive` BFS 未在 LSP 复制 | 已合并（Wave-10 P3，v0.13.0，含 `textDocument/references`） | 已合并 |
 | S27 | **自举编译器报错接入行号**：v0.12.0 让未知函数/方法响亮报错，但只能给文件名+名字 | 已合并（Wave-11 P2，`Node` 末尾加 `ln: int`，两类报错变 `（file:line）`，`selfhost/check-errors.sh` 当闸门），v0.14.0。**遗留**：只接行号未接列号；其他报错路径仍是文件名级 | 已合并 |
-| S29 | **借用读让越界行号三档不一致**：`local p = ps[i]` 后读 `p.x`，fast 报使用行、legacy/interp 报绑定点；修法是让借用读把绑定语句行号记进 `strefs` | v0.14.0 复核实测（`dev/artifacts/2026-12-23/findings-p3.md`） | 排队（中） |
+| S29 | **借用读让越界行号三档不一致**：`local p = ps[i]` 后读 `p.x`，fast 报使用行、legacy/interp 报绑定点 | 已合并（Wave-12 P2，`strefs` 记绑定行号，三档统一绑定点；`lumen/tests/borrow_oob_line.rs` 覆盖空表/两层嵌套/跨函数三种形状），v0.15.0 | 已合并 |
 | S30 | **字符串越界文案三档不一致**：native `字符串越界，下标 5` vs interp `字符串越界：下标 5，长度 3` | 既有差异，`runtime_error_loc.rs` 一直分档断言 | 排队（低） |
-| S31 | **`--safe` 对「绑定后从未读取」的借用读不发检查**：`local p = ps[i]` 且 `p` 全程未读时 fast 静默跳过（无解引用、无 UB）。要不要为死表达式也发一次检查，是口径问题不是缺陷 | 同上复核 | 排队（低，待裁定） |
+| S31 | **`--safe` 对「绑定后从未读取」的借用读不发检查**：`local p = ps[i]` 且 `p` 全程未读时 fast 静默跳过（无解引用、无 UB） | **Wave-12 总管裁定：不是缺陷，是死代码消除的正确行为，不改代码。** 理由：没有解引用就没有越界访问，`--safe` 的承诺是"不产生内存不安全访问"而不是"每个下标表达式都报错"；真要为死表达式发检查，代价是每次借用读一次分支，买不到安全。口径记在本行与 `dev/reviews/2026-12-24-wave12.md`；`--safe` 只承诺「不产生内存不安全访问」。本行关账 | 已裁定（不改） |
 | S4 | `lmtypes.h`：跨模块共享 `lm_stdesc` 声明 | 依赖既有 `extern` 路径稳定；会动 `rt.rs`，与 S24 需排开 | 排队 |
 | S13b | **基线累计采样** | 结论变了：S25 已证伪（零回归），基线问题的真因是"记基线时的机器负载"，已由 Wave-10 SYS 的机器状态指纹接手；本行不再单独追 | 并入 SYS |
 | S18b | 跨平台发行清单仍只有静态口径；`gh release upload` 已在 v0.9.0 真联网实测通过 | 无 macOS/Windows 机器 | 排队（低） |
 | S3c2 | **闭包跨边界封送**：`Value::Closure` ↔ `lm_fnobj`、闭包进容器/跨函数传递（env 回收部分已由 S24 接手） | 需要边界装箱设计，改动面大 | 排队 |
 | S9 | 泛型（`function map<T>` 或类型参数结构体） | 改动面最大，先出设计文档 | 排队 |
 | S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器，只能出代码 + CI matrix | 排队 |
-| M6b | Xft 细粒度：当前只有两档字号（14/19 px），字体家族写死 `Noto Sans CJK SC` → `sans-serif`，缺字不补字形，emoji/彩色字形不支持 | 需要字号参数化 + fontconfig 匹配链，接口要改内建签名 | 排队（中） |
+| M6b | Xft 细粒度：字号 / 字体家族 / 缺字回退 | 已合并（Wave-12 P1，v0.15.0）：`size` 为真实像素（8..96，`<=0`→14）、`LUMEN_GUI_FONT` 家族覆盖、`XftCharExists` 缺字换 CJK 后备、8 档 LRU 字体缓存、宽度与绘制同源；顺带把 `std/widgets.lm` 两处旧二值字号调用点迁到真实像素（复审实测 8px 回归）并补像素断言。**遗留**：后备家族固定 `sans-serif:lang=zh-cn` 不吃 env；后备也缺时的 `.notdef` 形态未断言；彩色 emoji 字形仍不支持 | 已合并 |
 
-### Wave-11 次日首选（2026-12-24 开工直接照这个排）
+| S32 | **`std/string` 按码点的 UTF-8 API**：中文界面里按字节 `substr` 会切出半个字符 | 已合并（Wave-12 P3，v0.15.0）：`utf8_len` / `utf8_valid`（五类非法序列）/ `char_substr` / `truncate_chars` / `split_lines` / `replace_all`，既有字节函数一行未改，`docs/std.md` 有选型表 | 已合并 |
+
+| S33 | **GUI 文本绘制逐码点查 `XftCharExists`**：长文本每次绘制按字符查覆盖表 | Wave-12 复审实测（140 汉字 + 60 ASCII × 400 次 gtext）：基线 11ms / 补丁 11ms，无可见开销，不进队列；若将来做富文本再考虑按 run 缓存覆盖位图 | 观察（不入队） |
+
+### Wave-12 次日首选（2026-12-25 开工直接照这个排）
+
+1. **S30（字符串越界文案三档统一）**——最后一条"三档不说同一句话"的口子：native 报
+   `字符串越界，下标 5`、interp 报 `字符串越界：下标 5，长度 3`。要动 `rt.rs` + `interp.rs`，
+   **独占 `rt.rs` 才能开**；验收要把 `runtime_error_loc.rs` 里"既有差异"的分档断言一并收成同一句文案，
+   并在 `dev/reviews` 里写清选了哪一句、为什么。
+2. **S4（`lmtypes.h` 跨模块共享 `lm_stdesc`）**——规格已写成可判定一条（见下方「S4 可判定规格」），
+   但要动 `rt.rs`，**与 S30 抢同一个文件**，两条排开：先 S30，再 S4。
+3. **设计文档岗（不写代码）**：`S9 泛型` 与 `S3c2 闭包跨边界封送` 各出一份设计文档
+   （`docs/design/generics.md`、`docs/design/closure-marshalling.md`），只写文件、零交集，可与其他包并行。
+   纪律：设计文档必须给出「影响哪些文件 / 自举固定点会不会动 / 分几步落地 / 每步的可判定验收」，否则不算交付。
+4. **`lumen fmt` 对 `std/` 的幂等性**（新登记 S34 候选）：`lumen fmt --check std/*.lm examples/*.lm`
+   现在是否全绿未验；若不幂等就修，属于"工具对自家标准库也不友好"的硬毛病。动 `fmt.rs`，与上面三包零交集，
+   适合当第 3 个代码包。
+
+> **Wave-12 收盘时对"抢文件"的结论**：`rt.rs` 仍是唯一瓶颈（S30、S4、M6b 遗留都要它），
+> 后续每轮最多只能让一个包占 `rt.rs`；想把程序员人数拉起来，只能从 `lsp.rs` / `fmt.rs` / `std/**` / 测试网 / 设计文档这些零交集面切。
+
+### S4 可判定规格（Wave-12 总管补写，下次直接照这个派）
+
+**现象**：`lm_stdesc`（结构体描述符）在运行时头里由各编译单元各自声明；模块 A 定义的结构体，模块 B 里
+`extern` 声明必须与 A 的定义字段顺序/类型逐一相同，改字段就要手改两处，改漏一处是**静默内存错读**。
+
+**可判定验收**：
+1. 造一个两模块工程：`a.lm` 定义结构体 `S = struct x: int, y: int`，`b.lm` 通过 `extern` 使用 `S` 的布局
+   （例如拿 `&s` 传给一个按字段偏移读的函数）。**只改 `a.lm` 的字段顺序**（`y` 与 `x` 互换）而**不改 `b.lm`**，
+   编译必须**响亮报错**并指出两个来源（`a.lm:行` 与 `b.lm:行`），不许编出一个会错读的二进制。
+2. 同一份两模块工程，两边一致时编译通过、运行结果正确（三档一致）。
+3. `lmtypes.h` 侧只保留一份 `lm_stdesc` 声明（单源），`rt.rs` 与 `selfhost/rt.c` 同步一致；
+   `./selfhost/bootstrap.sh` 固定点保持 C1==C2。
+4. 回归：`structarr_more.rs`、`safe_bounds.rs`、`legacy` 对拍全绿。
+
+### Wave-11 次日首选（已于 2026-12-24 执行完毕，留档）
 
 1. **M6b（Xft 细粒度）**——今天最抵的一条用户可见改进：字号只有 14/19 px 两档、字体家族写死
    `Noto Sans CJK SC` → `sans-serif`、缺字不补字形。要动 `rt.rs` + 内建签名（`std/gui.lm`），
@@ -68,6 +104,8 @@
 - Wave 10（v0.13.0）：运行时错误带源位置三档统一 `[文件:行]`（S28）、闭包 env 按块边界回收 + 压力形状 `live=0`（S24）、LSP 传递依赖根 + `textDocument/references`（S26）、`std/sort.lm`（堆排序 + 二分）与 `std/test.lm`（断言/汇总/退码）双模块、**护栏机器状态指纹 + S25 结案为量测伪影 + 基线按 7×3 空载重录**（SYS，探针容差 30→100 附实测理由、判负载改看 loadavg）、官网 v0.13.0 版块与 README（UI）
 
 - Wave 11（v0.14.0）：**报错都要指到行** —— `lumen run` 的 JIT 出口（整数除零/取模零）补上 `[文件:行]` 且文案三档统一（S28 遗留）、自举编译器 `lumenc` 的两类报错接调用点行号（S27，`Node` 末尾加 `ln: int` + `mk.py` 重生成）、`--safe` 8 形状边界回归网与结构体数组剩余 3 形状（P3 新增 `safe_bounds.rs`/`structarr_more.rs`，S22）、护栏 `--json` 加 `cv_pct` 与九内核方差/构建耗时基线（SYS）、`package.sh --tag` 补源码归档（SYS）、官网 v0.14.0 版块与 README（UI）；**发版现场修掉 SYS 引入的一个真 bug**：`package.sh` 源码归档检查用 `tar -tzf … | grep -q .`，`pipefail` 下被 SIGPIPE 判成 141、把好包报成空包（`72c157d` 改用 `wc -l`）——教训：**凡 `set -o pipefail` 的脚本里别拿 `grep -q` 收前端会大量输出、可能早退的管道尾**；同类写法当场扫过一遍：`selfhost/bootstrap.sh`、`selfhost/check-errors.sh`、`bench/guard.sh` 只有 `set -u` 无 `pipefail`，安全；`dev/verify-framework.sh`/`dev/verify-all.sh` 有 `pipefail` 但被 `grep -q` 收的都是几百字节的小串（`printf` 一次写完即退，不会 EPIPE），今日两轮全绿，**列为观察项不现在改**
+
+- Wave 12（v0.15.0）：**字号是真的字号，中文不再被切碎，行号三档一致** —— GUI 文本 `size` 变真实像素（8..96 夹紧、`<=0`→14，实测 14/19/28 → 行高 19/26/38 px、宽 161/219/328 px，与直连 libXft 的 C 对照一致）、`LUMEN_GUI_FONT` 家族覆盖（输入剔除 `:,=`）、`XftCharExists` 缺字换 CJK 后备、8 档 LRU 字体缓存、宽度与绘制同源（M6b，P1）；借用读越界行号三档统一到绑定点（S29，P2，空表/两层嵌套/跨函数三形状）；`std/string` 六个按码点的 UTF-8 API 且字节 API 一行未改（S32，P3）；验收链逐步计时落 `dev/artifacts/<日期>/timings.json` + `bench/buildtime.sh` 构建耗时护栏（SYS，本机空载基线全量 11.868 s / 增量 2.543 s）；官网无障碍接线与 v0.15.0 版块（UI）。**复审抓到的真问题**：`std/widgets.lm` 两处仍喂旧二值字号 `1`，新语义下被夹到 8 px，两个自带 app 的标题栏视觉回退（宽度 92 vs 基线 218）——已当日修掉并补像素断言用例，教训：**改内建参数语义必须全仓 grep 调用点，框架验收的"非单色"断言兜不住字号错误**。**护栏再次被宿主机换掉打脏**：`arr`/`struct` 报 +207%/+305%，A/B（v0.14.0 vs v0.15.0 同机交替 5 轮）证明 v0.14.0 本身就是 27.4/22.1 ms，真因是基线录在旧机型（6759P-C → 6986P-C）+ steal 9268，按纪律空载重录基线后九内核全绿（证据 `dev/artifacts/2026-12-24/ab-v0140-vs-v0150.md`）
 
 ## 已否决（留档，别重提）
 

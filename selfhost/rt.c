@@ -1720,6 +1720,8 @@ static lm_val lm_parfor(void* (*fn)(void*), void* ctx, i64 ctx_size, i64 nthread
 #include <dlfcn.h>
 
 #define LM_FW_MAX_WIN 4
+/* Xft 字体缓存档位数：同一窗口按像素字号缓存主字体 / CJK 后备字体，LRU 满即淘汰 */
+#define LM_XFT_CACHE 8
 
 /* ---------- GUI ---------- */
 typedef struct LmXDisplay LmXDisplay;
@@ -1744,8 +1746,8 @@ typedef struct {
   LmXDisplay* dpy; unsigned long win; unsigned long px;
   LmXGC gc; int w, h, alive;
   LmXFont* fs; LmXFont* fl;
-  /* Xft 可选后端：字体与两层 drawable（离屏 pixmap / 窗口）；后端不可用时为 NULL。 */
-  void* xf_s; void* xf_l;
+  /* Xft 可选后端：按像素字号缓存的主字体 / CJK 后备字体（LRU），两层 drawable；后端不可用时为 NULL。 */
+  int xf_size[LM_XFT_CACHE]; void* xf_main[LM_XFT_CACHE]; void* xf_fb[LM_XFT_CACHE]; long xf_lru[LM_XFT_CACHE];
   void* xdraw_px; void* xdraw_win;
 } LmFwWin;
 
@@ -1761,6 +1763,8 @@ typedef struct {
   void* xft_lib; void* xr_lib;
   void* xft_visual; unsigned long xft_cmap;
   void* xft_fmt;
+  /* Xft 主字体家族：取环境变量 LUMEN_GUI_FONT，缺省 sans-serif（fontconfig 匹配链） */
+  char xf_family[160];
 } LmFwState;
 
 static LmFwState lm_fwx;
@@ -1856,6 +1860,147 @@ static void* lm_gui_sym(const char* n) {
   return p;
 }
 
+/* ---------- Xft 字体缓存 / 缺字回退辅助 ---------- */
+static long lm_xf_stamp = 0;
+
+/* 主字体家族：LUMEN_GUI_FONT 覆盖，缺省 sans-serif（交给 fontconfig 匹配链）。
+   环境变量里的 `:` `,` `=` 是 fontconfig pattern 片段分隔符，先剔除，避免注入。 */
+static const char* lm_xf_family(void) {
+  if (lm_fwx.xf_family[0]) return lm_fwx.xf_family;
+  const char* env = getenv("LUMEN_GUI_FONT");
+  size_t w = 0;
+  if (env) {
+    for (size_t k = 0; env[k] && w < 150; k++) {
+      char c = env[k];
+      if (c == ':' || c == ',' || c == '=') continue;
+      lm_fwx.xf_family[w++] = c;
+    }
+  }
+  if (w == 0) { memcpy(lm_fwx.xf_family, "sans-serif", 11); w = 11; }
+  lm_fwx.xf_family[w] = 0;
+  return lm_fwx.xf_family;
+}
+
+/* 字号夹紧：<=0 取默认 14；有效区间 8..96，越界夹紧 */
+static int lm_xf_clamp(i64 size) {
+  int s = (int)size;
+  if (s <= 0) s = 14;
+  if (s < 8) s = 8;
+  if (s > 96) s = 96;
+  return s;
+}
+
+static void* lm_xf_open_one(LmXDisplay* dpy, const char* family, int size, int zh) {
+  char pat[256];
+  if (zh) snprintf(pat, sizeof pat, "%s:lang=zh-cn:size=%d", family, size);
+  else snprintf(pat, sizeof pat, "%s:size=%d", family, size);
+  void* f = lm_xft.open_name(dpy, lm_fwx.scr, pat);
+  if (!f) {
+    snprintf(pat, sizeof pat, "sans-serif%s:size=%d", zh ? ":lang=zh-cn" : "", size);
+    f = lm_xft.open_name(dpy, lm_fwx.scr, pat);
+  }
+  return f;
+}
+
+/* 取（必要时新建）某字号的主字体 / CJK 后备字体；返回 0 表示本槽没建出来，调用方回退核心字体路径。
+   主/备指针绝不共享：任一打开失败就两侧都关闭、槽位留空，避免同一指针被 close 两次。 */
+static int lm_xf_get(LmFwWin* W, int size, void** out_main, void** out_fb) {
+  int slot = -1;
+  for (int i = 0; i < LM_XFT_CACHE; i++) if (W->xf_size[i] == size) { slot = i; break; }
+  if (slot < 0) {
+    int bi = 0;
+    for (int i = 1; i < LM_XFT_CACHE; i++)
+      if (W->xf_size[i] == 0 || W->xf_lru[i] < W->xf_lru[bi]) bi = i;
+    slot = bi;
+    if (W->xf_main[slot]) { lm_xft.font_close(W->dpy, W->xf_main[slot]); W->xf_main[slot] = NULL; }
+    if (W->xf_fb[slot]) { lm_xft.font_close(W->dpy, W->xf_fb[slot]); W->xf_fb[slot] = NULL; }
+    W->xf_size[slot] = size;
+    W->xf_main[slot] = lm_xf_open_one(W->dpy, lm_xf_family(), size, 0);
+    W->xf_fb[slot] = lm_xf_open_one(W->dpy, "sans-serif", size, 1);
+    if (!W->xf_main[slot] || !W->xf_fb[slot]) {
+      if (W->xf_main[slot]) { lm_xft.font_close(W->dpy, W->xf_main[slot]); W->xf_main[slot] = NULL; }
+      if (W->xf_fb[slot]) { lm_xft.font_close(W->dpy, W->xf_fb[slot]); W->xf_fb[slot] = NULL; }
+      W->xf_size[slot] = 0;
+      return 0;
+    }
+  }
+  W->xf_lru[slot] = ++lm_xf_stamp;
+  *out_main = W->xf_main[slot];
+  *out_fb = W->xf_fb[slot];
+  return 1;
+}
+
+/* UTF-8 解码一个码点，返回字节数；非法字节按单字节回退。 */
+static int lm_xf_utf8_cp(const unsigned char* d, int n, int i, unsigned long* cp) {
+  unsigned char c = d[i];
+  if (c < 0x80) { *cp = c; return 1; }
+  if ((c & 0xE0) == 0xC0 && i + 1 < n) { *cp = ((c & 0x1F) << 6) | (d[i + 1] & 0x3F); return 2; }
+  if ((c & 0xF0) == 0xE0 && i + 2 < n) {
+    *cp = ((c & 0x0F) << 12) | ((d[i + 1] & 0x3F) << 6) | (d[i + 2] & 0x3F); return 3;
+  }
+  if ((c & 0xF8) == 0xF0 && i + 3 < n) {
+    *cp = ((c & 0x07) << 18) | ((d[i + 1] & 0x3F) << 12) | ((d[i + 2] & 0x3F) << 6) | (d[i + 3] & 0x3F); return 4;
+  }
+  *cp = c; return 1;
+}
+
+/* 主字体覆盖该码点就用主字体，否则换 CJK 后备；后备也缺时 Xft 自己画替代符。 */
+static void* lm_xf_pick(LmFwWin* W, void* main, void* fb, unsigned long cp) {
+  if (main && lm_xft.char_exists(W->dpy, main, cp)) return main;
+  if (fb) return fb;
+  return main;
+}
+
+/* 按缺字回退分段绘制；两段基线 x 用上一段真实进宽推进。 */
+static void lm_xf_draw(LmFwWin* W, void* draw, const void* color, void* main, void* fb, int x, int y,
+                       const unsigned char* d, int n) {
+  int i = 0, run = 0, pick = -1;
+  while (i < n) {
+    unsigned long cp; int len = lm_xf_utf8_cp(d, n, i, &cp);
+    int sel = (lm_xf_pick(W, main, fb, cp) != main) ? 1 : 0;
+    if (pick < 0) { pick = sel; }
+    else if (sel != pick) {
+      void* rf = pick == 0 ? main : fb;
+      lm_xft.draw_string_utf8(draw, color, rf, x, y, d + run, i - run);
+      LmXftExt ext; memset(&ext, 0, sizeof ext);
+      lm_xft.text_extents_utf8(W->dpy, rf, d + run, i - run, &ext);
+      x += (int)ext.xoff;
+      run = i; pick = sel;
+    }
+    i += len;
+  }
+  if (run < n) {
+    void* rf = pick == 0 ? main : fb;
+    lm_xft.draw_string_utf8(draw, color, rf, x, y, d + run, n - run);
+  }
+}
+
+/* 与绘制同源的宽度：按同样的分段选字逻辑累加各段真实进宽。 */
+static i64 lm_xf_width(LmFwWin* W, void* main, void* fb, const unsigned char* d, int n) {
+  i64 total = 0;
+  int i = 0, run = 0, pick = -1;
+  while (i < n) {
+    unsigned long cp; int len = lm_xf_utf8_cp(d, n, i, &cp);
+    int sel = (lm_xf_pick(W, main, fb, cp) != main) ? 1 : 0;
+    if (pick < 0) { pick = sel; }
+    else if (sel != pick) {
+      void* rf = pick == 0 ? main : fb;
+      LmXftExt ext; memset(&ext, 0, sizeof ext);
+      lm_xft.text_extents_utf8(W->dpy, rf, d + run, i - run, &ext);
+      total += ext.xoff;
+      run = i; pick = sel;
+    }
+    i += len;
+  }
+  if (run < n) {
+    void* rf = pick == 0 ? main : fb;
+    LmXftExt ext; memset(&ext, 0, sizeof ext);
+    lm_xft.text_extents_utf8(W->dpy, rf, d + run, n - run, &ext);
+    total += ext.xoff;
+  }
+  return total;
+}
+
 static int lm_gui_boot(void) {
   if (lm_fwx.tried) return lm_fwx.ok;
   lm_fwx.tried = 1;
@@ -1937,17 +2082,15 @@ static lm_val lm_gui_open(lm_val wv, lm_val hv, lm_val tv) {
   if (!W->fs) W->fs = pFont(lm_fwx.dpy, "fixed");
   W->fl = pFont(lm_fwx.dpy, "-misc-fixed-bold-r-normal-*-*-180-*-*-c-*-iso8859-1");
   if (!W->fl) W->fl = W->fs;
-  /* Xft 可选后端：两档字号各开一个字体，离屏 pixmap 与窗口各建一份 draw。
-     字体/draw 任一没建出来，该窗口回落到核心字体路径，不崩。 */
+  /* Xft 可选后端：字体按字号缓存在绘制时按需打开；离屏 pixmap 与窗口各建一份 draw。
+     draw 没建出来，该窗口回落到核心字体路径，不崩。 */
+  memset(W->xf_size, 0, sizeof W->xf_size);
+  memset(W->xf_main, 0, sizeof W->xf_main);
+  memset(W->xf_fb, 0, sizeof W->xf_fb);
+  memset(W->xf_lru, 0, sizeof W->xf_lru);
   if (lm_xft_boot()) {
-    W->xf_s = lm_xft.open_name(lm_fwx.dpy, lm_fwx.scr, "Noto Sans CJK SC:size=14");
-    if (!W->xf_s) W->xf_s = lm_xft.open_name(lm_fwx.dpy, lm_fwx.scr, "sans-serif:size=14");
-    W->xf_l = lm_xft.open_name(lm_fwx.dpy, lm_fwx.scr, "Noto Sans CJK SC:size=19");
-    if (!W->xf_l) W->xf_l = lm_xft.open_name(lm_fwx.dpy, lm_fwx.scr, "sans-serif:size=19");
-    if (W->xf_s && W->xf_l) {
-      W->xdraw_px = lm_xft.draw_create(lm_fwx.dpy, px, lm_fwx.xft_visual, lm_fwx.xft_cmap);
-      W->xdraw_win = lm_xft.draw_create(lm_fwx.dpy, win, lm_fwx.xft_visual, lm_fwx.xft_cmap);
-    }
+    W->xdraw_px = lm_xft.draw_create(lm_fwx.dpy, px, lm_fwx.xft_visual, lm_fwx.xft_cmap);
+    W->xdraw_win = lm_xft.draw_create(lm_fwx.dpy, win, lm_fwx.xft_visual, lm_fwx.xft_cmap);
   }
   lm_clear_error();
   return Vint(slot);
@@ -1970,11 +2113,14 @@ static lm_val lm_gui_close(lm_val idv) {
   void (*pFreeGC)(LmXDisplay*, LmXGC) = (void (*)(LmXDisplay*, LmXGC))lm_gui_sym("XFreeGC");
   int (*pDestroy)(LmXDisplay*, unsigned long) = (int (*)(LmXDisplay*, unsigned long))lm_gui_sym("XDestroyWindow");
   int (*pSync)(LmXDisplay*, int) = (int (*)(LmXDisplay*, int))lm_gui_sym("XSync");
-  /* 先释放 Xft 资源（draw → 字体），再回收核心字体 */
+  /* 先释放 Xft 资源（draw → 字体），再回收核心字体；缓存档位全部关闭 */
   if (W->xdraw_px) { lm_xft.draw_destroy(W->xdraw_px); W->xdraw_px = NULL; }
   if (W->xdraw_win) { lm_xft.draw_destroy(W->xdraw_win); W->xdraw_win = NULL; }
-  if (W->xf_s) { lm_xft.font_close(W->dpy, W->xf_s); W->xf_s = NULL; }
-  if (W->xf_l) { lm_xft.font_close(W->dpy, W->xf_l); W->xf_l = NULL; }
+  for (int i = 0; i < LM_XFT_CACHE; i++) {
+    if (W->xf_main[i]) { lm_xft.font_close(W->dpy, W->xf_main[i]); W->xf_main[i] = NULL; }
+    if (W->xf_fb[i]) { lm_xft.font_close(W->dpy, W->xf_fb[i]); W->xf_fb[i] = NULL; }
+    W->xf_size[i] = 0;
+  }
   void (*pFreeFont)(LmXDisplay*, LmXFont*) = (void (*)(LmXDisplay*, LmXFont*))lm_gui_sym("XFreeFont");
   if (W->fs) pFreeFont(W->dpy, W->fs);
   if (W->fl && W->fl != W->fs) pFreeFont(W->dpy, W->fl);
@@ -2061,10 +2207,11 @@ static lm_val lm_gui_text(lm_val idv, lm_val x, lm_val y, lm_val sv, lm_val cv, 
   i64 n = sv.u.s->len;
   if (n <= 0) return Vvoid();
 
-  /* Xft 路径：原样传 UTF-8 字节，不做 '?' 替换 */
-  if (lm_fwx.xft_ok) {
-    void* f = sizev.u.i > 0 ? W->xf_l : W->xf_s;
-    if (f && W->xdraw_px) {
+  /* Xft 路径：原样传 UTF-8 字节，不做 '?' 替换；按真实像素字号取缓存字体，缺字换后备。 */
+  if (lm_fwx.xft_ok && W->xdraw_px) {
+    int size = lm_xf_clamp(sizev.u.i);
+    void* main = NULL; void* fb = NULL;
+    if (lm_xf_get(W, size, &main, &fb)) {
       unsigned int c = (unsigned int)(cv.u.i & 0xFFFFFF);
       LmXRColor rc;
       rc.red = (unsigned short)(((c >> 16) & 255) * 257);
@@ -2074,8 +2221,8 @@ static lm_val lm_gui_text(lm_val idv, lm_val x, lm_val y, lm_val sv, lm_val cv, 
       LmXftColorBlock xc;
       memset(&xc, 0, sizeof xc);
       lm_xft.color_alloc(W->dpy, lm_fwx.xft_visual, lm_fwx.xft_cmap, &rc, &xc);
-      lm_xft.draw_string_utf8(W->xdraw_px, &xc, f, (int)x.u.i, (int)y.u.i,
-                              (const unsigned char*)sv.u.s->data, (int)n);
+      lm_xf_draw(W, W->xdraw_px, &xc, main, fb, (int)x.u.i, (int)y.u.i,
+                 (const unsigned char*)sv.u.s->data, (int)n);
       lm_xft.color_free(W->dpy, lm_fwx.xft_visual, lm_fwx.xft_cmap, &xc);
       return Vvoid();
     }
@@ -2107,13 +2254,12 @@ static lm_val lm_gui_text_width(lm_val sv, lm_val sizev) {
   for (int i = 0; i < LM_FW_MAX_WIN; i++) if (lm_fwx.w[i].alive) { W = &lm_fwx.w[i]; break; }
   if (!W) return Vint((i64)sv.u.s->len * (sizev.u.i > 0 ? 10 : 6));
 
-  if (lm_fwx.xft_ok) {
-    void* f = sizev.u.i > 0 ? W->xf_l : W->xf_s;
-    if (f) {
+  if (lm_fwx.xft_ok && W) {
+    int size = lm_xf_clamp(sizev.u.i);
+    void* main = NULL; void* fb = NULL;
+    if (lm_xf_get(W, size, &main, &fb)) {
       i64 n = sv.u.s->len; if (n > 1024) n = 1024;
-      LmXftExt ext; memset(&ext, 0, sizeof ext);
-      lm_xft.text_extents_utf8(W->dpy, f, (const unsigned char*)sv.u.s->data, (int)n, &ext);
-      return Vint((i64)ext.xoff);
+      return Vint(lm_xf_width(W, main, fb, (const unsigned char*)sv.u.s->data, (int)n));
     }
   }
 

@@ -10,7 +10,7 @@ function main(): int
   net_close(fd);
   local h: int = gui_open(320, 240, "smoke");
   gui_clear(h, 0);
-  gui_text(h, 10, 20, "hi", 16777215, 1);
+  gui_text(h, 10, 20, "hi", 16777215, 19);
   gui_present(h);
   gui_close(h);
   return pid

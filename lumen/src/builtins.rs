@@ -269,7 +269,7 @@ pub const BUILTINS: &[BuiltinSig] = &[
         params: &[BuiltinTy::Int, BuiltinTy::Int, BuiltinTy::Int, BuiltinTy::Str, BuiltinTy::Int, BuiltinTy::Int],
         ret: BuiltinTy::Void,
         c_name: "lm_gui_text",
-        doc: "画 ASCII 文本 x, y, 文本, 颜色, 字号(0 小/1 大)",
+        doc: "画文本 x, y, 文本, 颜色, 字号(真实像素, <=0 默认 14, 夹紧 8..96)",
     },
     BuiltinSig {
         name: "gui_text_width",
@@ -278,7 +278,7 @@ pub const BUILTINS: &[BuiltinSig] = &[
         params: &[BuiltinTy::Str, BuiltinTy::Int],
         ret: BuiltinTy::Int,
         c_name: "lm_gui_text_width",
-        doc: "文本像素宽度（字号 0 小/1 大）",
+        doc: "文本像素宽度（字号语义同 gui_text，宽度与绘制同源）",
     },
     BuiltinSig {
         name: "has_error",

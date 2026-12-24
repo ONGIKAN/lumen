@@ -628,12 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.14.0</span>
+      <span class="nav-ver">v0.15.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0140">v0.14.0</a>
+      <a href="#v0150">v0.15.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.14.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.15.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -673,11 +673,11 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <span class="dot" style="background:#28c840"></span>
         <span class="term-title">~/lumen</span>
         <div class="tabs" role="tablist" aria-label="终端示例切换">
-          <button class="on" role="tab" aria-selected="true" data-tab="t1">终端</button>
-          <button role="tab" aria-selected="false" data-tab="t2">hello.lm</button>
+          <button class="on" id="tab-t1" role="tab" aria-selected="true" aria-controls="t1" data-tab="t1">终端</button>
+          <button id="tab-t2" role="tab" aria-selected="false" aria-controls="t2" data-tab="t2">hello.lm</button>
         </div>
       </div>
-      <pre id="t1"><span class="c">$</span> lumen build hello.lm -o hello
+      <pre id="t1" role="tabpanel" aria-labelledby="tab-t1"><span class="c">$</span> lumen build hello.lm -o hello
 <span class="f">编译</span> hello.lm  <span class="c">→</span> C 后端  <span class="c">→</span> gcc -O2 -march=native
 
 <span class="c">$</span> ./hello
@@ -686,7 +686,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <span class="c">$</span> lumen run hello.lm
 <span class="s">hello, lumen</span>      <span class="c"># 同一个结果，走 JIT</span>
 <span class="p">▍</span></pre>
-      <pre id="t2" style="display:none"><span class="k">function</span> <span class="f">fact</span>(n: int): int
+      <pre id="t2" role="tabpanel" aria-labelledby="tab-t2" style="display:none"><span class="k">function</span> <span class="f">fact</span>(n: int): int
   <span class="k">if</span> n &lt;= <span class="n">1</span> <span class="k">then</span>
     <span class="k">return</span> <span class="n">1</span>
   <span class="k">end</span>
@@ -729,19 +729,19 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 
     <div class="trio">
       <div class="card">
-        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/></svg></div>
+        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8Z"/></svg></div>
         <h3>够快</h3>
         <p>9 个内核、10 门语言、同一台机器同一批测量。编译档几何平均 <b>0.91×</b>（相对 C），五项比 C 更快。</p>
         <span class="meta">1094 分 · 仅次于 C 与 C++ 之间</span>
       </div>
       <div class="card">
-        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg></div>
         <h3>够稳</h3>
         <p>自举固定点一致：用 Lumen 写的编译器编译自己，产出的二进制与原编译器完全相同。双档对拍 55 个零差异。</p>
         <span class="meta">cargo test 全绿 · verify 21/21</span>
       </div>
       <div class="card">
-        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h7"/></svg></div>
+        <div class="ic"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h10M4 17h7"/></svg></div>
         <h3>够用</h3>
         <p>P0–P6 六个阶段的工程能力全部落地：多文件、import 依赖图、分单元增量编译、模块命名空间、错误槽、闭包、工程化工具链。</p>
         <span class="meta">lumen.toml · lumen fmt · lumen lsp</span>
@@ -1253,6 +1253,65 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.15.0 新增 ===== -->
+<section class="sec release" id="v0150">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.15.0</span>
+      <h2>界面字号真像素，字符串按字切</h2>
+      <p>这一轮收口界面文本与中文处理：GUI 文本字号按真实像素给出，字体家族可换、缺字自动回退 CJK 后备；<code>std/string</code> 补上按 UTF-8 码点的一组 API；借用读越界的报错行号三档对齐到绑定点；验收链补上逐步计时与构建耗时护栏。</p>
+    </div>
+
+    <!-- 1. GUI 文本：真像素字号 + 家族可换 + 缺字回退 -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>GUI 文本：真像素字号，家族可换，缺字回退</h3>
+        <p><code>gui_text</code> 的 size 参数现在是真实像素字号（有效 8..96，越界夹紧；<code>&lt;=0</code> 取 14）。实测 14 / 19 / 28 三档行高 19 / 26 / 38 px，文本宽度 161 / 219 / 328 px；此前只有小 14 / 大 19 两档。</p>
+        <ul>
+          <li>环境变量 <code>LUMEN_GUI_FONT</code> 指定家族（例 <code>"DejaVu Sans"</code>）；不给则走 fontconfig 的 <code>sans-serif</code> 匹配链；填一个不存在的家族名不会崩，中文照常出字。输入会剔除 <code>:</code> <code>,</code> <code>=</code> 三个字符。</li>
+          <li>主字体缺字（如 U+20BB7、U+9F98 这类）自动用 CJK 后备字体画出，不再落成方框 / 空白；字体按字号缓存 8 档，关窗全部释放。</li>
+        </ul>
+        <p class="hint">GUI 文本相关能力走 C 后端界面；这里的字号、家族与缺字回退仅作用于 C 后端 GUI。</p>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">gui_text.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="c">-- size 为真实像素字号，8..96 夹紧，&lt;=0 取 14</span>
+<span class="f">gui_text</span>(win, <span class="n">40</span>, <span class="n">32</span>, <span class="s">"标题"</span>, <span class="n">0x0F172A</span>, <span class="n">19</span>);</pre>
+      </div>
+    </div>
+
+    <!-- 2. std/string 按码点 API -->
+    <div class="relbox" style="margin-top:44px">
+      <h4>std/string：按字（UTF-8 码点）的一组 API</h4>
+      <p class="hint">新增 <code>utf8_len</code> / <code>utf8_valid</code> / <code>char_substr</code> / <code>truncate_chars</code> / <code>split_lines</code> / <code>replace_all</code>。此前的 <code>substr</code> 按字节切，中文串一刀可能切出半个字符；新接口按码点切，不会切碎。既有按字节的函数一个没改，两套并存。</p>
+      <div class="code">
+        <div class="code-h"><span class="path">string_utf8.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="f">print</span>(<span class="f">utf8_len</span>(<span class="s">"中文"</span>));            <span class="c">-- 2（码点数，不是字节数）</span>
+<span class="f">print</span>(<span class="f">char_substr</span>(<span class="s">"中文abc"</span>, <span class="n">0</span>, <span class="n">2</span>)); <span class="c">-- "中文"</span></pre>
+      </div>
+    </div>
+
+    <!-- 3. 三档一致 / 工程健康 / 官网无障碍 -->
+    <div class="pgrid" style="margin-top:44px">
+      <div class="pcard">
+        <span class="tag">三档一致</span>
+        <h4>借用读越界，行号都报绑定点</h4>
+        <p><code>local p = ps[i]</code> 这类"借用读"的越界，此前 fast 档报使用行、legacy / 解释档报绑定点；现在三档都报绑定点，同一程序三档 <code>[文件:行]</code> 逐字节相同。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">工程健康</span>
+        <h4>验收计时与构建耗时护栏</h4>
+        <p><code>dev/verify-all.sh</code> 逐步计时并落 <code>dev/artifacts/&lt;日期&gt;/timings.json</code>；新增 <code>bench/buildtime.sh</code> 构建耗时护栏，全量 / 增量构建有基线可对照，容差 50%。本机空载基线：全量 release 构建 11.868 s、增量构建 2.543 s（4 核、网络盘；机器指纹不一致会告警）。本轮只加护栏，不构成性能优化承诺。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">官网无障碍</span>
+        <h4>图标与 Tab 的读屏接线</h4>
+        <p>页面装饰图标补 <code>aria-hidden</code>；终端示例的 Tab 补全 <code>role=tab</code> / <code>aria-controls</code> / <code>role=tabpanel</code> 接线，焦点轮廓在键盘操作下保持可见。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== v0.14.0 新增 ===== -->
 <section class="sec release" id="v0140">
   <div class="wrap">
@@ -1690,7 +1749,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.14.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.15.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -2000,6 +2059,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
+  {id:"v0150", href:"#v0150"},
   {id:"v0140", href:"#v0140"},
   {id:"perf",  href:"#perf"},
   {id:"scale", href:"#scale"},

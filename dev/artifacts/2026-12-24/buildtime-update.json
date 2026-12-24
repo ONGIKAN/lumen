@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "tool": "bench/buildtime.sh",
+  "generated_at": "2026-12-24T08:32:18+08:00",
+  "mode": "update",
+  "baseline_file": "bench/build_baseline.json",
+  "tolerance_pct": 50,
+  "state": {
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "nproc": 4,
+    "rustc": "1.100.1",
+    "state_mismatch": false,
+    "state_reasons": []
+  },
+  "overall": "updated",
+  "exit_code": 0,
+  "timings": {"full_seconds": 11.868, "incremental_seconds": 2.543, "full_pct": null, "incremental_pct": null}
+}

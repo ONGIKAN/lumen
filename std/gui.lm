@@ -14,6 +14,8 @@
 -- 5. 文本渲染：运行时优先走 Xft（libXft + freetype + fontconfig，dlopen），UTF-8 原样
 --    透传，可显示中文等 CJK；Xft 不可用（缺库/缺符号/无 XRender 格式，或环境变量
 --    LUMEN_GUI_NO_XFT=1）时回退 X11 核心字体，非 ASCII 字节画成 `?`。本模块不做编码转换。
+--    主字体家族可由本机环境变量 LUMEN_GUI_FONT 覆盖（缺省 sans-serif，走 fontconfig
+--    匹配链；输入中的 : , = 会被运行时剔除）；缺字自动换 CJK 后备家族。
 
 module gui
   -- 矩形（屏幕坐标，w/h 为宽高而不是右下角坐标）。字段顺序即 ABI，后续只能追加在末尾。
@@ -153,12 +155,12 @@ module gui
     return UiEvent { kind = kind, key = key, x = x, y = y }
   end
 
-  -- 直接转发内建文本绘制；size 0=小(14px) 1=大(19px)；Xft 后端可渲染中文等 CJK，回退核心字体时非 ASCII 画成 `?`。
+  -- 直接转发内建文本绘制；size 为真实像素字号（<=0 取默认 14，夹紧到 8..96）；Xft 后端可渲染中文等 CJK，缺字自动换 CJK 后备字体，回退核心字体时非 ASCII 画成 `?`。
   export function gtext(win: int, x: int, y: int, s: string, color: int, size: int)
     gui_text(win, x, y, s, color, size)
   end
 
-  -- 文本像素宽（排版用）；size 0=小 1=大。
+  -- 文本像素宽（排版用）；size 语义同 gtext，宽度与绘制走同一套字体选择逻辑。
   export function gtext_w(s: string, size: int): int
     return gui_text_width(s, size)
   end

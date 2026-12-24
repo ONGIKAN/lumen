@@ -322,7 +322,7 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
     if cut > 58 then
       cut = 58
     end;
-    wg_label(win, rr, substr(line, 0, cut), th.muted, 0);
+    wg_label(win, rr, substr(line, 0, cut), th.muted, 14);
     i = i + 1
   end;
 
@@ -336,7 +336,7 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
     cpu_now = curl[#curl - 1] / 10
   end;
   wg_label(win, UiRect { x = cpu_r.x, y = cpu_r.y - 2, w = 120, h = 16 },
-    to_string(cpu_now) .. "%  " .. to_string(#hist) .. " samples", th.accent2, 1);
+    to_string(cpu_now) .. "%  " .. to_string(#hist) .. " samples", th.accent2, 19);
 
   -- 右下面板：内存 + 请求数
   local rb = gsplit_col(right, 2, 12, 1);
@@ -345,7 +345,7 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
   local mr1 = gsplit_col(mr, 3, 8, 0);
   wg_progress(win, mr1, "mem", memp_val(memp), 100, th);
   local mr2 = gsplit_col(mr, 3, 8, 1);
-  wg_label(win, mr2, "requests handled: " .. to_string(reqs), th.text, 1);
+  wg_label(win, mr2, "requests handled: " .. to_string(reqs), th.text, 19);
   local mr3 = gsplit_col(mr, 3, 8, 2);
   wg_badge(win, mr3.x, mr3.y, "HTTP/1.1", th.accent, th.bg);
   wg_badge(win, mr3.x + 94, mr3.y, "TCP", th.accent2, th.bg);
@@ -353,7 +353,7 @@ function draw_dashboard(win: int, th: UiTheme, a: AppState, hist: int[], memp: i
 
   -- 底部提示
   wg_divider(win, UiRect { x = 16, y = h - 34, w = w - 32, h = 1 }, th.border);
-  gtext(win, 18, h - 16, "Q / Esc  quit    click  force refresh", th.muted, 0);
+  gtext(win, 18, h - 16, "Q / Esc  quit    click  force refresh", th.muted, 14);
 end
 
 -- 历史内存值取最后一个；空数组返回 0。
