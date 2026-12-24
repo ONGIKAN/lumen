@@ -50,6 +50,16 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 
 | Wave 10 | v0.13.0 | 运行时错误带源位置三档统一 `[文件:行]`（S28，降级：只在可能失败语句前写、文件名只在 main 写一次，九内核最大 +6.7%）、闭包 env 按块边界回收（S24，N=10/100/1000 全部 `live=0`，逃逸形状退回解释）、LSP 传递依赖根 + `textDocument/references`（S26）、`std/sort.lm` 堆排序 + 二分 + `std/test.lm` 断言三件套（P4，合并前退役 `list.lm` 同名冒泡 `sort_int`）、**S25 结案：量测伪影，九内核零回归（A/B 同一份源码 v0.6.0 vs v0.12.0）+ 护栏加机器状态指纹 + 基线按 7×3 空载重录**（SYS）、官网 v0.13.0 版块与 README（UI） | 已合并并推送 |
 | Wave 11 | v0.14.0 | `lumen run` 的 JIT 出口（整数除零/取模零）带 `[文件:行]`、文案三档统一、越界旧文案收敛（S28 遗留收尾）、自举编译器 `lumenc` 两类报错接调用点行号（S27，`Node` 末尾加 `ln` + `mk.py` 重生成 + `check-errors.sh` 闸门）、`--safe` 8 形状 + 结构体数组 3 形状回归网（P3/S22）、`guard.sh --json` 加 `cv_pct` 与九内核方差/构建耗时基线（SYS）、`package.sh --tag` 补源码归档（SYS）、官网 v0.14.0 版块与 README 口径按实测收窄（UI） | 已合并并推送 |
+| Wave 12 | v0.15.0 | GUI 文本字号真像素 + `LUMEN_GUI_FONT` + 缺字 CJK 后备 + 8 档字体缓存（M6b）、借用读越界行号三档统一到绑定点（S29）、`std/string` 六个按码点 UTF-8 API（S32）、验收链计时 `timings.json` + `bench/buildtime.sh` 构建耗时护栏（SYS）、官网 v0.15.0 版块与 a11y（UI）；复审抓出 `std/widgets.lm` 旧二值字号导致标题掉到 8px 并当日修掉＋补像素断言；护栏因换宿主机（6759P-C→6986P-C）打脏，A/B 证明零回归后空载重录 | 已合并并推送 |
+
+**Wave-12 收盘（下一轮先读这段）**：3 名程序员（`rt.rs` 系 / `codegen.rs` / `std/string.lm` 零交集）+ SYS/UI/RV 各一。
+发版提交 `5a26717`、tag 在 `1113854`、release 三附件、CI `51479943307`+`51480879099` 双 job 绿、Pages 绿、线上已出现 v0.15.0。
+验收：`cargo test` **218 passed / 0 failed**、bootstrap 固定点 **195190 字节 C**、`verify.sh` **21/21**、fastcmp 零问题、
+框架 **34 项**、九内核护栏全绿（arr +14.9% / struct +15.7%，容差 25%）、`verify-all.sh` **333.392 s**。
+明日首选：**S30**（字符串越界文案三档统一，独占 `rt.rs`+`interp.rs`）→ **S4**（`lm_stdesc` 跨模块同源，规格已写可判定）→
+**设计文档岗**（`docs/design/generics.md`、`docs/design/closure-marshalling.md`）→ **S34 候选**（`lumen fmt --check std/ examples/` 幂等性）。
+两条纪律新增进 `dev/ORG.md` 红线：**改内建参数语义必须全仓 grep 调用点 + 加数值断言**；**护栏基线换机先同机 A/B 再重录**。
+
 **Wave-10 发版实况（补齐，给下一轮看）**：
 - 提交 `8ea593e`，push 后 CI run `50942508217` 双 job 绿（Linux + Windows）、Pages run `50942505259` 绿，之后才打 tag **`v0.13.0`**；release：[ONGIKAN/lumen v0.13.0](https://github.com/ONGIKAN/lumen/releases/tag/v0.13.0)，附件 `lumen-0.13.0-x86_64-unknown-linux-gnu.tar.gz` + `Lumen-v0.13.0-src.tar.gz`（`git archive` 从标签现打）+ `SHA256SUMS`。线上 https://ongikan.github.io/lumen/ 已验证出现 v0.13.0 内容。
 - 本轮护栏口径动过三处，**下轮开工先读 `bench/guard.sh` 顶部注释与 `bench/BENCH.md` 再动它**：探针容差 100%（8 MiB 探针缓存驻留、空载自漂移 +82%，实测数据在 §七）、`LOAD_IDLE_MAX` 2.0（护栏自身构建会顶到 1.1）、子轮默认 7（`arr`/`struct`/`float` 高方差）。
