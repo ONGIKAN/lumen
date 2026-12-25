@@ -1,12 +1,12 @@
 {
   "date": "2026-12-25",
-  "generated_at": "2026-12-25T07:52:37+08:00",
-  "head": "4b015a4",
+  "generated_at": "2026-12-25T08:04:09+08:00",
+  "head": "ff08025",
   "host": {
     "nproc": 4,
     "cpu_model": "Intel(R) Xeon(R) Platinum 8457C",
     "rustc": "1.100.1"
   },
-  "steps": [{"name":"docs-liquid","seconds":0.620,"passed":1,"skipped":0},{"name":"cargo-build","seconds":1.166,"passed":1,"skipped":0},{"name":"fmt-check","seconds":0.933,"passed":1,"skipped":0},{"name":"cargo-test","seconds":280.902,"passed":1,"skipped":0},{"name":"bootstrap","seconds":14.655,"passed":1,"skipped":0},{"name":"verify","seconds":17.410,"passed":1,"skipped":0},{"name":"fastcmp","seconds":89.442,"passed":1,"skipped":0},{"name":"framework","seconds":40.933,"passed":1,"skipped":0},{"name":"guard","seconds":17.441,"passed":0,"skipped":0}],
-  "total_seconds": 464.028
+  "steps": [{"name":"docs-liquid","seconds":0.568,"passed":1,"skipped":0},{"name":"cargo-build","seconds":12.176,"passed":1,"skipped":0},{"name":"fmt-check","seconds":0.888,"passed":1,"skipped":0},{"name":"cargo-test","seconds":363.489,"passed":1,"skipped":0},{"name":"bootstrap","seconds":10.972,"passed":1,"skipped":0},{"name":"verify","seconds":5.759,"passed":1,"skipped":0},{"name":"fastcmp","seconds":27.916,"passed":1,"skipped":0},{"name":"framework","seconds":10.960,"passed":1,"skipped":0},{"name":"guard","seconds":13.013,"passed":1,"skipped":0}],
+  "total_seconds": 446.289
 }
