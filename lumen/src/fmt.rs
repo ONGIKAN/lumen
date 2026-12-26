@@ -449,6 +449,32 @@ fn normalize_line(raw: &str, toks: &[&Token], scan: &LineScan) -> Option<String>
     Some(out)
 }
 
+/// 把 lexer/parser 给出的 `SynError` 补成 CLI 报错行：`<file>:<line>:<col>: error[<code>]: <msg>`。
+/// 行号 / 列号 / 错误码 / 文案全部沿用 `SynError` 原文，这里只补文件名前缀。
+fn format_syn_error(file: &str, e: &crate::error::SynError) -> String {
+    format!(
+        "{}:{}:{}: error[{}]: {}",
+        file, e.pos.line, e.pos.col, e.code, e.msg
+    )
+}
+
+/// 严格入口：词法或语法任一阶段失败即返回带位置的错误；成功则返回规范化结果。
+///
+/// 与 `format_src` 的区别：宽松路径在失败时原样返回源码，与"本来就是规范格式"
+/// 不可区分；本入口把失败显式上交，供 `lumen fmt` / `lumen fmt --check` 区分
+/// "坏文件"（报错、exit 1）与"已规范"（exit 0）。
+/// 错误格式与 `lumen build` / `lumen run` 的词法 / 语法报错一致：
+/// `<file>:<line>:<col>: error[<code>]: <msg>`。
+pub fn format_src_strict(src: &str, file: &str) -> Result<String, String> {
+    // 0 字节空文件：没有可排版的内容，保持原样（CLI 不许把空文件判成"需要格式化"）。
+    if src.is_empty() {
+        return Ok(String::new());
+    }
+    let toks = crate::lexer::lex(src).map_err(|e| format_syn_error(file, &e))?;
+    let _ = crate::parser::parse_program(src).map_err(|e| format_syn_error(file, &e))?;
+    Ok(format_body(src, &toks))
+}
+
 pub fn format_src(src: &str) -> String {
     // 词法过不了：没有"格式"可言，原样返回，交给 check 报错
     let toks = match crate::lexer::lex(src) {
@@ -459,8 +485,12 @@ pub fn format_src(src: &str) -> String {
     if crate::parser::parse_program(src).is_err() {
         return src.to_string();
     }
+    format_body(src, &toks)
+}
 
-    let (per, lead) = scan(src, &toks);
+/// 规范化正文：调用方已保证词法 / 语法通过，这里只做排版。
+fn format_body(src: &str, toks: &[Token]) -> String {
+    let (per, lead) = scan(src, toks);
     let scans = scan_lines(src);
     let mut out = String::new();
     let mut depth: i64 = 0;

@@ -31,7 +31,9 @@
 | 2026-12-22 | v0.13.0 | **4** | 现场数包：P1（`rt.rs`/`codegen.rs`/`interp.rs`/`selfhost/rt.c`）、P2（`jit.rs`/`jit_rt.rs`）、P3（`lsp.rs`/`lsp_index.rs`）、P4（`std/sort.lm`/`std/test.lm` 新增文件）四个包文件零交集，故开 4 名。为什么不是 5 名（也不沿用前一天的 5 名）：BACKLOG 剩下的 S22 只剩新增测试文件（v0.8.0 已锁 8 形状、边际价值低）、S4 与 M6b 都必须动 `rt.rs`（与 P1 抢文件）、S3c2 与 P2 抢 `jit.rs`、S9（泛型）须先出设计、S10（Windows FFI）无 Windows 机器；硬拆第 5 个只能拆出抢同一文件的活，故 4 名。另开 3 个零交集非 Rust 岗：系统优化（`bench/**`/`scripts/**`/`dev/verify-all.sh`）、美术 UI（`index.html`/`README.md`）、刻薄项目经理（`dev/reviews/`） |
 | 2026-12-24 | v0.15.0 | **3** | 现场数包：P1（`rt.rs`+`selfhost/rt.c`+`std/gui.lm`+`std/widgets.lm`+`apps/consoled`+新增 GUI 测试）、P2（`codegen.rs`+新增测试）、P3（`std/string.lm`+`docs/std.md`+新增测试）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S30（字符串越界文案）要动 `rt.rs`+`interp.rs`、S4（`lmtypes.h`）要动 `rt.rs`，都被 P1 占着；S31（死借用读）裁定不改代码；S3c2/S9 须先出设计文档（今天没派，明日作为独立文档岗）；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
 | 2026-12-25 | v0.16.0 | **3** | 现场数包：P1（`rt.rs`+`selfhost/rt.c`+新增 `string_oob_msg.rs`）、P2（`fmt.rs`+新增 `fmt_else_indent.rs`）、P3（`std/json.lm`+`docs/std.md`+新增 `stdlib_json_parse.rs`）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S4（`lm_stdesc`）与 M6b 尾巴都要动 `rt.rs`，全被 P1 占着；S3c2/S9 须先出设计文档（今天 4 核被 3 路构建 + SYS 的 bench 构建占满，没排设计岗）；S10/S18b 无对应机器；`grammar-tests`/`stress` 的 fmt 债按设计排除在闸门外。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
-| 2026-12-23 | v0.14.0 | **3** | 现场数包：P1（`jit.rs`/`jit_rt.rs`）、P2（`selfhost/parser.lm`+`codegen_part.lm`+`compiler.lm` 生成物）、P3（两个新增测试文件）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 4，**不沿用**）：M6b（Xft 字号/字体家族）要动 `rt.rs` + 内建签名、且验证依赖本机 fontconfig 与 Xvfb 截图，会跟 P2 抢机器——P2 每改一版 `selfhost/*.lm` 都要整条 `bootstrap.sh` 复跑三次编译，4 核上再叠一路 GUI 验收，固定点复跑会拖到不可判定；S24 遗留（内层 env 连带释放）与 P1 抢 `jit.rs`；S4（`lmtypes.h`）规格仍含糊、按派单纪律不派；S3c2/S9 需先出设计；S10 无 Windows 机器；S22 已并入 P3。故 3 名 |
+| 2026-12-23 | v0.14.0 | **3** |现场数包：P1（`jit.rs`/`jit_rt.rs`）、P2（`selfhost/parser.lm`+`codegen_part.lm`+`compiler.lm` 生成物）、P3（两个新增测试文件）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 4，**不沿用**）：M6b（Xft 字号/字体家族）要动 `rt.rs` + 内建签名、且验证依赖本机 fontconfig 与 Xvfb 截图，会跟 P2 抢机器——P2 每改一版 `selfhost/*.lm` 都要整条 `bootstrap.sh` 复跑三次编译，4 核上再叠一路 GUI 验收，固定点复跑会拖到不可判定；S24 遗留（内层 env 连带释放）与 P1 抢 `jit.rs`；S4（`lmtypes.h`）规格仍含糊、按派单纪律不派；S3c2/S9 需先出设计；S10 无 Windows 机器；S22 已并入 P3。故 3 名 |
+
+| 2026-12-26 | v0.17.0 | **3** | 现场数包：P1（`fmt.rs`+`main.rs` 的 `do_fmt`+新增 `fmt_parse_error.rs`）、P2（`rt.rs`+`interp.rs`+`selfhost/rt.c`+新增 `builtin_type_msg.rs`）、P3（`lsp.rs`+`lsp_index.rs`+`tests/common/mod.rs`+两个新 LSP 测试）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S4（`lm_stdesc`）今日复核**前提不成立当场关账**（语言没有 `extern` 结构体、重复声明已被 merge 拒绝、单一 AST 本就不存在两处手改）；M6b 尾巴要动 `rt.rs`，全被 P2 占着；S39（闭包字段调用不通）是**今天才由设计文档岗实测发现**的，当日来不及派；S9/S3c2 今天派的是**设计文档岗**（独立非 Rust 岗、不编译，人数不计入程序员）；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
 
 ## 一轮（Wave）的固定流程
 
@@ -75,6 +77,18 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 - **`fmt` 闸门是硬门禁，作用域不许偷偷放大**（2026-12-25 增补）：`scripts/fmt-check.sh` 只查 `std/*.lm`、`examples/*.lm`、`apps/**/*.lm` 三类手写源（当前 62 个），已进 `dev/verify-all.sh`。**不许**把 `grammar-tests/**`（invalid 夹具是故意写坏的）、`stress/**`（畸形样本）、`selfhost/*.lm`（`compiler.lm` 是 `mk.py` 生成物，格式化会污染自举固定点）、`bench/**`（另有口径）塞进闸门来"凑绿"；也不许为了让闸门变绿去改闸门口径。要加目录，先证明该目录是手写源码且格式化后 `bootstrap.sh` 固定点不变。
 - **改 `fmt.rs` 的缩进/空白规则 → 必须全仓重排并让闸门归零**（2026-12-25 增补）：v0.16.0 修 `elseif`/`else` 缩进后，仓库里有 62 个手写 `.lm` 一次性重排，`cargo test`（224 passed）、`bootstrap.sh` 固定点、`verify.sh` 21/21、框架 34 项全部复跑过。教训：**«工具改了格式口径» 与 «仓库按新口径重排» 必须同一轮完成**，否则闸门一上线就是红的，下一轮没人敢开它。
 - **`std/*.lm` 的 API 只许增量**（2026-12-24 增补）：`std/string.lm` 现在有两套语义（按字节的老 API / 按码点的新 API），老函数签名与文案一行都不许改（有既有测试锁着），新函数靠注释与 `docs/std.md` 的选型表区分。凡"同一件事两套口径"的模块，头注释必须写清各自适用场景与边界。
+
+- **闸门类脚本必须自带负向自测，否则不算闸门**（2026-12-26 增补）：`scripts/fmt-check.sh` 上线第二天就被查出
+  对「连解析都过不了的文件」判绿——`lumen fmt` 在词法/语法失败时原样返回，闸门把"没改"当成"本来就规范"（S36）。
+  规矩：任何"闸门 / 护栏 / 校验"类脚本，必须配一个**负向自测**：故意造出它该抓的坏样本，断言它**必须判红**；
+  自检不通过要整体失败，不许只打警告。`scripts/fmt-check.sh` 已按此加了负向自测（坏文件必须非零退出）。
+  同理：凡"工具对坏输入保持沉默"的路径，都要问一句"闸门分得清它和好输入吗"。
+
+- **宿主机可能每天在两台机器之间来回换，护栏基线只看 fingerprint 别看日期**（2026-12-26 增补）：
+  12-24 是 `Xeon 6759P-C`、12-25 是 `Platinum 8457C`、12-26 又回到 `6986P-C`（steal 6011）。
+  护栏报红时**先读 `bench/baseline.json` 的 fingerprint**：cpu_model / nproc / steal 与本次不一致，
+  说明读数不可比，走「同机 A/B → 证明零回归 → 空载 `--update` → 复跑」四步，不许直接刷绿。
+  本轮 `float +53.0%` / `matmul +32.3%` 就是这么处理的（A/B 九内核 −10.6%~+2.7%，`arr` 反而快 10.6%）。
 
 ## 关于"不停"
 

@@ -8,6 +8,8 @@
 //!   textDocument/rename      → 函数 / 类型 / 局部（含形参），WorkspaceEdit
 //!   textDocument/rangeFormatting → 按整行格式化请求 range 覆盖的行
 //!   textDocument/hover       → 局部 / 形参 / 函数 / 内建 / 结构体 / 结构体字段
+//!   textDocument/documentSymbol → 函数 / 结构体 / extern 大纲（字段作为 children）
+//!   textDocument/foldingRange  → 函数体 / 分支 / 循环体 / 块注释 / 连续 import 段
 //!
 //! 不做（明确写在文档里，别让人期待）：签名帮助、全文档格式化（无 range）。
 //! 诊断来源就是编译器自己：先跑语法，语法通过再跑 checker ——
@@ -23,7 +25,7 @@ use std::path::PathBuf;
 
 use crate::ast::{Block, Exp, FuncDef, Item, MapKey, Program, Stat, StructDef, Type};
 use crate::builtins::{BuiltinSig, BuiltinTy};
-use crate::lsp_index::{self, DefKind, Index, LineMap};
+use crate::lsp_index::{self, DefKind, Index, LineMap, OutlineKind, OutlineSymbol};
 use crate::token::{Kw, Sym, Tok, Token};
 
 // ---------------- 迷你 JSON ----------------
@@ -700,6 +702,104 @@ fn loc_json(map: &LineMap, uri: &str, d: &crate::lsp_index::Def) -> J {
             ]),
         ),
     ])
+}
+
+/// `Pos`（1-based 字节列）→ 源码字节偏移；行列换算统一走 `LineMap`，不另算一套。
+fn byte_off(map: &LineMap, p: crate::token::Pos) -> usize {
+    map.line_start(p.line.saturating_sub(1)).unwrap_or(0) + p.col.saturating_sub(1) as usize
+}
+
+fn lsp_range_json(map: &LineMap, start: crate::token::Pos, end: crate::token::Pos, end_len: u32) -> J {
+    let so = byte_off(map, start);
+    let eo = byte_off(map, end) + end_len as usize;
+    let (sl, sc) = map.lsp_pos(so);
+    let (el, ec) = map.lsp_pos(eo);
+    J::Obj(vec![
+        (
+            "start".into(),
+            J::Obj(vec![
+                ("line".into(), J::Num(sl as f64)),
+                ("character".into(), J::Num(sc as f64)),
+            ]),
+        ),
+        (
+            "end".into(),
+            J::Obj(vec![
+                ("line".into(), J::Num(el as f64)),
+                ("character".into(), J::Num(ec as f64)),
+            ]),
+        ),
+    ])
+}
+
+fn selection_range_json(map: &LineMap, name_pos: crate::token::Pos, name: &str) -> J {
+    let so = byte_off(map, name_pos);
+    let eo = so + name.len();
+    let (sl, sc) = map.lsp_pos(so);
+    let (el, ec) = map.lsp_pos(eo);
+    J::Obj(vec![
+        (
+            "start".into(),
+            J::Obj(vec![
+                ("line".into(), J::Num(sl as f64)),
+                ("character".into(), J::Num(sc as f64)),
+            ]),
+        ),
+        (
+            "end".into(),
+            J::Obj(vec![
+                ("line".into(), J::Num(el as f64)),
+                ("character".into(), J::Num(ec as f64)),
+            ]),
+        ),
+    ])
+}
+
+/// `textDocument/documentSymbol`：单文件大纲；import 进来的符号不出现。
+fn outline_json(map: &LineMap, syms: &[OutlineSymbol]) -> J {
+    J::Arr(syms.iter().map(|s| outline_symbol_json(map, s)).collect())
+}
+
+fn outline_symbol_json(map: &LineMap, s: &OutlineSymbol) -> J {
+    // LSP SymbolKind：Function=12，Struct=23，Field=8；extern 是函数声明，归 Function。
+    let kind = match s.kind {
+        OutlineKind::Func | OutlineKind::Extern => 12.0,
+        OutlineKind::Struct => 23.0,
+        OutlineKind::Field => 8.0,
+    };
+    let children: Vec<J> = s.children.iter().map(|c| outline_symbol_json(map, c)).collect();
+    J::Obj(vec![
+        ("name".into(), J::Str(s.name.clone())),
+        ("kind".into(), J::Num(kind)),
+        ("range".into(), lsp_range_json(map, s.start_pos, s.end_pos, s.end_len)),
+        ("selectionRange".into(), selection_range_json(map, s.name_pos, &s.name)),
+        ("children".into(), J::Arr(children)),
+    ])
+}
+
+/// `textDocument/foldingRange`：折叠区间；列由 `LineMap` 从 token 位置换算。
+fn folds_json(map: &LineMap, folds: &[crate::lsp_index::Fold]) -> J {
+    J::Arr(
+        folds
+            .iter()
+            .map(|f| {
+                let so = byte_off(map, f.start_pos);
+                let eo = byte_off(map, f.end_pos) + f.end_len as usize;
+                let (_, sc) = map.lsp_pos(so);
+                let (_, ec) = map.lsp_pos(eo);
+                let mut obj = vec![
+                    ("startLine".into(), J::Num(f.start_line as f64)),
+                    ("endLine".into(), J::Num(f.end_line as f64)),
+                    ("startCharacter".into(), J::Num(sc as f64)),
+                    ("endCharacter".into(), J::Num(ec as f64)),
+                ];
+                if let Some(k) = &f.kind {
+                    obj.push(("kind".into(), J::Str(k.clone())));
+                }
+                J::Obj(obj)
+            })
+            .collect(),
+    )
 }
 
 /// 收集补全候选：关键字 → 内建函数 → 函数/类型（含 import 模块）→ 当前作用域局部/形参。
@@ -1976,6 +2076,8 @@ pub fn serve() -> i32 {
                             ("referencesProvider".into(), J::Bool(true)),
                             ("renameProvider".into(), J::Bool(true)),
                             ("documentRangeFormattingProvider".into(), J::Bool(true)),
+                            ("documentSymbolProvider".into(), J::Bool(true)),
+                            ("foldingRangeProvider".into(), J::Bool(true)),
                             (
                                 "serverInfo".into(),
                                 J::Obj(vec![
@@ -2215,6 +2317,43 @@ pub fn serve() -> i32 {
                     Ok(v) => respond(&mut out, &id, v),
                     Err((code, msg)) => respond_err(&mut out, &id, code, &msg),
                 }
+            }
+            "textDocument/documentSymbol" => {
+                let doc = params.get("textDocument");
+                let uri = doc
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let text = match docs.get(&uri) {
+                    Some(t) => t.clone(),
+                    // 文档没打开：返回空数组，不报错
+                    None => {
+                        respond(&mut out, &id, J::Arr(vec![]));
+                        continue;
+                    }
+                };
+                let map = LineMap::new(&text);
+                let syms = lsp_index::build_outline(&text);
+                respond(&mut out, &id, outline_json(&map, &syms));
+            }
+            "textDocument/foldingRange" => {
+                let doc = params.get("textDocument");
+                let uri = doc
+                    .and_then(|d| d.get("uri"))
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let text = match docs.get(&uri) {
+                    Some(t) => t.clone(),
+                    None => {
+                        respond(&mut out, &id, J::Arr(vec![]));
+                        continue;
+                    }
+                };
+                let map = LineMap::new(&text);
+                let folds = lsp_index::build_folds(&text);
+                respond(&mut out, &id, folds_json(&map, &folds));
             }
             _ => {
                 // 未支持的方法：有 id 就回 null，别吊死客户端

@@ -1284,12 +1284,12 @@ impl<'a> Interp<'a> {
                     a.borrow_mut().push(v);
                     Ok(Value::Void)
                 }
-                other => rterr!("push 的第一个参数必须是数组，实际 {}", other),
+                other => rterr!("push 需要 数组，实际 {}", val_kind(other)),
             },
             "substr" => {
                 let s = match arg(&args, 0)? {
                     Value::Str(s) => (**s).clone(),
-                    other => rterr!("substr 第一个参数必须是 string，实际 {}", other),
+                    other => rterr!("substr 需要 string，实际 {}", val_kind(other)),
                 };
                 let i = arg(&args, 1)?.as_int()?;
                 let j = arg(&args, 2)?.as_int()?;
@@ -1304,11 +1304,11 @@ impl<'a> Interp<'a> {
             "find" => {
                 let hay = match arg(&args, 0)? {
                     Value::Str(s) => (**s).clone(),
-                    other => rterr!("find 第一个参数必须是 string，实际 {}", other),
+                    other => rterr!("find 需要 string，实际 {}", val_kind(other)),
                 };
                 let needle = match arg(&args, 1)? {
                     Value::Str(s) => (**s).clone(),
-                    other => rterr!("find 第二个参数必须是 string，实际 {}", other),
+                    other => rterr!("find 需要 string，实际 {}", val_kind(other)),
                 };
                 Ok(Value::Int(match find_sub(&hay, &needle) {
                     Some(i) => i as i64,
@@ -1318,7 +1318,7 @@ impl<'a> Interp<'a> {
             "char_at" => {
                 let s = match arg(&args, 0)? {
                     Value::Str(s) => (**s).clone(),
-                    other => rterr!("char_at 第一个参数必须是 string，实际 {}", other),
+                    other => rterr!("char_at 需要 string，实际 {}", val_kind(other)),
                 };
                 let i = arg(&args, 1)?.as_int()?;
                 if i < 0 || i as usize >= s.len() {
@@ -1329,7 +1329,7 @@ impl<'a> Interp<'a> {
             "ord" => {
                 let s = match arg(&args, 0)? {
                     Value::Str(s) => (**s).clone(),
-                    other => rterr!("ord 需要 string，实际 {}", other),
+                    other => rterr!("ord 需要 string，实际 {}", val_kind(other)),
                 };
                 if s.is_empty() {
                     rterr!("ord(\"\") 非法：空字符串");
@@ -1341,12 +1341,18 @@ impl<'a> Interp<'a> {
                 Ok(Value::str(vec![(i & 0xff) as u8]))
             }
             "parse_int" => {
-                let s = arg(&args, 0)?.as_bytes();
+                let s = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("parse_int 需要 string，实际 {}", val_kind(other)),
+                };
                 let t = String::from_utf8_lossy(&s).trim().to_string();
                 Ok(Value::Int(t.parse::<i64>().unwrap_or(0)))
             }
             "parse_float" => {
-                let s = arg(&args, 0)?.as_bytes();
+                let s = match arg(&args, 0)? {
+                    Value::Str(s) => (**s).clone(),
+                    other => rterr!("parse_float 需要 string，实际 {}", val_kind(other)),
+                };
                 let t = String::from_utf8_lossy(&s).trim().to_string();
                 Ok(Value::Float(t.parse::<f64>().unwrap_or(0.0)))
             }

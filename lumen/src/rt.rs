@@ -173,6 +173,38 @@ static void lm_fatal(const char* msg) {
   }
   exit(1);
 }
+
+/* 类型名词表：与解释器 val_kind()（lumen/src/interp.rs 顶部）逐字对齐，
+   两边词表必须一眼可对上；新增类型名先改这两处，不要单侧改。
+   装箱/原生打包数组统一报「数组」，打包 map 统一报「map」；T_FN 在原生侧
+   同时承载普通函数指针与闭包环境句柄，报「函数」（解释器的「闭包」标签
+   在原生运行时没有独立 tag）。 */
+static const char* lm_typename(lm_val v) {
+  switch (v.t) {
+    case T_VOID: return "void";
+    case T_INT: return "int";
+    case T_FLOAT: return "float";
+    case T_BOOL: return "bool";
+    case T_STR: return "string";
+    case T_ARR: case T_IARR: case T_FARR: case T_SARR: case T_BARR: return "数组";
+    case T_MAP: case T_IMAP: return "map";
+    case T_ST: return "结构体";
+    case T_PTR: return "指针";
+    case T_FN: return "函数";
+    case T_CHAN: return "chan";
+    case T_FUTURE: return "future";
+    case T_SHARED: return "shared";
+    default: return "void";
+  }
+}
+
+/* 内建实参类型不符：`<内建名> 需要 <期望类型>，实际 <实际类型名>`。
+   与解释器侧 rterr! 模板逐字对齐（S37）。 */
+static void lm_fatal_builtin_type(const char* name, const char* want, lm_val v) {
+  char b[320];
+  snprintf(b, sizeof b, "%s 需要 %s，实际 %s", name, want, lm_typename(v));
+  lm_fatal(b);
+}
 /* 越界：与解释器文案保持一致（下标 k，长度 n） */
 static void lm_fatal_idx(i64 i, i64 n) {
   char b[320];
@@ -660,7 +692,7 @@ static lm_val lm_push(lm_val a, lm_val v) {
     lm_barr_push(a.u.ba, b);
     return Vvoid();
   }
-  if (a.t != T_ARR) lm_fatal("push 的第一个参数必须是数组");
+  if (a.t != T_ARR) lm_fatal_builtin_type("push", "数组", a);
   lm_arr_push(a.u.a, v);
   return Vvoid();
 }
@@ -1209,7 +1241,7 @@ static inline void lm_setf(lm_val c, i64 k, double x) {
 static lm_val lm_len_bi(lm_val v) { return lm_len(v); }
 
 static lm_val lm_substr(lm_val s, lm_val a, lm_val b) {
-  if (s.t != T_STR) lm_fatal("substr 第一个参数必须是 string");
+  if (s.t != T_STR) lm_fatal_builtin_type("substr", "string", s);
   i64 lo = lm_numi(a), hi = lm_numi(b);
   if (lo < 0) lo = 0;
   if (hi > s.u.s->len) hi = s.u.s->len;
@@ -1217,7 +1249,8 @@ static lm_val lm_substr(lm_val s, lm_val a, lm_val b) {
   return Vstrn(s.u.s->data + lo, hi - lo);
 }
 static lm_val lm_find(lm_val h, lm_val n) {
-  if (h.t != T_STR || n.t != T_STR) lm_fatal("find 需要两个 string");
+  if (h.t != T_STR) lm_fatal_builtin_type("find", "string", h);
+  if (n.t != T_STR) lm_fatal_builtin_type("find", "string", n);
   if (n.u.s->len == 0) return Vint(0);
   for (i64 i = 0; i + n.u.s->len <= h.u.s->len; i++) {
     if (memcmp(h.u.s->data + i, n.u.s->data, (size_t)n.u.s->len) == 0) return Vint(i);
@@ -1225,14 +1258,14 @@ static lm_val lm_find(lm_val h, lm_val n) {
   return Vint(-1);
 }
 static lm_val lm_char_at(lm_val s, lm_val i) {
-  if (s.t != T_STR) lm_fatal("char_at 第一个参数必须是 string");
+  if (s.t != T_STR) lm_fatal_builtin_type("char_at", "string", s);
   i64 k = lm_numi(i);
   if (k < 0 || k >= s.u.s->len) lm_fatal_char_at_idx(k, s.u.s->len);
   return Vint((unsigned char)s.u.s->data[k]);
 }
 static lm_val lm_ord(lm_val s) {
-  if (s.t != T_STR) lm_fatal("ord 需要 string");
-  if (s.u.s->len == 0) lm_fatal("ord(\"\") 非法");
+  if (s.t != T_STR) lm_fatal_builtin_type("ord", "string", s);
+  if (s.u.s->len == 0) lm_fatal("ord(\"\") 非法：空字符串");
   return Vint((unsigned char)s.u.s->data[0]);
 }
 static lm_val lm_chr(lm_val i) {
@@ -1240,7 +1273,7 @@ static lm_val lm_chr(lm_val i) {
   return Vstrn(&c, 1);
 }
 static lm_val lm_parse_int(lm_val s) {
-  if (s.t != T_STR) lm_fatal("parse_int 需要 string");
+  if (s.t != T_STR) lm_fatal_builtin_type("parse_int", "string", s);
   char buf[64];
   i64 n = s.u.s->len < 63 ? s.u.s->len : 63;
   memcpy(buf, s.u.s->data, (size_t)n);
@@ -1249,7 +1282,7 @@ static lm_val lm_parse_int(lm_val s) {
 }
 static lm_val lm_parse_float(lm_val s) {
   char buf[64];
-  if (s.t != T_STR) lm_fatal("parse_float 需要 string");
+  if (s.t != T_STR) lm_fatal_builtin_type("parse_float", "string", s);
   i64 n = s.u.s->len < 63 ? s.u.s->len : 63;
   memcpy(buf, s.u.s->data, (size_t)n);
   buf[n] = 0;

@@ -1,0 +1,5 @@
+fmt-check: 负向自测失败：确定解析失败的文件被 `lumen fmt --check` 判为已规范（退出码 0），闸门对坏文件失明
+  坏文件本次输出：
+/tmp/lumen-fmt-selftest.j5EtQy/bad.lm: 已是规范格式
+fmt-check: 负向自测未通过（见上方 stderr），闸门对坏文件失明
+exit=1

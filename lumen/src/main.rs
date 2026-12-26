@@ -350,6 +350,9 @@ fn do_fmt(inputs: &[String], argv: &[String]) -> ExitCode {
         return ExitCode::from(2);
     }
     let mut dirty = 0;
+    // 词法 / 语法坏掉的文件：逐个报错、原样不写回；多文件时好文件照常处理，
+    // 只要有一个坏文件，整体 exit 1。
+    let mut failed = false;
     for f in &files {
         let src = match std::fs::read_to_string(f) {
             Ok(s) => s,
@@ -358,7 +361,14 @@ fn do_fmt(inputs: &[String], argv: &[String]) -> ExitCode {
                 return ExitCode::from(2);
             }
         };
-        let out = lumen::fmt::format_src(&src);
+        let out = match lumen::fmt::format_src_strict(&src, f) {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!("{}", e);
+                failed = true;
+                continue;
+            }
+        };
         if out == src {
             println!("{}: 已是规范格式", f);
             continue;
@@ -375,6 +385,9 @@ fn do_fmt(inputs: &[String], argv: &[String]) -> ExitCode {
         }
     }
     if check_only && dirty > 0 {
+        return ExitCode::from(1);
+    }
+    if failed {
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS

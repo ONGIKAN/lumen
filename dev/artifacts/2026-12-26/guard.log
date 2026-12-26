@@ -1,0 +1,18 @@
+== 构建基准内核（./lumen/target/release/lumen）
+== 每内核 7 子轮 × 3 次（子轮最小→中位数），容差 25%
+guard.sh: ⚠ 机器状态与基线不可比——本次读数与基线不可比，结论仅供参考：
+  - 当前机器非空闲（loadavg 1m=3.09，上限 2.0）
+  - CPU 型号与基线不同（基线：Intel(R) Xeon(R) Platinum 8457C；本次：Intel(R) Xeon(R) 6986P-C）
+  当前指纹：probe_ms=1.135，cpu_model=Intel(R) Xeon(R) 6986P-C，nproc=4，loadavg=3.09/2.73/1.25，steal=625
+  基线指纹：probe_ms=1.126，cpu_model=Intel(R) Xeon(R) Platinum 8457C，nproc=4，loadavg 1m=1.07，steal=412
+  fib         3.556 ms  基线    4.587 ms   -22.5%  ✓ （CV 5.49%，上抬带 5.37%）
+  loop       57.377 ms  基线   66.316 ms   -13.5%  ✓ （CV 0.44%，上抬带 0.61%）
+  sieve       5.675 ms  基线    6.262 ms    -9.4%  ✓ （CV 4.74%，上抬带 10.94%）
+  arr        27.772 ms  基线   28.995 ms    -4.2%  ✓ （CV 15.61%，上抬带 14.95%）
+  float      10.460 ms  基线    6.668 ms   +56.9%   ✗ 超阈值 25%（CV 4.06%，上抬带 4.97%）
+  map         2.865 ms  基线    2.539 ms   +12.8%  ✓ （CV 7.26%，上抬带 11.30%）
+  sort        7.634 ms  基线    8.556 ms   -10.8%  ✓ （CV 5.43%，上抬带 7.82%）
+  struct     28.920 ms  基线   25.851 ms   +11.9%  ✓ （CV 10.63%，上抬带 10.30%）
+  matmul      7.139 ms  基线    5.368 ms   +33.0%   ✗ 超阈值 25%（CV 5.68%，上抬带 5.87%）
+== 护栏 JSON 已写入 dev/artifacts/2026-12-26/guard.json（总体：fail）
+== 失败：float(+56.9%) matmul(+33.0%)

@@ -628,12 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.16.0</span>
+      <span class="nav-ver">v0.17.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0160">v0.16.0</a>
+      <a href="#v0170">v0.17.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.16.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.17.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1253,6 +1253,61 @@ FAST=1 ./verify.sh</pre>
   </div>
 </section>
 
+<!-- ===== v0.17.0 新增 ===== -->
+<section class="sec release" id="v0170">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.17.0</span>
+      <h2>别把坏东西当好东西放行</h2>
+      <p>这一轮收口工具链对「自己有毛病」这件事说实话：<code>lumen fmt</code> 现在对语法 / 词法坏掉的文件直接报错，不再说「已是规范格式」；内建参数的类型不符与取值非法，编译档（fast / <code>--legacy</code>）与解释档说同一句话并带上实际类型；LSP 补上大纲与折叠。</p>
+    </div>
+
+    <!-- 1. lumen fmt 对坏文件报错 -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>lumen fmt：坏文件不再被当成已规范</h3>
+        <p>此前语法 / 词法坏掉的文件（未闭合字符串，如 <code>print("abc);</code>）会被 <code>lumen fmt</code>（含 <code>--check</code>）说成「已是规范格式」并退出码 0，格式化闸门对坏文件失明；现在直接报与 <code>build</code> / <code>run</code> 同一套的错误，退出码 1，且不写回坏文件。</p>
+        <ul>
+          <li>错误复用 lexer / parser 的既有格式化，带文件、行、列与错误码；坏文件保持原样，不写半截。</li>
+          <li>多文件时坏文件逐个报错，好文件仍照常格式化，最终退出码 1。</li>
+        </ul>
+      </div>
+      <div class="errterm" role="img" aria-label="lumen fmt 对坏文件报错：oops.lm 第 2 行第 9 列，字符串字面量不能跨行">
+        <div class="et-bar"><span class="et-mark"></span><span class="et-title">~/lumen · lumen fmt</span></div>
+        <div class="et-body">
+          <div class="et-row before">
+            <span class="et-tag">改前</span>
+            <span class="et-msg">oops.lm: 已是规范格式 <span class="loc">（exit 0）</span></span>
+          </div>
+          <div class="et-row">
+            <span class="et-tag">改后</span>
+            <span class="et-msg">oops.lm:2:9: error[E1001]: 字符串字面量不能跨行</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2 & 3. 内建参数文案三档一致 / LSP 大纲与折叠 -->
+    <div class="pgrid" style="margin-top:44px">
+      <div class="pcard">
+        <span class="tag">三档一致</span>
+        <h4>类型不符：说清期望类型与实际类型</h4>
+        <p>类型不符统一为 <code>&lt;内建&gt; 需要 &lt;期望类型&gt;，实际 &lt;实际类型名&gt;</code>；fast / <code>--legacy</code> / 解释档三档逐字节相同，类型名走一张共享词表。例：<code>ord 需要 string，实际 int</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">三档一致</span>
+        <h4>取值非法：一句话带上原因</h4>
+        <p>取值非法统一为 <code>&lt;内建&gt;(&lt;实参&gt;) 非法：&lt;原因&gt;</code>；此前编译档与解释档各说一句话，解释档「实际」后打印的是值而不是类型。例：<code>ord("") 非法：空字符串</code>。</p>
+      </div>
+      <div class="pcard">
+        <span class="tag">lumen lsp</span>
+        <h4>大纲与折叠</h4>
+        <p>新增 <code>textDocument/documentSymbol</code>：函数、结构体入大纲，字段作为结构体的子节点；新增 <code>textDocument/foldingRange</code>：函数体、分支、循环、块注释与连续 import 段都可折叠。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== v0.16.0 新增 ===== -->
 <section class="sec release" id="v0160">
   <div class="wrap">
@@ -1762,8 +1817,8 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li>导出函数名全局唯一，命名空间只隔离私有实现。</li>
       <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
       <li>没有泛型，没有数据竞争检测。</li>
-      <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容。</li>
-      <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化与诊断，已支持增量文档同步（<code>textDocumentSync = 2</code>，按 UTF-16 码元换算）；跨文件重命名只覆盖已 import 的导出函数。</li>
+      <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容；语法 / 词法坏掉的文件报错退出 1，不写回原文件。</li>
+      <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化、大纲（<code>documentSymbol</code>）、折叠（<code>foldingRange</code>）与诊断，已支持增量文档同步（<code>textDocumentSync = 2</code>，按 UTF-16 码元换算）；跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
       <li>标准库的文件 I/O 是"要么成功、要么受控退出"：读不存在的文件有兜底，写不进去则直接退出，标准库层接不住；<code>fs.exists</code> 经 <code>/bin/sh</code> 判定，路径不能含单引号。</li>
       <li><code>std/time.lm</code> 分两组：CPU 时钟走 <code>clock()</code> tick（<code>now_sec</code> / <code>ms_since</code> / <code>elapsed_str</code>），墙钟走 <code>time_ms()</code>（<code>wall_now</code> / <code>wall_ms_since</code> / <code>wall_elapsed_str</code>）；解释档现在也能取到 <code>clock()</code> 时钟源。</li>
@@ -1822,7 +1877,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.16.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.17.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -2132,6 +2187,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
+  {id:"v0170", href:"#v0170"},
   {id:"v0160", href:"#v0160"},
   {id:"v0150", href:"#v0150"},
   {id:"v0140", href:"#v0140"},

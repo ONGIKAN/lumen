@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "tool": "bench/buildtime.sh",
+  "generated_at": "2026-12-26T06:14:48+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/build_baseline.json",
+  "tolerance_pct": 50,
+  "state": {
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "nproc": 4,
+    "rustc": "1.100.1",
+    "state_mismatch": false,
+    "state_reasons": []
+  },
+  "overall": "fail",
+  "exit_code": 1,
+  "timings": {"full_seconds": 21.935, "incremental_seconds": 4.189, "full_pct": 84.8, "incremental_pct": 64.7, "full_over_threshold": 1, "incremental_over_threshold": 1}
+}

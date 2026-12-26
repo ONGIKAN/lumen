@@ -2,6 +2,74 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.17.0] - 2026-12-26（Wave-14）
+
+**工具链不再把坏东西当好东西放行：`lumen fmt` 对坏文件说实话，内建报错三档同一句带类型，LSP 有了大纲与折叠。**
+
+### 新增
+
+- **LSP 大纲与折叠**（S38）：新增 `textDocument/documentSymbol`（函数 kind 12、结构体 kind 23、字段作为
+  结构体子节点 kind 8、`extern` 归函数 12）与 `textDocument/foldingRange`（函数体、`if`/`elseif`/`else` 分支体、
+  `while`/`for`/`for … in`/`parfor` 体、多行块注释、≥2 行连续 `import` 段）；`initialize` 的 capabilities 相应广告
+  `documentSymbolProvider` / `foldingRangeProvider`。大纲是**单文件视图**：被 `import` 进来的文件里的符号不进结果；
+  行列换算复用既有 `LineMap`（0-based 行、UTF-16 列），没有另造一套。空文件与纯 `import` 文件返回 `[]`。
+- **`scripts/fmt-check.sh` 负向自测**（SYS）：正向判定（62 个手写源、退出码口径）一行未改，在其后新增一步：
+  临时目录造一个确定解析失败的 `.lm`，断言 `lumen fmt --check` **必须非零**。自检不过即整体 exit 1，
+  不再只打警告——格式化闸门从此有"自己会不会失明"的自检。
+
+### 修复
+
+- **`lumen fmt` 对语法/词法坏掉的文件静默放行**（S36）：此前 `lumen fmt` 与 `lumen fmt --check` 对一个连
+  `E1001 字符串字面量不能跨行` 都报出来的文件，会说「已是规范格式」并 **exit 0**——根因是 `format_src()` 在词法/语法
+  失败时原样返回，与"本来就规范"不可区分，于是 `scripts/fmt-check.sh` 对坏文件完全失明。现在：新增严格入口
+  `format_src_strict()`，错误串与 `build`/`run` **同一套**（`文件:行:列: error[EXXXX]: 文案`）、打到 stderr、**exit 1**、
+  **一个字都不写回坏文件**；多文件时坏文件逐个报错、好文件照常格式化、最终 exit 1。`format_src()` 的宽松语义保留给
+  LSP（编辑器里格式化的部分文本不该因为文件别处有错就整份拒绝）。0 字节空文件仍是 `exit 0`，不误报。
+  回归网 `lumen/tests/fmt_parse_error.rs` 8 个用例（未闭合字符串 / 非法字符 / `else if` 连写 / 漏 `end` / 缺 `then` /
+  多余 `end` / 空文件 / 合法文件逐字节不变）。
+- **内建参数「类型不符 / 取值非法」文案三档不统一**（S37）：编译档（fast 与 `--legacy`）说 `ord 需要 string`、
+  解释档说 `ord 需要 string，实际 1`——而且那个"实际"打印的是**值**不是**类型**；`ord("")` 编译档 `ord("") 非法`、
+  解释档 `ord("") 非法：空字符串`。现在统一为 `<内建> 需要 <期望类型>，实际 <实际类型名>` 与
+  `<内建>(<实参>) 非法：<原因>`，七个内建全部对齐（`ord` / `parse_int` / `parse_float` / `char_at` / `substr` /
+  `find` / `push`），类型名走一张共享词表（native 侧新增 `lm_typename()`，解释档复用既有 `val_kind()`，
+  14 个类型名逐字一致），三档 **stderr 逐字节相同**、退出码 1、都带 `[文件:行]`。
+  **顺带修掉一个静默 bug**：解释档 `parse_int(1)` / `parse_float(1)` 原来**没有类型检查**，静默返回 `0`、退出码 0，
+  而编译档会报错——现在三档都报 `parse_int 需要 string，实际 int`。
+  回归网 `lumen/tests/builtin_type_msg.rs` 9 形状 × 三档逐字节比对。**既有 9 个序列化/内建签名一行未改**，只改文案
+  与缺失的类型检查；`selfhost/rt.c` 经 `sync_rt.py` 重新生成，自举固定点不变。
+
+### 设计文档（不写代码）
+
+- `docs/design/generics.md`（S9）：泛型第一版走**单态化**而不是类型擦除（后端 `K::I/F/B/Box` 与紧凑数组描述符
+  kinds 都是编译期固化的，擦除要在运行期加类型字典，现有运行时没有这东西）；最小子集 `function map<T>(…): T[]`
+  与 `type Box<T> = struct …`；分 G1 骨架 → G2 函数单态化 → G3 泛型结构体 → G4 自举前端同步四步，每步挂
+  `cargo test` / `verify.sh` / `fastcmp` / `guard` / `bootstrap.sh` 的可判定验收。
+- `docs/design/closure-marshalling.md`（S3c2）：核清两侧表示（解释档 `Value::Closure(Rc<…>)`、原生 `lm_fnobj{fp,ep}`
+  包成 `T_FN` 的 `lm_val`），实测 10 个跨边界形状，其中**结构体字段持有闭包、经字段调用走不通**
+  （`checker.rs` 先入方法分派、`codegen.rs` 的 `gen_call` 排除 `Exp::Field`），登记为 S39。
+
+### 验收（本机真跑，全部在合并树上）
+
+`cargo test` **TESTCOUNT passed / 0 failed**；`./selfhost/bootstrap.sh` 固定点 **C1 == C2（195,190 字节 C）**；
+`./verify.sh` 解释档与编译档各 **21/21**；`./bench/fastcmp.sh` 一致 55 / 跳过 7 / **问题无**；
+`./dev/verify-framework.sh` **34 项**；`./scripts/fmt-check.sh` **0/62**；`./bench/guard.sh` 九内核全绿。
+
+护栏今日又换宿主：基线录在 `Xeon Platinum 8457C`（steal 412），本次机器是 `Xeon 6986P-C`（steal 6011），
+`float +53.0%` / `matmul +32.3%` 报红且脚本自己告警"机器状态不可比"。按纪律先做同机 A/B（`v0.16.0` 与
+`v0.17.0` 各编九内核、交替 5 轮取中位数）：九内核 −10.6%~+2.7%（`arr` −10.6%、`fib` −1.9%、`matmul` −0.1%、
+`map` +2.7%，其余在 ±1.1% 内），**零回归**，基线过时。空载 `guard.sh --update` 重录后九内核全绿。
+证据：`dev/artifacts/2026-12-26/ab-v0160-vs-v0170.sh` + `ab-raw.txt`。
+
+### 遗留
+
+- **S39（今日新登记，已实测）**：结构体字段里存的闭包，`b.f(...)` 被送去方法分派（E3014「没有方法 f」），
+  `--legacy`/fast 侧 `gen_call` 又把 `Exp::Field` 排除在兜底之外，运行时静默不调用（无输出、rc=0）。
+- **S40**：LSP `documentSymbol` 的结构体字段 `range` 会扫到下一个兄弟字段行（`selectionRange` 正确），待收窄。
+- **S41**：native 侧没有独立闭包 tag（`T_FN` 一律报「函数」，解释档报「闭包」）；checker 静态层（如 `push` 的
+  `E3003`）文案空格口径未与运行时对齐。
+- JIT `__oob` / `oom` 出口仍只对齐文案、端到端不可达（Wave-11 遗留）；M6b 尾巴（后备字体家族吃 `LUMEN_GUI_FONT`、
+  `.notdef` 断言）仍排队。
+
 ## [0.16.0] - 2026-12-25（Wave-13）
 
 **JSON 能读了，格式化工具不再把自己人写歪，同一个越界只说一句话。**

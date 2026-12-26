@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "2026-12-26T06:14:11+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/baseline.json",
+  "tolerance_pct": 25,
+  "state": {
+    "probe_ms": 1.135,
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "nproc": 4,
+    "loadavg_1": 3.09,
+    "loadavg_5": 2.73,
+    "loadavg_15": 1.25,
+    "steal": 625,
+    "baseline_fingerprint_present": true,
+    "state_mismatch": true,
+    "state_reasons": ["当前机器非空闲（loadavg 1m=3.09，上限 2.0）","CPU 型号与基线不同（基线：Intel(R) Xeon(R) Platinum 8457C；本次：Intel(R) Xeon(R) 6986P-C）"]
+  },
+  "overall": "fail",
+  "exit_code": 1,
+  "kernels": [{"name":"fib","median_ms":3.556,"baseline_ms":4.587,"ratio":0.775,"pct_over":-22.5,"over_threshold":false,"checksum":"2178309","checksum_drift":false,"cv_pct":1.4},{"name":"loop","median_ms":57.377,"baseline_ms":66.316,"ratio":0.865,"pct_over":-13.5,"over_threshold":false,"checksum":"9990000000","checksum_drift":false,"cv_pct":0.3},{"name":"sieve","median_ms":5.675,"baseline_ms":6.262,"ratio":0.906,"pct_over":-9.4,"over_threshold":false,"checksum":"148933","checksum_drift":false,"cv_pct":2.3},{"name":"arr","median_ms":27.772,"baseline_ms":28.995,"ratio":0.958,"pct_over":-4.2,"over_threshold":false,"checksum":"95998839","checksum_drift":false,"cv_pct":4.4},{"name":"float","median_ms":10.46,"baseline_ms":6.668,"ratio":1.569,"pct_over":56.9,"over_threshold":true,"checksum":"16695311365.857","checksum_drift":false,"cv_pct":2.7},{"name":"map","median_ms":2.865,"baseline_ms":2.539,"ratio":1.128,"pct_over":12.8,"over_threshold":false,"checksum":"1000000","checksum_drift":false,"cv_pct":2.8},{"name":"sort","median_ms":7.634,"baseline_ms":8.556,"ratio":0.892,"pct_over":-10.8,"over_threshold":false,"checksum":"5044089","checksum_drift":false,"cv_pct":2.9},{"name":"struct","median_ms":28.92,"baseline_ms":25.851,"ratio":1.119,"pct_over":11.9,"over_threshold":false,"checksum":"1499998500000","checksum_drift":false,"cv_pct":4.7},{"name":"matmul","median_ms":7.139,"baseline_ms":5.368,"ratio":1.330,"pct_over":33.0,"over_threshold":true,"checksum":"1765502948224","checksum_drift":false,"cv_pct":1.2}]
+}

@@ -1,0 +1,255 @@
+# S9 泛型设计文档（generics）
+
+> 状态：设计稿（Wave-14 设计文档岗，未写任何代码）。对应 `dev/BACKLOG.md` S9：
+> 「泛型（`function map<T>` 或类型参数结构体）」，改动面最大，先出设计文档。
+> 本文所有关于现状的断言均标注源码位置（`文件:行`）；实测命令与输出见 §6。
+> 红线依据：`dev/ORG.md`「硬性验收线」「自举固定点」「结构体字段顺序是 ABI」「改内建必须同步
+> selfhost 内建表」各条。
+
+## 1. 现状（代码事实，非推断）
+
+### 1.1 AST 与类型
+
+- 程序项只有函数 / extern / 结构体三种，无类型参数概念：`lumen/src/ast.rs:120-124`
+  `Item::{Func, Extern, Struct}`；`FuncDef` 字段为 `name / module / exported / params / ret / body`
+  （`ast.rs:127-136`）；`StructDef { name, fields }`（`ast.rs:147-150`）。
+- 类型枚举 `Type`（`ast.rs:165-183`）：标量、`Ptr / Array / Map / Chan / Future / Shared / Fn / Named`，
+  没有「类型变量」变体；`Named(String)` 是具名结构体的唯一占位。
+- 检查器两张表都按**名字**索引：`structs: HashMap<String, …>`、`funcs: HashMap<String, (Vec<Type>, Type)>`、
+  `externs`（`lumen/src/checker.rs:106-110`）。同名即同一份签名，没有「同名不同实例」的位置。
+- 解释档函数表同样按名字取：`self.funcs.get(name)`（`lumen/src/interp.rs:248` 附近）。
+
+### 1.2 后端 ABI 现实（选型约束）
+
+- 原生后端每个表达式有一个「寄存器形态」`K`（`lumen/src/codegen.rs:14-19`）：
+  `I`（i64）/ `F`（double）/ `B`（int）/ `Box`（装箱 `lm_val`）。`k_of_type` 只把
+  `Int/Int32/Int64 → I`、`Float → F`、`Bool → B`，其余全部 `Box`（`codegen.rs:39-46`）。
+- 数组按元素类型分四种紧凑布局（`lumen/src/rt.rs:147-154`）：通用装箱 `lm_arr`、
+  `lm_iarr`（i64）、`lm_farr`（double）、`lm_barr`（unsigned char）；`map[int,int]` 另有
+  专用 `lm_imap`。生成哪一种由编译期具体类型决定，运行期没有元素类型字典。
+- 结构体描述符 `lm_stdesc` 的字段 `kinds[]` 也是编译期按具体类型固化：`1`=int 槽、`2`=float 槽、
+  `0`=装箱槽（`codegen.rs:688-700`、`rt.rs:155-159`）；全标量字段才走紧凑 `lm_sarr` 内联布局
+  （`rt.rs:160-163`）。
+- 多单元编译时结构体描述符只有「拥有者」出定义，其余模块 `extern const lm_stdesc …`
+  （`codegen.rs:656-661`、`ast.rs:11-22`）。
+- JIT 后端走另一套标量 ABI：统一签名 `extern "C" fn(i64,i64,i64,i64) -> i64`，float 塞 f64 位模式
+  （`docs/JIT-CLOSURE.md` §1）。
+
+### 1.3 词法 / 语法现状
+
+- 尖括号 `<` / `>` 已作为 `Sym::Lt` / `Sym::Gt` 词法化（`lumen/src/token.rs:175-176`、
+  `lexer.rs:309-310`），当前只服务于比较运算符，没有类型参数复用冲突。
+- 函数定义解析：`function NAME "(" params ")" [":" type] block "end"`（`parser.rs:252-275`）；
+  结构体定义：`type NAME "=" "struct" … "end"`（`parser.rs:303-326`）；
+  类型解析 `parse_type` 只循环吃 `[]`（`parser.rs:351-358`），复合类型靠 `(T)` 括号与
+  `fn(…) -> T` 特例（`parser.rs:360-469`）。
+- 语法规格：`Lumen-语法规格.md` §`funcdef` / `typedef` / `type` 产生式（约 166-197 行）。
+
+### 1.4 自举链现状
+
+- 自举前端 `selfhost/parser.lm` 用整数 `kind` 编码 AST 节点（`selfhost/parser.lm:12-22`），
+  类型节点 10-22 号，无类型变量节点；`selfhost/compiler.lm` 由 `selfhost/mk.py` 把
+  `parser.lm` 前段 + `lexer.lm` 的 `lex()` + `codegen_part.lm` 拼接生成（`selfhost/mk.py:14-23`），
+  手改生成物无效。
+- 固定点红线（`dev/ORG.md:59`、`dev/ORG.md:71`）：**改语言语法后，`selfhost/*.lm` 里不许出现
+  新语法**；自举 AST 加字段只能追加在末尾。
+
+## 2. 最小可行子集（第一版语法）
+
+只覆盖「泛型函数」与「泛型结构体」两类，类型参数只用在形参、返回值、结构体字段位置；
+不支持类型约束、高阶类型、泛型方法、泛型 impl 块。
+
+```lm
+-- 泛型函数：类型参数列在函数名后、形参括号前
+function map<T>(xs: T[], f: fn(T) -> T): T[]
+  local out: T[] = [];
+  for i = 0, #xs - 1 do
+    out.push(f(xs[i]));
+  end;
+  return out
+end
+
+-- 泛型结构体：类型参数列在结构体名后
+type Box<T> = struct
+  value: T,
+  tag: int
+end
+```
+
+调用 / 实例化写法沿用现有具名类型位置，不显式写实参类型（由实参推断）：
+
+```lm
+local ns: int[] = map([1, 2, 3], double_it);
+local b = Box<int> { value = 7, tag = 0 };
+```
+
+语法取舍理由：
+
+- 类型参数列用尖括号 `<T>`：`<` / `>` 已是现成 token，不新增关键字；与现有 `a < b` 比较表达式
+  的歧义由解析上下文消除（类型参数只出现在函数名 / 结构体名后的特定位置）。
+- 第一版**不引入** `where` 约束子句、`T: int` 这类上界标注；类型变量在函数体里只按「装箱值」
+  对待，算术 / 比较运算需要具体类型时由实例化后的单态函数检查。
+- 结构体字面量 `Box<int> { … }` 允许写出实参类型；局部变量标注 `Box<int>` 同理。
+
+## 3. 实现路线：单态化 vs 类型擦除
+
+### 3.1 结论：第一版走**单态化（monomorphization）**，不做类型擦除 / 字典传递。
+
+### 3.2 选型依据（结合 §1.2 的后端现实）
+
+1. **标量寄存器形态没有统一槽位**：现有热路径把 int/float/bool 分别放进 i64/double/int 寄存器，
+   只有非标量才装箱 `lm_val`（`codegen.rs:39-46`）。类型擦除要求泛型值在被调方一律按统一槽位
+   （装箱 `lm_val` 或带类型字典的指针）流转，等于把所有泛型实例的标量参数 / 返回值强制装箱，
+   与现有紧凑 ABI 直接冲突，也会拖慢 `bench/v2` 的 `matmul` / `arr` / `struct` 内核。
+2. **紧凑数组 / 结构体布局是编译期固化的**：`lm_iarr / lm_farr / lm_barr / lm_imap / lm_sarr`
+   的元素宽度、`kinds[]` 槽位类型都在生成 C 时定死（`rt.rs:147-163`、`codegen.rs:688-700`）。
+   擦除路线要么把泛型容器一律退回装箱 `lm_arr`（丢掉紧凑布局收益），要么在运行时按类型字典选
+   布局函数——后者运行时机制当前完全不存在，改动面横跨 `rt.rs` / 容器内建 / 解释档 / JIT。
+3. **单态化与现有代码生成模型最贴合**：现有原生后端本来就按具名函数生成 `lm_fn_{name}`
+   （`codegen.rs:850`、`codegen.rs:880`），按「实参类型集合」克隆函数体、给每个实例化起一个
+    mangled 名字（如 `lm_fn_map_int`），复用既有标量 / 装箱映射、既有容器规范化路径，不需要新
+   运行时设施。
+4. **解释档天然按 AST 求值**：单态化在解释档等价于「把被调用的泛型函数体按实参类型复制一份再
+   解释执行」，不改变现有 `Value` 模型；擦除路线则要在解释档给类型变量值补类型标签，反而更绕。
+
+### 3.3 单态化的代价（第一版接受，记入风险）
+
+- 代码体积随实例化种类数增长：每个 `<具体类型集合>` 生成一份函数体。第一版不做实例化去重以外的
+  共享（不做泛型共享实体 / 尾特化）。
+- 递归泛型实例化可能展开出大量代码；第一版用实例化深度上限 + 报错兜底（§7）。
+- 与 JIT 后端的关系：JIT 扫描器当前只认具名函数（`docs/JIT-CLOSURE.md` §1.3），泛型实例化函数
+  名进入 JIT 集合前需同步扫描规则；第一版保守策略是泛型函数的 JIT 入口随实例化名登记，登记不上
+  就退回解释档，三档输出仍逐字节一致。
+
+## 4. 影响文件清单（逐个写清改成什么）
+
+> 纪律：本包只出设计，不改代码。下列「改成什么」是落地轮次的施工口径，不是已完成改动。
+
+### 4.1 前端（Rust 编译器）
+
+| 文件 | 现状位置 | 要改成什么 |
+|---|---|---|
+| `lumen/src/token.rs` | 尖括号已是 `Lt/Gt`（175-176） | 一般不改；若类型参数列需要独立符号，再在 `Sym` 追加，避免与比较运算符混用产生二义性 |
+| `lumen/src/lexer.rs` | 符号表 301-349 | 无需新字符；确认 `<` / `>` 在类型位置不被注释 / 比较规则吞掉即可 |
+| `lumen/src/ast.rs` | `FuncDef` 127-136、`StructDef` 147-150、`Type` 165-183 | `FuncDef` / `StructDef` 末尾追加 `typarams: Vec<String>`（ABI 纪律：只追加字段，不动旧字段顺序）；`Type` 追加 `Var(String)` 变体表示类型变量；`Named` 允许带实参类型列表（第二版可选） |
+| `lumen/src/parser.rs` | `funcdef` 252-275、`typedef` 303-326、`parse_type` 351-358 | 函数名后识别 `< T (, T)* >` 填入 `typarams`；结构体名后同样识别；类型解析允许 `Name < 类型列表 >` 形式；解析失败时给明确语法错（E2001 系列），不许静默当成比较表达式 |
+| `lumen/src/checker.rs` | 表 106-110、`check_type` 285-321、`assignable` 626-631 | 登记每个泛型函数 / 结构体的类型参数表；类型变量在作用域内按 `Type::Var` 检查；`assignable` 对两个同形 Fn / 实例化类型做结构相等；收集「调用点实参类型集合」供代码生成实例化；未实例化的泛型被直接调用时报编译错（不报运行时错） |
+| `lumen/src/codegen.rs` | `K` 映射 14-46、函数原型 725-743、描述符 656-717、多单元 `owned_structs` 180/656 | 新增实例化阶段：按调用点实参类型把泛型 `FuncDef` 克隆成具体实例，mangle 成 `lm_fn_{name}_{ty}`；实例化结构体生成独立 `lm_stdesc` 并登记进 `owned_structs`；类型变量形参 / 局部先走 `K::Box`，实例化到标量时再落 `I/F/B`；紧凑数组 / SARR 候选只在实例化后按具体类型判定 |
+| `lumen/src/interp.rs` | 函数表按名取（248 附近）、表达式求值 909 起 | 调用泛型函数时按实参类型在内存里克隆一份带具体类型的 `FuncDef` 再走既有 `call_func`；不新增值变体；类型变量位置的零值仍走 `Value::zero_of`，但泛型形参零值第一版按 `Void` 兜底并报错 |
+| `lumen/src/jit.rs` / `lumen/src/jit_rt.rs` | 扫描器按具名函数集合播种（`docs/JIT-CLOSURE.md` §1.3） | 实例化后的具体函数名按既有传递闭包进 JIT 集合；泛型原型本身不进集合；实例化名登记不上时外层退回解释，不产出半吊子机器码 |
+| `lumen/src/value.rs` | `Type::Fn` 零值 `Void`（171） | 类型变量零值口径与 `zero_of` 对齐；不新增运行时值变体 |
+
+### 4.2 自举链（生成物，纪律见 §5）
+
+| 文件 | 要改成什么 |
+|---|---|
+| `selfhost/parser.lm` | 补类型参数列与 `Type::Var` / 实例化类型的 AST 节点编号（接续现有 10-22 号段，追加在末尾）；**`selfhost/*.lm` 自身源码不使用泛型语法** |
+| `selfhost/codegen_part.lm` | 自举代码生成侧补实例化名 mangling 与泛型结构体描述符输出；与 Rust 侧 `codegen.rs` 同口径 |
+| `selfhost/mk.py` | 拼接规则一般不改；若 `parser.lm` 节点段前移导致生成物变化，跑 `python3 selfhost/mk.py` 后确认 `git diff --stat selfhost/compiler.lm` 为空（`dev/ORG.md:70`） |
+| `selfhost/rt.c` | 生成物，随 `rt.rs` 由 `sync_rt.py` 重生成；泛型不新增 C 运行时原语时不动手 |
+
+### 4.3 配套文档 / 用例
+
+- `Lumen-语法规格.md`：补 `funcdef` / `typedef` / `type` 产生式（§1.3 对应行号），`Type` 枚举对照表同步。
+- `grammar-tests/valid` / `grammar-tests/invalid`：补泛型合法 / 非法夹具；`examples/expected` 不加新输出
+  （第一版示例不切泛型写法，避免双档对拍面扩大）。
+- `lumen/tests/`：新增泛型实例化对拍测试（解释档 / fast 原生 / `--legacy` 三档逐字节一致）。
+
+## 5. 自举固定点会不会动
+
+**结论：第一版不允许让固定点波动；落地顺序必须保证 `selfhost/compiler.lm` 两次编译产物逐字节一致。**
+
+1. 红线复述（`dev/ORG.md:59`、`dev/ORG.md:71`）：新语法只允许出现在**用户程序**里；
+   `selfhost/*.lm`（含 `parser.lm` / `lexer.lm` / `codegen_part.lm` / 生成物 `compiler.lm`）
+   不得使用泛型语法，否则自举链当场炸。
+2. AST 扩展纪律：`FuncDef` / `StructDef` 新字段只能追加在末尾；`Node` 既有 `ln: int` 之后再追加
+   字段（`dev/ORG.md:71`），不改既有字段顺序。
+3. 分阶段打开（见 §6）：Rust 侧先内部完成「类型参数表 + 实例化克隆」，源码语法解析可以先合上；
+   自举前端 `parser.lm` / `codegen_part.lm` 的泛型节点支持排在最后一步，且只让 lumenc2 **能解析**
+   泛型程序，不让自举源码本身成为泛型程序。
+4. 闸门：每轮合并前跑 `./selfhost/bootstrap.sh`，第 4 步 `C1 == C2`；
+   `python3 selfhost/mk.py && git diff --stat selfhost/compiler.lm` 必须为空。
+
+## 6. 分步落地与每步可判定验收
+
+> 验收命令口径来自 `dev/ORG.md:49-56`。每步完成后必须全绿才允许进入下一步；任一步红了就停下
+> 报卡点，不跨步叠改动。
+
+### G1：AST 与解析骨架（不打开实例化）
+
+- 改动：`ast.rs` 加 `typarams` / `Type::Var`；`parser.rs` 能识别 `<T>` 并填表；`checker.rs`
+  登记类型参数表；遇到泛型原型被直接调用，报「泛型尚未实例化」编译错。代码生成 / 解释档不实例化。
+- 验收：
+  1. `export PATH=$HOME/.cargo/bin:$PATH && cd lumen && cargo build --release --offline && cargo test --offline`
+     —— 全绿（现有测试不减少）。
+  2. `FAST=1 ./verify.sh` —— 21/21 双档通过（与 `examples/expected/` 逐字节一致）。
+  3. `./selfhost/bootstrap.sh` —— `C1 == C2`，固定点成立；`git diff --stat selfhost/compiler.lm` 为空。
+  4. 新增夹具：合法泛型函数能解析过检查器；缺实参类型列 / 类型变量逃出函数体等非法形状进
+     `grammar-tests/invalid` 并报明确错误码。
+
+### G2：泛型函数单态化（原生 + 解释档）
+
+- 改动：`codegen.rs` 按调用点实参类型克隆函数体、mangle 实例化名；`interp.rs` 按实参类型克隆
+  `FuncDef` 解释执行；检查器收集实参类型集合；标量实例化落 `I/F/B`，其余装箱。
+- 验收：
+  1. `cd lumen && cargo test --offline` 全绿；新增三档对拍用例（`int` / `float` / `bool` / 结构体
+     四种实例化）解释档 = fast 原生 = `--legacy` 原生，stdout 逐字节一致。
+  2. `FAST=1 ./verify.sh` 21/21；`./bench/fastcmp.sh` 零问题（默认后端 vs `--legacy` 对拍）。
+  3. `./bench/guard.sh` 九内核中位数不超基线 25% 容差；若基线因机器变化需重录，先同机 A/B 再
+     `--update`（`dev/ORG.md:87-94`）。
+  4. `./selfhost/bootstrap.sh` 固定点 `C1 == C2`。
+
+### G3：泛型结构体
+
+- 改动：`StructDef.typarams`；实例化结构体生成独立 `lm_stdesc`，字段顺序沿用原型（ABI 红线：
+  只能在末尾追加字段）；`owned_structs` 多单元登记；`Type::Var` 允许出现在字段类型位置。
+- 验收：
+  1. `cargo test --offline` 全绿；新增结构体实例化对拍（含嵌套字段、结构体数组 `Box<int>[]`）。
+  2. 跨单元工程：两个 `.lm` 分别定义 / 使用同一泛型结构体，改原型字段顺序时不出现静默错读
+     （对齐 S4 规格的两模块判错口径）。
+  3. `FAST=1 ./verify.sh` 21/21；`./bench/fastcmp.sh` 零问题；`./selfhost/bootstrap.sh` 固定点成立。
+
+### G4：自举前端同步
+
+- 改动：`selfhost/parser.lm` 补节点编号与解析规则，`selfhost/codegen_part.lm` 补实例化输出；
+  `python3 selfhost/mk.py` 重生成 `compiler.lm`。
+- 验收：
+  1. `python3 selfhost/mk.py && git diff --stat selfhost/compiler.lm` 为空（生成物未被手改污染）。
+  2. `./selfhost/bootstrap.sh` 三轮编译 `C1 == C2`；第 6 步框架内建冒烟通过。
+  3. 抽一个泛型用户程序，分别用 Rust 编译器与 lumenc2 编出 C，对拍输出一致（自举链能解析泛型）。
+  4. 全量：`cargo test --offline`、`FAST=1 ./verify.sh`、`./bench/fastcmp.sh`、`./bench/guard.sh` 全绿。
+
+## 7. 第一版不做 / 风险
+
+### 7.1 明确不做
+
+- **类型约束 / 上界**（`T: int`、`where` 子句）：不做。类型变量第一版只作装箱值流转，算术 / 比较
+  运算在实例化后的具体函数里检查；原型体内不做约束推断。
+- **高阶类型 / 泛型类型作参数**（`fn(T)->T` 以外的 `Map<K,V>` 作类型实参的嵌套展开先受限）：
+  第一版允许结构体字段 / 形参位置出现实例化类型，但不保证深层嵌套泛型泛型实例化一次成型。
+- **泛型方法 / 泛型 impl 块 / 泛型继承**：语言当前没有方法与 impl 概念，不提前设计。
+- **类型擦除、共享泛型实体、尾特化、运行期类型字典**：不做（§3.2 已述代价）。
+- **闭包与泛型交叉**：泛型形参类型为 `fn(T)->U`、容器元素为闭包的形状，第一版不专门验收；
+  与 S3c2 闭包封送包排开，后续按需放开。
+- **递归泛型深度展开**：不做无限展开；实例化深度超上限直接报编译错（兜底阈值在 G2 定，进测试）。
+
+### 7.2 风险与对冲
+
+| 风险 | 触发条件 | 对冲 |
+|---|---|---|
+| 代码体积膨胀 | 同一原型被多种标量 / 结构体实例化 | G2 只做同名同类型集合去重；体积数据进 `bench/buildtime.sh` 观察，不提前做共享实体 |
+| 紧凑布局丢失 | 泛型容器第一版被一律退回装箱 `lm_arr` | G2 验收里明确：`int[]` / `float[]` / `bool[]` 实例化仍落 `lm_iarr / lm_farr / lm_barr`，`fastcmp.sh` 对拍兜底 |
+| 自举固定点被新语法污染 | `selfhost/*.lm` 误用泛型写法 | G4 才动自举前端；`bootstrap.sh` 第 4 步与 `mk.py` diff 空检查是闸门 |
+| JIT 集合缩小 | 实例化名未被扫描器播种 | 保守退回解释档；`[jit] ok` 集合对拍要求既有可 JIT 函数不掉出（`docs/JIT-CLOSURE.md` §3.3） |
+| 结构体 ABI 错位 | 实例化结构体字段顺序与原型不一致 | 描述符字段顺序直接克隆原型；`structarr_more.rs` / `safe_bounds.rs` 回归必须绿 |
+| 检查器把两个同签名闭包 / 实例误判为不兼容 | `assignable` 只做 `want == got`（`checker.rs:626-631`） | 实例化类型按结构相等比较；补同形类型互赋对拍用例 |
+
+## 8. 未能核实 / 留待落地轮确认的点
+
+- JIT 后端对「实例化后函数名」的播种路径当前只读过扫描器播种规则（`docs/JIT-CLOSURE.md` §2.5.4），
+  未在 JIT 代码里逐行核对泛型原型克隆后的名字登记；G2 开工时先核 `jit.rs` 的 `handles` /
+  `funcs` 表键名口径，再定 mangling 规则。
+- `--legacy` 后端（通用装箱 `T_ARR`）对泛型容器的布局口径：`dev/ORG.md:65` 明确 SARR 槽位布局
+  只在 fast 后端成立；G2 验收以 `fastcmp.sh` 对拍为准，legacy 侧泛型容器允许退回装箱。
+- 泛型结构体跨模块 `extern` 声明的类型一致性核对，依赖 S4（`lm_stdesc` 跨模块共享）落地；
+  G3 若排在 S4 之前，跨单元泛型结构体先标「未测」，不宣称已对齐。

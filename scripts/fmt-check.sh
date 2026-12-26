@@ -26,7 +26,14 @@
 #   - `lumen fmt --check <file>` 退出码：0 已规范；1 需要格式化；2 读不到/IO 错误。
 #     后两类都记为不通过，清单里分开标注。
 #
-# 退出码：0 全部规范；1 有需要格式化或读取失败的文件；2 环境硬错误（缺 git / 缺二进制）。
+# 负向自检（Wave-14 新增一步）：除上方正向判定外，再用一个确定解析失败的 .lm 走
+# 同一个二进制，断言 `lumen fmt --check` 必须非零退出（判红）。若坏文件被判绿，
+# 说明闸门对语法/词法坏掉的样本失明（P1 缺陷），自检失败必须让整个 fmt-check
+# 失败（exit 1），不许只打警告。自检只在临时目录里造样本，不接触仓库作用域内文件；
+# 临时目录用 mktemp -d 创建、EXIT 陷阱清理，不留垃圾。
+#
+# 退出码：0 全部规范且负向自测通过；1 有需要格式化/读取失败的文件，或负向自测未通过；
+#         2 环境硬错误（缺 git / 缺二进制）。
 set -uo pipefail
 
 ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -77,10 +84,46 @@ if [ "$total" -eq 0 ]; then
   exit 2
 fi
 
-if [ ${#dirty_files[@]} -eq 0 ] && [ ${#err_files[@]} -eq 0 ]; then
-  echo "fmt-check: 全部通过（$total 个文件均已规范）"
-  exit 0
+# ---------- 负向自检（新增一步；不改上方正向判定的作用域与口径） ----------
+# 背景：早期 `lumen fmt --check` 不对待格式化文件做词法/语法解析，坏文件与"本来就是
+# 规范格式"不可区分，闸门对语法/词法坏掉的样本失明（P1 缺陷，表现为坏文件 exit 0）。
+# 自检：临时目录里造一个确定解析失败的 .lm（未闭合字符串，对应 grammar-tests/invalid
+# 的 E1001 夹具），用同一个二进制跑 `lumen fmt --check`，断言必须非零退出。
+SELFTEST_FAIL=0
+SELFTEST_TMP="$(mktemp -d /tmp/lumen-fmt-selftest.XXXXXX)" || {
+  echo "fmt-check: 负向自检临时目录创建失败（mktemp 不可用）" >&2
+  exit 2
+}
+trap 'rm -rf "$SELFTEST_TMP"' EXIT
+cat > "$SELFTEST_TMP/bad.lm" <<'SELFTEST_EOF'
+function main(): int
+  local s = "abc;
+  return 0
+end
+SELFTEST_EOF
+
+st_out="$("$LUMEN" fmt --check "$SELFTEST_TMP/bad.lm" 2>&1)"
+st_rc=$?
+if [ "$st_rc" -ne 0 ]; then
+  echo "负向自测通过：坏文件被判红（退出码 $st_rc）"
+else
+  echo "fmt-check: 负向自测失败：确定解析失败的文件被 \`lumen fmt --check\` 判为已规范（退出码 0），闸门对坏文件失明" >&2
+  echo "  坏文件本次输出：" >&2
+  echo "$st_out" >&2
+  SELFTEST_FAIL=1
+fi
+rm -rf "$SELFTEST_TMP"
+
+if [ ${#dirty_files[@]} -ne 0 ] || [ ${#err_files[@]} -ne 0 ]; then
+  echo "fmt-check: ${#dirty_files[@]}/$total 个需要格式化，${#err_files[@]} 个读取失败" >&2
+  exit 1
 fi
 
-echo "fmt-check: ${#dirty_files[@]}/$total 个需要格式化，${#err_files[@]} 个读取失败" >&2
-exit 1
+if [ "$SELFTEST_FAIL" -ne 0 ]; then
+  echo "fmt-check: 负向自测未通过（见上方 stderr），闸门对坏文件失明" >&2
+  exit 1
+fi
+
+echo "fmt-check: 全部通过（$total 个文件均已规范）"
+echo "负向自测通过：坏文件被判红（退出码 $st_rc）"
+exit 0

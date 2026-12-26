@@ -1,7 +1,7 @@
-# Lumen v0.16.0
+# Lumen v0.17.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.16.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.17.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,21 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是工具链与标准库收口：`std/json` 补上解析侧，能校验外部 JSON 文本并按路径取值；`lumen fmt` 修好 `elseif` / `else` 缩进；字符串越界文案在 fast / `--legacy` / 解释档三档统一为同一句话并带位置。
+这个版本的重点是工具链说实话：`lumen fmt` 对语法 / 词法坏掉的文件直接报错、退出码 1 且不写回；内建参数的类型不符 / 取值非法文案在 fast / `--legacy` / 解释档三档统一并带实际类型；LSP 补上大纲（`documentSymbol`）与折叠（`foldingRange`）。
+
+## v0.17.0 新增了什么
+
+**`lumen fmt` 对坏文件报错；内建参数文案三档同一句话并带实际类型；LSP 补上大纲与折叠。**
+
+- **`lumen fmt` 对坏文件报错**：此前语法 / 词法坏掉的文件会被 `lumen fmt`（含 `--check`）说成「已是规范格式」并退出码 0，格式化闸门对坏文件失明；现在直接报与 `build` / `run` 同一套的错误，退出码 1，且不写回坏文件。多文件时坏文件逐个报错，好文件仍照常格式化，最终退出码 1。
+
+```bash
+$ lumen fmt oops.lm
+oops.lm:2:9: error[E1001]: 字符串字面量不能跨行   # exit 1，坏文件不写回
+```
+
+- **内建参数错误三档同一句话**：类型不符统一为 `<内建> 需要 <期望类型>，实际 <实际类型名>`，取值非法统一为 `<内建>(<实参>) 非法：<原因>`；fast / `--legacy` / 解释档三档逐字节相同，类型名走一张共享词表。例：`ord 需要 string，实际 int`、`ord("") 非法：空字符串`。
+- **LSP 大纲与折叠**：新增 `textDocument/documentSymbol`（函数、结构体，字段作为结构体的子节点）与 `textDocument/foldingRange`（函数体、分支、循环、块注释、连续 import 段）；`initialize` 的 capabilities 相应广告 `documentSymbolProvider` / `foldingRangeProvider`。
 
 ## v0.16.0 新增了什么
 
@@ -301,8 +315,8 @@ v0.8.0 实测（2026-12-19，4 核云主机）：cargo test 121 项全绿、自�
 - 导出函数名仍全局唯一，命名空间只隔离私有实现。
 - 错误处理是"字符串槽 + 手动判断"：支持 `?` 短路传播（出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读），无异常机制。
 - 没有泛型、没有线程安全的数据竞争检测、Windows FFI 未实现。
-- `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容。
-- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x`、`map[k].x` 这类调用 / 下标取字段、数组与映射字面量元素类型、块级遮蔽与闭包形参遮蔽已能给出类型；结构体定义在被 `import` 的文件里（含传递 import）时，`p.x`、`a[i].x`、`f().x` 字段链也能给出真实类型；推不出的直接写「未知类型」，不猜。
+- `lumen fmt` 行内规范化只覆盖 lexer token 能定位的位置，覆盖不全的行整行跳过；不重排注释内容；语法 / 词法坏掉的文件报错退出 1，不写回原文件。
+- `lumen lsp` 提供补全、跳转定义、重命名、范围格式化、悬停提示（hover）、大纲（`documentSymbol`）、折叠（`foldingRange`）与诊断，已支持增量文档同步（`textDocumentSync = 2`，按 UTF-16 码元换算）；增量编辑仍会整文档重解析，还没有增量 AST；跨文件重命名只覆盖已 import 的导出函数。hover 是词法层推断：`f().x`、`arr[i].x`、`map[k].x` 这类调用 / 下标取字段、数组与映射字面量元素类型、块级遮蔽与闭包形参遮蔽已能给出类型；结构体定义在被 `import` 的文件里（含传递 import）时，`p.x`、`a[i].x`、`f().x` 字段链也能给出真实类型；推不出的直接写「未知类型」，不猜。
 - 紧凑结构体数组（SARR 槽位布局）只在默认 C 后端启用；`--legacy` 单 TU 一律走通用装箱数组，所以同样的结构体数组程序在 `--legacy` 下能跑但更慢——这是 v0.8.0 修掉 `--legacy` 段错误的代价，换来的是两侧语义一致。
 
 详见 `docs/Lumen-使用手册.md` 第 18 章与 `docs/ROADMAP.md` 的「实施记录」。

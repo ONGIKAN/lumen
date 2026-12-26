@@ -1,0 +1,12 @@
+{
+  "date": "2026-12-26",
+  "generated_at": "2026-12-26T08:14:01+08:00",
+  "head": "2f84d17",
+  "host": {
+    "nproc": 4,
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "rustc": "1.100.1"
+  },
+  "steps": [{"name":"docs-liquid","seconds":0.711,"passed":1,"skipped":0},{"name":"cargo-build","seconds":1.287,"passed":1,"skipped":0},{"name":"fmt-check","seconds":1.016,"passed":1,"skipped":0},{"name":"cargo-test","seconds":313.429,"passed":1,"skipped":0},{"name":"bootstrap","seconds":11.166,"passed":1,"skipped":0},{"name":"verify","seconds":6.127,"passed":1,"skipped":0},{"name":"fastcmp","seconds":28.086,"passed":1,"skipped":0},{"name":"framework","seconds":10.968,"passed":1,"skipped":0},{"name":"guard","seconds":13.568,"passed":1,"skipped":0}],
+  "total_seconds": 386.904
+}

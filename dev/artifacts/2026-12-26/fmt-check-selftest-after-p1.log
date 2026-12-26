@@ -1,0 +1,9 @@
+== 直连：lumen fmt --check 坏文件（套用 P1 实时 diff 后）
+/tmp/lumen-fmt-p1.3FXKu0/bad.lm:2:13: error[E1001]: 字符串字面量不能跨行
+exit=1
+
+== scripts/fmt-check.sh 全量（P1 后）
+负向自测通过：坏文件被判红（退出码 1）
+fmt-check: 全部通过（62 个文件均已规范）
+负向自测通过：坏文件被判红（退出码 1）
+exit=0

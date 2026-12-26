@@ -52,6 +52,16 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 11 | v0.14.0 | `lumen run` 的 JIT 出口（整数除零/取模零）带 `[文件:行]`、文案三档统一、越界旧文案收敛（S28 遗留收尾）、自举编译器 `lumenc` 两类报错接调用点行号（S27，`Node` 末尾加 `ln` + `mk.py` 重生成 + `check-errors.sh` 闸门）、`--safe` 8 形状 + 结构体数组 3 形状回归网（P3/S22）、`guard.sh --json` 加 `cv_pct` 与九内核方差/构建耗时基线（SYS）、`package.sh --tag` 补源码归档（SYS）、官网 v0.14.0 版块与 README 口径按实测收窄（UI） | 已合并并推送 |
 | Wave 12 | v0.15.0 | GUI 文本字号真像素 + `LUMEN_GUI_FONT` + 缺字 CJK 后备 + 8 档字体缓存（M6b）、借用读越界行号三档统一到绑定点（S29）、`std/string` 六个按码点 UTF-8 API（S32）、验收链计时 `timings.json` + `bench/buildtime.sh` 构建耗时护栏（SYS）、官网 v0.15.0 版块与 a11y（UI）；复审抓出 `std/widgets.lm` 旧二值字号导致标题掉到 8px 并当日修掉＋补像素断言；护栏因换宿主机（6759P-C→6986P-C）打脏，A/B 证明零回归后空载重录 | 已合并并推送 |
 | Wave 13 | v0.16.0 | `std/json` 解析侧 10 个 API（路径 `a.b[2].c`、显式栈迭代、嵌套上限 200、重复键后者覆盖、转义含代理对，既有序列化函数一行未改，S35）、`lumen fmt` 修 `elseif`/`else` 缩进（S34）+ 62 个手写 `.lm` 全仓重排、新增 `scripts/fmt-check.sh` 进验收链（闸门 0/62）、字符串越界文案三档统一（S30）、护栏基线按新宿主机同机 A/B 后重录（零回归）、官网 v0.16.0 版块与 README（UI） | 已合并并推送 |
+| Wave 14 | v0.17.0 | `lumen fmt` 对语法/词法坏文件不再说"已是规范格式"（`format_src_strict()`，错误串与 build/run 同一套、exit 1、不写回，S36）；内建「类型不符/取值非法」文案三档逐字节统一并带实际类型（7 个内建 + 共享类型名词表，顺带修掉解释档 `parse_int/parse_float` 无类型检查静默返回 0，S37）；LSP 补 `documentSymbol` + `foldingRange` 并广告 capabilities（S38）；`fmt-check.sh` 加负向自测（SYS）；设计文档 `docs/design/generics.md`（单态化 G1–G4）与 `docs/design/closure-marshalling.md`（10 形状实测，抓出 S39）；S4 关账（前提不成立）；护栏换宿主后 A/B 证明零回归再重录；官网 v0.17.0 版块与 README（UI） | 已合并并推送 |
+
+**Wave-14 收盘（下一轮先读这段）**：3 名程序员（`fmt.rs`+`main.rs` / `rt.rs`+`interp.rs` / `lsp.rs`+`lsp_index.rs` 零交集）
++ 设计文档岗 1 名（不编译，不计入程序员）+ SYS/UI/RV 各一。验收：`cargo test` **243 passed / 0 failed**、
+bootstrap 固定点 **195190 字节 C1==C2**、`verify.sh` **21/21 双档**、fastcmp 一致 55 / 跳过 7 / 问题无、
+框架 **34 项**、`fmt-check` **0/62**（负向自测通过）、九内核护栏全绿、`verify-all.sh` **386.904 s** 全绿。
+**S4 已关账**（`lm_stdesc` 跨模块问题前提不成立，证据在 `dev/waves/2026-12-26.md` 文末），别再提。明日首选：
+**M6b 尾巴**（独占 `rt.rs`）→ **S39**（结构体字段里的闭包调用不通，独占 `checker.rs`+`codegen.rs`，可与 M6b 并行）
+→ **S41**（native 闭包 tag / checker 静态文案，抢 `rt.rs`）→ **S9 G1 骨架**（抢 `checker.rs`，只能排在 S39 之后）
+→ **S40**（LSP 字段 range 收窄）。两条新红线进 `dev/ORG.md`：**闸门类脚本必须自带负向自测**、**宿主机每天来回换，护栏只看 fingerprint**。
 
 **Wave-13 收盘（下一轮先读这段）**：3 名程序员（`rt.rs` 系 / `fmt.rs` / `std/json.lm` 零交集）+ SYS/UI/RV 各一。验收：`cargo test` **224 passed / 0 failed**、bootstrap 固定点 **195190 字节 C1==C2**、`verify.sh` **21/21 双档**、fastcmp 一致 55 / 跳过 7 / 问题无、框架 **34 项**、`fmt-check` **0/62**、九内核护栏全绿（A/B 证明零回归后按新宿主机 8457C 重录基线）。明日首选：**S4**（`lm_stdesc` 跨模块同源，独占 `rt.rs`，规格已可判定）→ **设计文档岗**（`docs/design/generics.md`、`docs/design/closure-marshalling.md`）→ **M6b 尾巴**（后备字体家族吃 env、`.notdef` 断言，同样抢 `rt.rs`）。两条新红线进 `dev/ORG.md`：**fmt 闸门作用域不许放大**、**改 fmt 口径必须同轮全仓重排**。发版实况：发版提交 `ff08025`、tag 在 `7299647`、release 三附件、CI `51690963454` + Pages `51690962037` 绿、线上已出现 v0.16.0。
 

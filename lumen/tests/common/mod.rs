@@ -336,6 +336,13 @@ impl Lsp {
         self.raw_send(&body);
     }
 
+    /// 原子落盘：先写 `.tmp~` 再 rename，避免并行用例读到截断的半个文件。
+    pub fn write_atomic(path: &std::path::Path, content: &str) {
+        let tmp = path.with_extension("tmp~");
+        std::fs::write(&tmp, content).unwrap();
+        std::fs::rename(&tmp, path).unwrap();
+    }
+
     /// 每次调用都给一个**独立**的临时目录：`lumen-lsp-test-<pid>-<seq>`。
     ///
     /// 只按 pid 命名会让同一测试二进制里的所有用例共用同一个目录——并行的用例互相当成
