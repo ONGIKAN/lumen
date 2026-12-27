@@ -347,7 +347,7 @@ type Cli = struct positionals: string[], flags: map[string, string] end
 | 形状 | 口径 |
 |---|---|
 | `--key=value` | 按首个 `=` 拆分；`--key=` 表示「有此旗、值为空串」；值内其余 `=` 保留 |
-| `--key value` | 值取取下一个 token；若下一个 token 以 `-` 开头（含裸 `-`），视为空串值，且不吞下一个 token |
+| `--key value` | 值取下一个 token；若下一个 token 以 `-` 开头（含裸 `-`），视为空串值，且不吞下一个 token |
 | `-abc` | 拆成三个布尔短旗 `a` / `b` / `c`，值统一记为 `"1"`；短旗不支持带值 |
 | 裸 `-`（单字符） | 不解析为旗，整体作为位置参数 |
 | `-o=x`（短旗簇含 `=`） | 按未知 token 处理，整体保留为位置参数，不拆旗、不解析等号 |
