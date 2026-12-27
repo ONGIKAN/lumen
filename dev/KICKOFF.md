@@ -65,6 +65,11 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 **S9 G1 骨架**（只动 parser/ast/checker 骨架）→ **S42**（`gui_xft_size` 截图竞态，SYS 顺手带）。
 新增红线（已进 `dev/ORG.md`）：**GUI 截图测试在并行负载下会挂，`gui_xft_size` 报红先单跑复验，别把竞态记到补丁账上**。
 
+**Wave-15 发版实况**：发版提交 `9db3fbe`（`3bc57a0` 为主体，`9db3fbe` 修错字），tag `v0.18.0` 打在 `9db3fbe`；
+CI `52036341081` 双 job 绿（5m51s）+ Pages `52036339619` 绿；release 三附件
+`lumen-0.18.0-x86_64-unknown-linux-gnu.tar.gz`（2,076,132 B）+ `Lumen-v0.18.0-src.tar.gz`（`git archive v0.18.0` 现打）+ `SHA256SUMS`；
+线上已出现 v0.18.0。
+
 **Wave-14 收盘（下一轮先读这段）**：3 名程序员（`fmt.rs`+`main.rs` / `rt.rs`+`interp.rs` / `lsp.rs`+`lsp_index.rs` 零交集）
 + 设计文档岗 1 名（不编译，不计入程序员）+ SYS/UI/RV 各一。验收：`cargo test` **243 passed / 0 failed**、
 bootstrap 固定点 **195190 字节 C1==C2**、`verify.sh` **21/21 双档**、fastcmp 一致 55 / 跳过 7 / 问题无、
