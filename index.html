@@ -628,12 +628,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.17.0</span>
+      <span class="nav-ver">v0.18.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0170">v0.17.0</a>
+      <a href="#v0180">v0.18.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +655,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.17.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.18.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1249,6 +1249,66 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.18.0 新增 ===== -->
+<section class="sec release" id="v0180">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.18.0</span>
+      <h2>结构体字段里的闭包可直接调用，命令行解析有了标准模块</h2>
+      <p>这一轮补两处缺口：结构体字段若是闭包类型，字段可以直接被调用；标准库新增 <code>std/cli</code>，封装命令行参数解析。</p>
+    </div>
+
+    <!-- 1. 结构体字段里的闭包调用 -->
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>结构体字段里的闭包，可直接调用</h3>
+        <p>v0.18.0 起，结构体字段类型为闭包（<code>fn(..) -&gt; ..</code>）时，该字段可被直接调用，参数与返回类型按闭包调用的既有规则检查；原有方法调用（chan / future / shared）行为不变。</p>
+        <ul>
+          <li>下面是本机实跑的示例与四档输出：<code>run</code>（JIT）、<code>build</code>（C 后端）、
+            <code>build --legacy</code>、<code>run --interpret</code>，四份输出逐字节一致。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">closure_field.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">type</span> Box = <span class="k">struct</span> f: <span class="t">fn(int) -&gt; int</span> <span class="k">end</span>
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> b = Box { f = <span class="k">function</span> (x: int): int
+    <span class="k">return</span> x + <span class="n">1</span>;
+  <span class="k">end</span> };
+  <span class="f">print</span>(b.f(<span class="n">41</span>));
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <!-- 本机实跑输出 -->
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">四档实跑（v0.18.0）</span></div>
+      <pre><span class="c">$</span> lumen run closure_field.lm
+<span class="s">42</span>
+<span class="c">$</span> lumen build closure_field.lm -o closure_field &amp;&amp; ./closure_field
+closure_field.lm: ok → closure_field
+<span class="s">42</span>
+<span class="c">$</span> lumen build closure_field.lm -o closure_field_legacy --legacy &amp;&amp; ./closure_field_legacy
+closure_field.lm: ok → closure_field_legacy
+<span class="s">42</span>
+<span class="c">$</span> lumen run --interpret closure_field.lm
+<span class="s">42</span></pre>
+    </div>
+
+    <!-- 2. std/cli 命令行解析 -->
+    <div class="relbox" style="margin-top:34px">
+      <h4>新增 <code>std/cli</code>：命令行参数解析</h4>
+      <p class="hint">新增 <code>std/cli</code> 模块，封装命令行参数解析，支持 <code>--key=value</code>、<code>--key value</code>、<code>-abc</code> 短旗与 <code>--</code> 终止符；旗标与位置参数分别归类。</p>
+      <pre><code>type Cli = struct positionals: string[], flags: map[string, string] end
+export function parse(args: string[]): Cli
+export function has_flag(c: Cli, name: string): bool
+export function flag_value(c: Cli, name: string): string
+export function positionals(c: Cli): string[]</code></pre>
     </div>
   </div>
 </section>
@@ -1877,7 +1937,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.17.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.18.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -2187,6 +2247,7 @@ document.addEventListener("pointerdown", function(e){
 // 滚动高亮：当前视口所在区块对应的导航项（scrollspy）
 var spyMap = [
   {id:"why",   href:"#why"},
+  {id:"v0180", href:"#v0180"},
   {id:"v0170", href:"#v0170"},
   {id:"v0160", href:"#v0160"},
   {id:"v0150", href:"#v0150"},

@@ -159,3 +159,164 @@ fn capabilities_advertise_document_symbol() {
         Some(true)
     );
 }
+
+// ---------------- S40：结构体字段 range 不得越界 ----------------
+
+/// 读符号 `range` 起止行（0-based）。
+fn range_line(s: &Json, end: bool) -> i64 {
+    let r = s.get("range").expect("range 存在");
+    let p = if end { r.get("end").unwrap() } else { r.get("start").unwrap() };
+    p.get("line").and_then(|v| v.as_i64()).unwrap_or(-1)
+}
+
+/// 读符号 `selectionRange` 起始行（0-based）。
+fn sel_start_line(s: &Json) -> i64 {
+    s.get("selectionRange")
+        .expect("selectionRange 存在")
+        .get("start")
+        .unwrap()
+        .get("line")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(-1)
+}
+
+/// 按名字在结构体 children 里找字段。
+fn field<'a>(st: &'a Json, want: &str) -> &'a Json {
+    children(st)
+        .iter()
+        .find(|f| name(f) == want)
+        .unwrap_or_else(|| panic!("结构体缺字段 `{}`", want))
+}
+
+/// ⑤ 单行字段紧邻：相邻两个单行字段，各自 range 只覆盖自己声明行，
+/// 不得扫到下一个兄弟字段所在行。
+#[test]
+fn outline_field_single_line_adjacent() {
+    let dir = common::Lsp::tmp_dir();
+    let main = dir.join("main.lm");
+    // 0-based 行号：
+    // 1:     x: int,
+    // 2:     y: int
+    let text = "type Point = struct\n    x: int,\n    y: int\nend\n";
+    common::Lsp::write_atomic(&main, text);
+    let uri = format!("file://{}", main.display());
+
+    let mut lsp = common::Lsp::spawn();
+    lsp.did_open(&uri, text);
+
+    let resp = symbol_request(&mut lsp, &uri);
+    let top = symbols(&resp);
+    assert_eq!(top.len(), 1, "顶层只有 Point");
+    let point = &top[0];
+    assert_eq!(name(point), "Point");
+
+    let x = field(point, "x");
+    let y = field(point, "y");
+    // x：单行字段，range 起止行都在第 1 行，与 selectionRange 同行。
+    assert_eq!(range_line(x, false), 1, "x range.start.line");
+    assert_eq!(range_line(x, true), 1, "x range.end.line 不得越界到 y 所在行");
+    assert_eq!(sel_start_line(x), 1, "x selectionRange.start.line");
+    // y：末字段，range 起止行都在第 2 行。
+    assert_eq!(range_line(y, false), 2, "y range.start.line");
+    assert_eq!(range_line(y, true), 2, "y range.end.line");
+    assert_eq!(sel_start_line(y), 2, "y selectionRange.start.line");
+}
+
+/// ⑥ 多行字段（类型跨行）：range 只覆盖该字段声明本身，末行严格小于下一字段起始行。
+#[test]
+fn outline_field_multiline_type() {
+    let dir = common::Lsp::tmp_dir();
+    let main = dir.join("main.lm");
+    // 0-based 行号：
+    // 1:     f: map[string,
+    // 2:         int],
+    // 3:     g: int
+    let text = "type Box = struct\n    f: map[string,\n        int],\n    g: int\nend\n";
+    common::Lsp::write_atomic(&main, text);
+    let uri = format!("file://{}", main.display());
+
+    let mut lsp = common::Lsp::spawn();
+    lsp.did_open(&uri, text);
+
+    let resp = symbol_request(&mut lsp, &uri);
+    let top = symbols(&resp);
+    assert_eq!(top.len(), 1, "顶层只有 Box");
+    let box_ = &top[0];
+    assert_eq!(name(box_), "Box");
+
+    let f = field(box_, "f");
+    let g = field(box_, "g");
+    // f：类型跨行（第 1、2 行），range 从第 1 行起、停在第 2 行。
+    assert_eq!(range_line(f, false), 1, "f range.start.line");
+    assert_eq!(range_line(f, true), 2, "f range.end.line 停在字段声明末行");
+    assert_eq!(sel_start_line(f), 1, "f selectionRange.start.line");
+    // g：单行字段，range 起止行都在第 3 行；f 末行严格小于 g 起始行。
+    assert_eq!(range_line(g, false), 3, "g range.start.line");
+    assert_eq!(range_line(g, true), 3, "g range.end.line");
+    assert!(
+        range_line(f, true) < range_line(g, false),
+        "f 末行不得 ≥ 下一字段 g 的起始行"
+    );
+}
+
+/// ⑦ 字段后紧跟函数：结构体末字段不得把后续函数行吞进自己的 range。
+#[test]
+fn outline_field_then_function() {
+    let dir = common::Lsp::tmp_dir();
+    let main = dir.join("main.lm");
+    // 0-based 行号：
+    // 3:     g: int
+    // 4: end
+    // 6: function main(): void
+    let text = "type Box = struct\n    f: map[string,\n        int],\n    g: int\nend\n\nfunction main(): void\n    print(\"hi\")\nend\n";
+    common::Lsp::write_atomic(&main, text);
+    let uri = format!("file://{}", main.display());
+
+    let mut lsp = common::Lsp::spawn();
+    lsp.did_open(&uri, text);
+
+    let resp = symbol_request(&mut lsp, &uri);
+    let top = symbols(&resp);
+    let names: Vec<String> = top.iter().map(name).collect();
+    assert_eq!(names, vec!["Box", "main"]);
+
+    let box_ = top.iter().find(|s| name(s) == "Box").expect("Box");
+    let main = top.iter().find(|s| name(s) == "main").expect("main");
+
+    let g = field(box_, "g");
+    // g 在第 3 行；main 在第 6 行，字段 range 不得越界到函数行。
+    assert_eq!(range_line(g, false), 3, "g range.start.line");
+    assert_eq!(range_line(g, true), 3, "g range.end.line 不得越界到后续函数");
+    assert!(range_line(g, true) < range_line(main, false), "g 末行 < main 起始行");
+    assert_eq!(range_line(main, false), 6, "main range.start.line");
+}
+
+/// ⑧ 结构体只有一个字段：末字段不得越界到 EOF 或父结构体末行。
+#[test]
+fn outline_single_field_struct() {
+    let dir = common::Lsp::tmp_dir();
+    let main = dir.join("main.lm");
+    // 0-based 行号：
+    // 1:     only: int
+    // 2: end
+    let text = "type Solo = struct\n    only: int\nend\n";
+    common::Lsp::write_atomic(&main, text);
+    let uri = format!("file://{}", main.display());
+
+    let mut lsp = common::Lsp::spawn();
+    lsp.did_open(&uri, text);
+
+    let resp = symbol_request(&mut lsp, &uri);
+    let top = symbols(&resp);
+    assert_eq!(top.len(), 1, "顶层只有 Solo");
+    let solo = &top[0];
+    assert_eq!(name(solo), "Solo");
+
+    let only = field(solo, "only");
+    assert_eq!(range_line(only, false), 1, "only range.start.line");
+    assert_eq!(range_line(only, true), 1, "only range.end.line 不得越界到结构体 end 行");
+    assert_eq!(sel_start_line(only), 1, "only selectionRange.start.line");
+    // 结构体自身 end 在第 2 行；字段末行严格小于父节点末行。
+    assert!(range_line(only, true) < range_line(solo, true), "only 末行 < Solo end 行");
+    assert_eq!(range_line(solo, true), 2, "Solo 结构体 end 行");
+}

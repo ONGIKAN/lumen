@@ -19,7 +19,36 @@
 |---|---|---|
 | S25 | **不成立（量测伪影），关账。** `arr` / `struct` 相对 v0.6.0 并不慢，反而更快 | 同一会话、交替 A/B（v0.6.0 编译器 vs v0.12.0 编译器，同一份 `bench/v2/*.lm` 源码，各 5 次中位数）：`arr` 7.603→6.843（−10.0%）、`struct` 7.045→4.942（−29.9%）、`matmul` 7.445→7.450（持平）、其余八内核差 ≤2.5%。复算脚本 `dev/artifacts/2026-12-22/ab-v060-vs-v012.sh`。基线里的 37.851/35.043 是**在 7 个 agent 同时编译的负载档**记的（`arr`/`struct` 访存带宽敏感）；连代码零改动的 `matmul` 都从基线 5.354 变成实测 7.30，同一份代码不可能这样，只能证明基线本身不可比。**真正的缺陷是护栏基线口径**，转 Wave-10 SYS 包（机器状态指纹） |
 
-## 排队（Wave 14 收盘重排，2026-12-26 → v0.17.0；下次开工先看这里与下方「Wave-14 次日首选」）
+## 排队（Wave 15 收盘重排，2026-12-27 → v0.18.0；下次开工先看这里与下方「Wave-15 次日首选」）
+
+> **Wave-15 关账**：S39（结构体字段闭包调用不通）已合并，四档逐字节一致；S40（LSP 字段 range 越界）已合并；
+> `std/cli` 已入库；`fmt-check.sh` 负向自测扩到三条（不规范文件判红、空文件判绿）。
+
+| # | 工作包 | 阻塞/风险 | 状态 |
+|---|---|---|---|
+| S41 | **闭包类型名与静态文案口径**：native 侧没有独立闭包 tag（`T_FN` 一律报「函数」，解释档报「闭包」）；checker 静态层文案（如 `push` 的 `E3003`）空格与运行时不一致 | 要动 `rt.rs` + `checker.rs`；`rt.rs` 今日腾空，`checker.rs` 也腾空（P1 已合），但一开 `rt.rs` 就要 `sync_rt.py` + `selfhost/rt.c` + 严格 gcc + bootstrap 三次整链编译 | 排队（**次日首选 #1**） |
+| M6b 尾巴 | **后备字体家族不吃 `LUMEN_GUI_FONT`**；后备也缺时的 `.notdef` 形态未断言 | 独占 `rt.rs`，与 S41 抢；验证依赖 Xvfb + 宽度探针（技术路线已有：`gui_xft_size.rs`） | 排队（**次日首选 #2**，与 S41 并列或同人带） |
+| S9 G1 | **泛型第一步骨架**：设计文档已交（`docs/design/generics.md`，单态化路线 G1–G4），G1 只动 `parser.rs`/`ast.rs`/`checker.rs` 骨架、不产生代码 | 抢 `checker.rs`；一格要连着 G2 才有用户可见价值，单开 G1 当日只能交付"骨架 + 编译期拒绝旧写法" | 排队（**次日首选 #3**） |
+| S42 | **`gui_xft_size` 截图竞态**：被测程序 3 秒后 `gclose`，`import -window` 抢不到窗口会挂死（Wave-15 验收时并发跑真挂 12 分钟） | 只动 `lumen/tests/gui_xft_size.rs`（加重试或让被测程序活到截图完成），零产品代码风险 | 排队（低，SYS 可带） |
+| S3c2 | **闭包跨边界封送**：设计文档已交（`docs/design/closure-marshalling.md`，10 形状实测）；S39 是该文档抓出的第一条实测缺陷，已修 | 改动面大，需再切 S39 之后的剩余形状（闭包进容器/跨函数/进 map） | 排队（有设计） |
+| S18b | 跨平台发行清单仍只有静态口径 | 无 macOS/Windows 机器 | 排队（低） |
+| S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器 | 排队（低） |
+
+### Wave-15 次日首选（2026-12-28 开工直接照这个排）
+
+1. **S41（闭包类型名 / 静态文案口径）**——`rt.rs` 今天彻底腾空（Wave-14 的 S37、Wave-15 没派 `rt.rs`），
+   这是唯一一条"改了立刻能在 `ord(f)/push` 报错里看见"的口径债；独占 `rt.rs`，顺带把 `sync_rt.py` 与严格 gcc 口径一起过。
+2. **M6b 尾巴**——同样吃 `rt.rs`，若当日人手够就与 S41 串行给同一位程序员（同一文件两包 = 一人两提交），
+   别再让它在队列里躺第五轮；验证用 `gui_xft_size.rs` 的宽度探针套路。
+3. **S9 G1 骨架**——`checker.rs` 今日已腾空，按设计文档只落骨架（AST 类型参数 + 解析 + 检查期拒绝），
+   产出"能解析但暂不支持"的可判定验收，不许半途铺 codegen。
+4. **S42（GUI 截图竞态）**——纯测试健壮性，SYS 顺手带；验收标准是"并行跑 3 路 `cargo test` 不再挂"。
+5. **S3c2 剩余形状 / S18b / S10**——前两个要有设计增量，后两个仍无对应机器。
+
+> **Wave-15 收盘时对"抢文件"的结论**：`rt.rs` 与 `checker.rs` **同时腾空**（Wave-14 的 `rt.rs` 债已清，
+> Wave-15 的 P1 又把 `checker.rs` 改完还了），明天真正的硬瓶颈只剩 `rt.rs`（S41 + M6b 尾巴）。
+> `lsp.rs` / `fmt.rs` / `std/**` / `docs/**` / `lumen/tests/**` 依旧零交集，想多开人就从这些面切。
+
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|
@@ -121,6 +150,7 @@
 
 ## 已完成
 
+- Wave 15（v0.18.0）：**同一份程序，四条路给出同一个结果** —— 结构体字段里的闭包调用三档不一致修掉（S39）：`checker.rs` 在方法派发前先判字段类型、字段是 `fn(..) -> ..` 时复用既有闭包签名检查（抽 `check_fn_sig`），`codegen.rs` 对闭包字段取字段值后统一走 `lm_call_fn`（fast 与 `--legacy` 共用），**认不出的成员调用不再静默 `Vvoid()` 而是运行期明确报错**；`run` / `build` / `--legacy` / `--interpret` 四档逐字节一致，新回归网 `struct_field_closure.rs` 8 形状；LSP 字段 `range` 越界一行修掉（S40，`lsp_index.rs` 括号深度感知扫描，多行字段与末字段不越界，新增 4 用例、既有 4 用例原样保留）；新增 `std/cli` 命令行解析（`parse/has_flag/flag_value/positionals`，示例 + `docs/std.md` §2.11 + `stdlib_cli.rs` 12 形状双档对拍）；`scripts/fmt-check.sh` 负向自测扩到三条（不规范文件判红、0 字节空文件判绿，正向 62→64 文件一字未改）；官网 v0.18.0 版块（四档真实输出 + `std/cli` 真实签名）与 README（UI）。验收：`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243，+6）、bootstrap 固定点 195,190 字节 C1==C2、verify 21/21 双档、fastcmp 55 一致 / 7 跳过 / 0 问题、fmt-check 64 文件全绿 + 3 条自测、九内核护栏全绿（max +12.5% `arr`）。
 - Wave 14（v0.17.0）：**别把坏东西当好东西放行** —— `lumen fmt` 对语法/词法坏文件不再说"已是规范格式"：新增 `format_src_strict()`，错误串与 `build`/`run` 同一套（`文件:行:列: error[EXXXX]`）、stderr、exit 1、一字节不写回（S36）；内建「类型不符/取值非法」文案三档逐字节统一并带实际类型（`lm_typename()` 与 `val_kind()` 14 个类型名逐字一致，7 个内建对齐，顺带修掉解释档 `parse_int/parse_float` 无类型检查静默返回 0 的 bug，S37）；LSP 补 `documentSymbol` + `foldingRange` 并广告 capabilities（单文件视图、UTF-16 列、复用 `LineMap`，S38）；`scripts/fmt-check.sh` 加负向自测（坏文件必须判红，SYS）；设计文档 `docs/design/generics.md`（单态化路线，G1–G4）与 `docs/design/closure-marshalling.md`（10 形状实测，抓出 S39）；护栏因换宿主（8457C→6986P-C）报红，同机 A/B（v0.16.0 vs v0.17.0 九内核 −10.6%~+2.7%）证明零回归后重录基线；官网 v0.17.0 版块与 README（UI）。验收：`cargo test` 243 passed / 0 failed、bootstrap 固定点 195,190 字节 C1==C2、verify 21/21、fastcmp 55 一致 / 0 问题、框架 34 项、fmt-check 0/62、九内核全绿、`verify-all.sh` 386.904 s 全绿。
 
 - Wave 1（v0.4.0）：`?` 运算符、fmt 行内规范化、LSP 补全/跳转、`std/` 第一批、CI 与打包、`lumen new`

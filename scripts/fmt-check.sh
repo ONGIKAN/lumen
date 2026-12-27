@@ -26,11 +26,15 @@
 #   - `lumen fmt --check <file>` 退出码：0 已规范；1 需要格式化；2 读不到/IO 错误。
 #     后两类都记为不通过，清单里分开标注。
 #
-# 负向自检（Wave-14 新增一步）：除上方正向判定外，再用一个确定解析失败的 .lm 走
-# 同一个二进制，断言 `lumen fmt --check` 必须非零退出（判红）。若坏文件被判绿，
-# 说明闸门对语法/词法坏掉的样本失明（P1 缺陷），自检失败必须让整个 fmt-check
-# 失败（exit 1），不许只打警告。自检只在临时目录里造样本，不接触仓库作用域内文件；
-# 临时目录用 mktemp -d 创建、EXIT 陷阱清理，不留垃圾。
+# 负向自检（Wave-14 新增一步；Wave-15 再加两条）：除上方正向判定外，在临时目录里
+# 造三类样本，用同一个二进制跑 `lumen fmt --check`，分别断言：
+#   1. 语法/词法坏掉的文件（未闭合字符串，对应 grammar-tests/invalid 的 E1001 夹具）
+#      必须非零退出（判红）——若坏文件被判绿，说明闸门对语法坏掉的样本失明（P1 缺陷）。
+#   2. 语法合法但格式不规范的文件（缩进多加一级、行内多余空格）必须非零退出（判红）
+#      ——证明闸门真的在比较格式，而不是"只要能解析就放过"。
+#   3. 0 字节空文件必须零退出（判绿）——空文件不是坏文件，不许误报。
+# 任一自检失败必须让整个 fmt-check 失败（exit 1），不许只打警告。自检只在临时目录
+# 里造样本，不接触仓库作用域内文件；临时目录用 mktemp -d 创建、EXIT 陷阱清理，不留垃圾。
 #
 # 退出码：0 全部规范且负向自测通过；1 有需要格式化/读取失败的文件，或负向自测未通过；
 #         2 环境硬错误（缺 git / 缺二进制）。
@@ -84,17 +88,15 @@ if [ "$total" -eq 0 ]; then
   exit 2
 fi
 
-# ---------- 负向自检（新增一步；不改上方正向判定的作用域与口径） ----------
-# 背景：早期 `lumen fmt --check` 不对待格式化文件做词法/语法解析，坏文件与"本来就是
-# 规范格式"不可区分，闸门对语法/词法坏掉的样本失明（P1 缺陷，表现为坏文件 exit 0）。
-# 自检：临时目录里造一个确定解析失败的 .lm（未闭合字符串，对应 grammar-tests/invalid
-# 的 E1001 夹具），用同一个二进制跑 `lumen fmt --check`，断言必须非零退出。
+# ---------- 负向自检（不改上方正向判定的作用域与口径；只在这里加样本与断言） ----------
 SELFTEST_FAIL=0
 SELFTEST_TMP="$(mktemp -d /tmp/lumen-fmt-selftest.XXXXXX)" || {
   echo "fmt-check: 负向自检临时目录创建失败（mktemp 不可用）" >&2
   exit 2
 }
 trap 'rm -rf "$SELFTEST_TMP"' EXIT
+
+# 样本 1：确定解析失败的 .lm（未闭合字符串，对应 grammar-tests/invalid 的 E1001 夹具）。
 cat > "$SELFTEST_TMP/bad.lm" <<'SELFTEST_EOF'
 function main(): int
   local s = "abc;
@@ -112,6 +114,40 @@ else
   echo "$st_out" >&2
   SELFTEST_FAIL=1
 fi
+
+# 样本 2：语法合法但格式不规范——函数体缩进多加一级（4 空格），行内声明后留多余空格。
+# 断言闸门判红：若这类文件被判绿，说明闸门只做解析、不做格式比较（P1 缺陷的另一形态）。
+cat > "$SELFTEST_TMP/misformat.lm" <<'SELFTEST_EOF'
+function main(): int
+    local  x: int = 42;
+    return 0
+end
+SELFTEST_EOF
+
+mf_out="$("$LUMEN" fmt --check "$SELFTEST_TMP/misformat.lm" 2>&1)"
+mf_rc=$?
+if [ "$mf_rc" -ne 0 ]; then
+  echo "负向自测通过：语法合法但格式不规范的文件被判红（退出码 $mf_rc）"
+else
+  echo "fmt-check: 负向自测失败：可解析但格式不规范的文件被 \`lumen fmt --check\` 判为已规范（退出码 0），闸门只做解析不比较格式" >&2
+  echo "  不规范文件本次输出：" >&2
+  echo "$mf_out" >&2
+  SELFTEST_FAIL=1
+fi
+
+# 样本 3：0 字节空文件。空文件不是坏文件，断言闸门判绿（退出码 0）；误报判红要拦下来。
+: > "$SELFTEST_TMP/empty.lm"
+em_out="$("$LUMEN" fmt --check "$SELFTEST_TMP/empty.lm" 2>&1)"
+em_rc=$?
+if [ "$em_rc" -eq 0 ]; then
+  echo "负向自测通过：0 字节空文件被判绿（退出码 $em_rc）"
+else
+  echo "fmt-check: 负向自测失败：0 字节空文件被 \`lumen fmt --check\` 判为不规范（退出码 $em_rc），空文件被误报" >&2
+  echo "  空文件本次输出：" >&2
+  echo "$em_out" >&2
+  SELFTEST_FAIL=1
+fi
+
 rm -rf "$SELFTEST_TMP"
 
 if [ ${#dirty_files[@]} -ne 0 ] || [ ${#err_files[@]} -ne 0 ]; then
@@ -120,10 +156,10 @@ if [ ${#dirty_files[@]} -ne 0 ] || [ ${#err_files[@]} -ne 0 ]; then
 fi
 
 if [ "$SELFTEST_FAIL" -ne 0 ]; then
-  echo "fmt-check: 负向自测未通过（见上方 stderr），闸门对坏文件失明" >&2
+  echo "fmt-check: 负向自测未通过（见上方 stderr），闸门判定口径有缺陷" >&2
   exit 1
 fi
 
 echo "fmt-check: 全部通过（$total 个文件均已规范）"
-echo "负向自测通过：坏文件被判红（退出码 $st_rc）"
+echo "负向自测通过：坏文件判红（退出码 $st_rc）、不规范文件判红（退出码 $mf_rc）、空文件判绿（退出码 $em_rc）"
 exit 0

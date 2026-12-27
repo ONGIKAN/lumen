@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "tool": "bench/guard.sh",
+  "generated_at": "2026-12-27T06:24:48+08:00",
+  "mode": "compare",
+  "baseline_file": "bench/baseline.json",
+  "tolerance_pct": 25,
+  "state": {
+    "probe_ms": 1.287,
+    "cpu_model": "Intel(R) Xeon(R) 6986P-C",
+    "nproc": 4,
+    "loadavg_1": 2.91,
+    "loadavg_5": 2.49,
+    "loadavg_15": 1.20,
+    "steal": 687,
+    "baseline_fingerprint_present": true,
+    "state_mismatch": true,
+    "state_reasons": ["当前机器非空闲（loadavg 1m=2.91，上限 2.0）"]
+  },
+  "overall": "pass",
+  "exit_code": 0,
+  "kernels": [{"name":"fib","median_ms":3.613,"baseline_ms":3.55,"ratio":1.018,"pct_over":1.8,"over_threshold":false,"checksum":"2178309","checksum_drift":false,"cv_pct":1.6},{"name":"loop","median_ms":57.835,"baseline_ms":56.859,"ratio":1.017,"pct_over":1.7,"over_threshold":false,"checksum":"9990000000","checksum_drift":false,"cv_pct":0.9},{"name":"sieve","median_ms":5.87,"baseline_ms":5.592,"ratio":1.050,"pct_over":5.0,"over_threshold":false,"checksum":"148933","checksum_drift":false,"cv_pct":3.1},{"name":"arr","median_ms":30.52,"baseline_ms":27.76,"ratio":1.099,"pct_over":9.9,"over_threshold":false,"checksum":"95998839","checksum_drift":false,"cv_pct":6.6},{"name":"float","median_ms":10.298,"baseline_ms":10.214,"ratio":1.008,"pct_over":0.8,"over_threshold":false,"checksum":"16695311365.857","checksum_drift":false,"cv_pct":0.9},{"name":"map","median_ms":2.826,"baseline_ms":2.682,"ratio":1.054,"pct_over":5.4,"over_threshold":false,"checksum":"1000000","checksum_drift":false,"cv_pct":3.5},{"name":"sort","median_ms":7.166,"baseline_ms":6.997,"ratio":1.024,"pct_over":2.4,"over_threshold":false,"checksum":"5044089","checksum_drift":false,"cv_pct":4.1},{"name":"struct","median_ms":25.472,"baseline_ms":26.041,"ratio":0.978,"pct_over":-2.2,"over_threshold":false,"checksum":"1499998500000","checksum_drift":false,"cv_pct":10.4},{"name":"matmul","median_ms":7.281,"baseline_ms":7.057,"ratio":1.032,"pct_over":3.2,"over_threshold":false,"checksum":"1765502948224","checksum_drift":false,"cv_pct":1.8}]
+}

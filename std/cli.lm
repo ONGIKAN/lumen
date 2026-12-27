@@ -1,0 +1,119 @@
+-- std/cli.lm —— 命令行参数解析（纯函数，不读取运行环境 argv）
+--
+-- 入参一律是调用方传入的 string[]（保持 argv 原样，含程序名），
+-- 本模块内部不调用 get_args()，便于在解释档 / 编译档下用固定数组做确定性测试。
+--
+-- 解析口径（边界表，锁死）：
+--   1. 长旗 --key=value：等号两侧不做拆分；--key= 表示“有此旗、值为空串”。
+--   2. 长旗 --key value：值取取下一个 token；若下一个 token 以 '-' 开头
+--      （含裸 '-'），则视为空串值，且不吞下一个 token。
+--   3. 短旗 -abc：拆成三个布尔短旗 a / b / c，值统一记为 "1"；短旗不支持带值。
+--   4. 裸 '-'（单字符）：不解析为旗，整体作为位置参数。
+--   5. 短旗簇里出现 '='（如 -o=x）：按未知 token 处理，整体保留为位置参数，
+--      不拆旗、不解析等号。
+--   6. -- 之后的全部 token 一律作为位置参数。
+--   7. 重复旗后者覆盖前者；空值与显式空串在 flags 中都占一个键。
+--   8. 未知短旗 / 未知长旗不报错：长旗记入 flags，短旗拆为布尔旗，
+--      解析过程不写错误槽；只有按名取不存在的旗时才用错误槽表达“不存在”。
+
+module cli
+  -- 解析结果：positionals 为位置参数，flags 为旗名到值的映射。
+  type Cli = struct positionals: string[], flags: map[string, string] end
+
+  -- 私有：token 是否以 '-' 开头（长旗 / 短旗的统一判定）。
+  function starts_dash(t: string): bool
+    if #t == 0 then
+      return false
+    end;
+    return char_at(t, 0) == 45
+  end
+
+  -- 私有：flags 中是否存在旗 name（按键名遍历，缺失键与空值都能区分）。
+  function flag_exists(c: Cli, name: string): bool
+    for k, v in c.flags do
+      if k == name then
+        return true
+      end
+    end;
+    return false
+  end
+
+  -- 解析 argv 风格数组为 Cli。
+  export function parse(args: string[]): Cli
+    local ps: string[] = [];
+    local fl: map[string, string] = {};
+    local n = #args;
+    local i = 0;
+    local after_dash = false;
+    while i < n do
+      local t = args[i];
+      if after_dash then
+        push(ps, t);
+        i = i + 1
+      elseif t == "--" then
+        after_dash = true;
+        i = i + 1
+      elseif #t >= 2 and char_at(t, 0) == 45 and char_at(t, 1) == 45 then
+        -- 长旗：--key=value 或 --key value
+        local rest = substr(t, 2, #t);
+        local eq = find(rest, "=");
+        if eq >= 0 then
+          local name = substr(rest, 0, eq);
+          local val = substr(rest, eq + 1, #rest);
+          fl[name] = val
+        else
+          if i + 1 < n and not starts_dash(args[i + 1]) then
+            fl[rest] = args[i + 1];
+            i = i + 1
+          else
+            fl[rest] = ""
+          end
+        end;
+        i = i + 1
+      elseif #t == 1 and char_at(t, 0) == 45 then
+        -- 裸 '-'：位置参数
+        push(ps, t);
+        i = i + 1
+      elseif char_at(t, 0) == 45 then
+        -- 短旗簇：-abc；含 '=' 时整体作为未知位置参数
+        local rem = substr(t, 1, #t);
+        if find(rem, "=") >= 0 then
+          push(ps, t)
+        else
+          local j = 1;
+          local m = #t;
+          while j < m do
+            local key = chr(char_at(t, j));
+            fl[key] = "1";
+            j = j + 1
+          end
+        end;
+        i = i + 1
+      else
+        push(ps, t);
+        i = i + 1
+      end
+    end;
+    return Cli{positionals = ps, flags = fl}
+  end
+
+  -- 是否存在旗 name（值为空串也算存在）。
+  export function has_flag(c: Cli, name: string): bool
+    return flag_exists(c, name)
+  end
+
+  -- 取旗 name 的值；旗不存在时写错误槽并返回空串，不崩。
+  -- 旗存在但值为空串时返回空串，且不写错误槽。
+  export function flag_value(c: Cli, name: string): string
+    if not flag_exists(c, name) then
+      set_error("cli: 旗不存在: " .. name);
+      return ""
+    end;
+    return c.flags[name]
+  end
+
+  -- 返回位置参数数组。
+  export function positionals(c: Cli): string[]
+    return c.positionals
+  end
+end

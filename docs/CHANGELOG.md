@@ -2,6 +2,44 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.18.0] - 2026-12-27（Wave-15）
+
+**同一份程序，四条路给出同一个结果：结构体字段里的闭包能调了，标准库有了命令行解析。**
+
+### 新增
+
+- **`std/cli` 命令行参数解析**（module `cli`）：`type Cli = struct positionals: string[], flags: map[string, string] end`，
+  导出 `parse(args: string[]): Cli`、`has_flag(c, name): bool`、`flag_value(c, name): string`（无此旗走错误槽返回空串，不崩）、
+  `positionals(c): string[]`。入参是 `string[]`（典型来源 `get_args()`），模块自己不读 argv，便于测试与组合。
+  边界口径写进模块头注释并锁进测试：`--key=value` 按首个 `=` 拆分、`--key=` 算空值、`--key value` 的下一个以 `-`
+  开头时不吞它（视为空值）、`-abc` 拆成三个布尔短旗（值 `"1"`）、裸 `-` 与 `-o=x` 归位置参数、`--` 之后全部为位置参数、
+  重复旗后者覆盖、未知旗不报错只保留。示例 `std/examples/cli_demo.lm`、文档 `docs/std.md` §2.11、测试
+  `lumen/tests/stdlib_cli.rs`（12 形状，解释档 == 编译档逐字节一致）。
+
+### 修复
+
+- **结构体字段里的闭包调用不通**（S39，三档行为各不相同）：`type Box = struct f: fn(int) -> int end` 下 `b.f(41)`
+  此前 `lumen run` 打印 `42`，`lumen build` 被类型检查挡死（`E3014 函数 main: Box 没有方法 f`），
+  而 `LUMEN_NO_CHECK=1` 编出来的二进制**什么都不打印、退出码 0**（`gen_call` 的 `Exp::Field` 分支认不出就返回 `Vvoid()`，
+  静默吞掉调用）。现在：`checker.rs` 在方法派发前先看字段类型，字段是 `fn(..) -> ..` 时走闭包调用的既有检查
+  （与 `Exp::Call` 的 `Type::Fn` 分支共用同一套参数/返回检查，抽成 `check_fn_sig`）；`codegen.rs` 对闭包字段取字段值后
+  统一走 `lm_call_fn`，fast 与 `--legacy` 两档共用；**认不出的成员调用不再静默返回 `Vvoid()`，改为运行期明确报错**。
+  `run`（JIT）、`build`、`build --legacy`、`run --interpret` 四档输出逐字节一致（`42`）。
+  回归网 `lumen/tests/struct_field_closure.rs`：零捕获 / 标量捕获 / 双参与返回 / `--legacy` / 别名 `local f = b.f; f(1)` /
+  同名方法字段 / 嵌套内层闭包 / string 返回，四档对拍；负向路径（非闭包字段仍报 `E3014`、参数个数不符仍报 `E3005`）不变。
+- **LSP `documentSymbol` 结构体字段 `range` 越界一行**（S40）：字段的 `range` 会扫到下一个兄弟字段所在行
+  （`selectionRange` 一直是对的）。`lsp_index.rs` 的字段扫描改为括号深度感知：深度 0 处的 `,`/`end`/EOF/下一个兄弟字段
+  才收边界，`map[K, V]`、`fn(a, b) -> T` 里的逗号不再误截断；多行字段的 `range` 停在本字段声明末行，
+  `end.line` 严格小于下一字段 `start.line`。`lumen/tests/lsp_document_symbol.rs` 新增 4 用例（单行紧邻 / 多行字段 /
+  字段后紧跟函数 / 单字段末字段不越界），既有 4 用例原样保留。
+
+### 工程
+
+- **`scripts/fmt-check.sh` 负向自测扩到三条**（SYS）：原有「语法坏文件必须判红」之外，新增「语法合法但格式不规范
+  （多缩进 / 行内多余空格）必须判红」与「0 字节空文件必须判绿」；自检失败整体非零退出。正向作用域（`std/*.lm`、
+  `examples/*.lm`、`apps/**/*.lm`）与既有判定/退出码一字未改，文件数从 62 变为 64（新增 `std/cli.lm` 与
+  `std/examples/cli_demo.lm`）。
+
 ## [0.17.0] - 2026-12-26（Wave-14）
 
 **工具链不再把坏东西当好东西放行：`lumen fmt` 对坏文件说实话，内建报错三档同一句带类型，LSP 有了大纲与折叠。**

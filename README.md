@@ -1,7 +1,7 @@
-# Lumen v0.17.0
+# Lumen v0.18.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.17.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.18.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,47 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本的重点是工具链说实话：`lumen fmt` 对语法 / 词法坏掉的文件直接报错、退出码 1 且不写回；内建参数的类型不符 / 取值非法文案在 fast / `--legacy` / 解释档三档统一并带实际类型；LSP 补上大纲（`documentSymbol`）与折叠（`foldingRange`）。
+这个版本补两处缺口：结构体字段里的闭包可直接被调用；标准库新增 `std/cli` 命令行参数解析模块。
+
+## v0.18.0 新增了什么
+
+**结构体字段里的闭包可直接调用；新增 `std/cli` 命令行参数解析。**
+
+- **结构体字段里的闭包可调用**：v0.18.0 起，结构体字段类型为闭包（`fn(..) -> ..`）时，该字段可被直接调用，参数与返回类型按闭包调用的既有规则检查；原有方法调用（chan / future / shared）行为不变。下面是本机实跑，四档（`run` / `build` / `--legacy` / `--interpret`）输出逐字节一致。
+
+```lm
+type Box = struct f: fn(int) -> int end
+function main(): int
+  local b = Box { f = function (x: int): int
+    return x + 1;
+  end };
+  print(b.f(41));
+  return 0
+end
+```
+
+```bash
+$ lumen run closure_field.lm
+42
+$ lumen build closure_field.lm -o closure_field && ./closure_field
+closure_field.lm: ok → closure_field
+42
+$ lumen build closure_field.lm -o closure_field_legacy --legacy && ./closure_field_legacy
+closure_field.lm: ok → closure_field_legacy
+42
+$ lumen run --interpret closure_field.lm
+42
+```
+
+- **新增 `std/cli`**：命令行参数解析（`--key=value` / `--key value` / `-abc` / `--` 终止），旗标与位置参数分别归类。API：
+
+```lm
+type Cli = struct positionals: string[], flags: map[string, string] end
+export function parse(args: string[]): Cli
+export function has_flag(c: Cli, name: string): bool
+export function flag_value(c: Cli, name: string): string
+export function positionals(c: Cli): string[]
+```
 
 ## v0.17.0 新增了什么
 

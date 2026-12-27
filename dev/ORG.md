@@ -34,6 +34,7 @@
 | 2026-12-23 | v0.14.0 | **3** |现场数包：P1（`jit.rs`/`jit_rt.rs`）、P2（`selfhost/parser.lm`+`codegen_part.lm`+`compiler.lm` 生成物）、P3（两个新增测试文件）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 4，**不沿用**）：M6b（Xft 字号/字体家族）要动 `rt.rs` + 内建签名、且验证依赖本机 fontconfig 与 Xvfb 截图，会跟 P2 抢机器——P2 每改一版 `selfhost/*.lm` 都要整条 `bootstrap.sh` 复跑三次编译，4 核上再叠一路 GUI 验收，固定点复跑会拖到不可判定；S24 遗留（内层 env 连带释放）与 P1 抢 `jit.rs`；S4（`lmtypes.h`）规格仍含糊、按派单纪律不派；S3c2/S9 需先出设计；S10 无 Windows 机器；S22 已并入 P3。故 3 名 |
 
 | 2026-12-26 | v0.17.0 | **3** | 现场数包：P1（`fmt.rs`+`main.rs` 的 `do_fmt`+新增 `fmt_parse_error.rs`）、P2（`rt.rs`+`interp.rs`+`selfhost/rt.c`+新增 `builtin_type_msg.rs`）、P3（`lsp.rs`+`lsp_index.rs`+`tests/common/mod.rs`+两个新 LSP 测试）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S4（`lm_stdesc`）今日复核**前提不成立当场关账**（语言没有 `extern` 结构体、重复声明已被 merge 拒绝、单一 AST 本就不存在两处手改）；M6b 尾巴要动 `rt.rs`，全被 P2 占着；S39（闭包字段调用不通）是**今天才由设计文档岗实测发现**的，当日来不及派；S9/S3c2 今天派的是**设计文档岗**（独立非 Rust 岗、不编译，人数不计入程序员）；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
+| 2026-12-27 | v0.18.0 | **3** | 现场数包：P1（`checker.rs`+`codegen.rs`+新增 `struct_field_closure.rs`，修 S39）、P2（新增 `std/cli.lm`+`std/examples/cli_demo.lm`+expected+`docs/std.md`+新增 `stdlib_cli.rs`）、P3（`lsp_index.rs`+`lsp_document_symbol.rs`，修 S40）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：M6b 尾巴与 S41 都要动 `rt.rs`，而 `rt.rs` 一开包就要连带 `selfhost/rt.c` 重生成 + 严格 gcc 口径复编 + `bootstrap.sh` 三次整链编译，在 4 核上与 P1 的全量 `cargo test` 抢机器，收益（后备字体家族吃 env、`.notdef` 形态断言）远小于风险，**主动不派并写明理由**；S9 G1 骨架要动 `checker.rs`，与 P1 抢；S3c2 整体封送依赖 S39 先落地；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `checker.rs` 或 `rt.rs` 的活，故 3 名 |
 
 ## 一轮（Wave）的固定流程
 
@@ -83,6 +84,13 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
   规矩：任何"闸门 / 护栏 / 校验"类脚本，必须配一个**负向自测**：故意造出它该抓的坏样本，断言它**必须判红**；
   自检不通过要整体失败，不许只打警告。`scripts/fmt-check.sh` 已按此加了负向自测（坏文件必须非零退出）。
   同理：凡"工具对坏输入保持沉默"的路径，都要问一句"闸门分得清它和好输入吗"。
+
+- **CI 用量与闸门口径要分开看：GUI 截图测试在并行负载下会挂，先分清是竞态还是回归**（2026-12-27 增补）：
+  `lumen/tests/gui_xft_size.rs` 的 `run_case` 先 sleep 1.2 s、`xdotool search` 找窗口、再 `import -window` 截图，
+  而被测程序 3 秒后自行 `gclose` 退出——机器一忙，截图启动晚于窗口销毁，`import` 会**一直挂住**，最后报 `截图失败`。
+  Wave-15 验收时本机与复核方同时跑全量 `cargo test`，该项真的挂了 12 分钟，`kill` 掉 `import` 才结束；单独跑
+  `cargo test --offline --test gui_xft_size` 则 6/6 通过（30 s）。纪律：全量验收前先看 `ps aux | grep import` 清残留，
+  `gui_xft_size` 报红时**先单跑该 test 文件复验**，别把环境竞态记到补丁账上；要根治得给它加重试或让被测程序活过截图。
 
 - **宿主机可能每天在两台机器之间来回换，护栏基线只看 fingerprint 别看日期**（2026-12-26 增补）：
   12-24 是 `Xeon 6759P-C`、12-25 是 `Platinum 8457C`、12-26 又回到 `6986P-C`（steal 6011）。

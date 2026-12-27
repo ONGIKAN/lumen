@@ -53,6 +53,17 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 12 | v0.15.0 | GUI 文本字号真像素 + `LUMEN_GUI_FONT` + 缺字 CJK 后备 + 8 档字体缓存（M6b）、借用读越界行号三档统一到绑定点（S29）、`std/string` 六个按码点 UTF-8 API（S32）、验收链计时 `timings.json` + `bench/buildtime.sh` 构建耗时护栏（SYS）、官网 v0.15.0 版块与 a11y（UI）；复审抓出 `std/widgets.lm` 旧二值字号导致标题掉到 8px 并当日修掉＋补像素断言；护栏因换宿主机（6759P-C→6986P-C）打脏，A/B 证明零回归后空载重录 | 已合并并推送 |
 | Wave 13 | v0.16.0 | `std/json` 解析侧 10 个 API（路径 `a.b[2].c`、显式栈迭代、嵌套上限 200、重复键后者覆盖、转义含代理对，既有序列化函数一行未改，S35）、`lumen fmt` 修 `elseif`/`else` 缩进（S34）+ 62 个手写 `.lm` 全仓重排、新增 `scripts/fmt-check.sh` 进验收链（闸门 0/62）、字符串越界文案三档统一（S30）、护栏基线按新宿主机同机 A/B 后重录（零回归）、官网 v0.16.0 版块与 README（UI） | 已合并并推送 |
 | Wave 14 | v0.17.0 | `lumen fmt` 对语法/词法坏文件不再说"已是规范格式"（`format_src_strict()`，错误串与 build/run 同一套、exit 1、不写回，S36）；内建「类型不符/取值非法」文案三档逐字节统一并带实际类型（7 个内建 + 共享类型名词表，顺带修掉解释档 `parse_int/parse_float` 无类型检查静默返回 0，S37）；LSP 补 `documentSymbol` + `foldingRange` 并广告 capabilities（S38）；`fmt-check.sh` 加负向自测（SYS）；设计文档 `docs/design/generics.md`（单态化 G1–G4）与 `docs/design/closure-marshalling.md`（10 形状实测，抓出 S39）；S4 关账（前提不成立）；护栏换宿主后 A/B 证明零回归再重录；官网 v0.17.0 版块与 README（UI） | 已合并并推送 |
+| Wave 15 | v0.18.0 | 结构体字段里的闭包调用三档不一致修掉（S39：`checker.rs` 先判字段类型走闭包签名检查、`codegen.rs` 走 `lm_call_fn`、认不出的成员调用不再静默 `Vvoid()`；四档逐字节一致，新回归网 8 形状）；LSP 字段 `range` 越界一行修掉（S40，括号深度感知扫描 + 4 新用例）；新增 `std/cli`（`parse`/`has_flag`/`flag_value`/`positionals`，示例 + `docs/std.md` §2.11 + 12 形状双档对拍）；`fmt-check.sh` 负向自测扩到三条（不规范判红、空文件判绿，正向 64 文件）；官网 v0.18.0 版块（四档真实输出 + `std/cli` 真实签名）与 README（UI） | 已合并并推送 |
+
+**Wave-15 收盘（下一轮先读这段）**：3 名程序员（`checker.rs`+`codegen.rs` / `std/cli.lm`+文档 / `lsp_index.rs` 零交集）
++ SYS/UI/RV 各一，未派 `rt.rs`（M6b 尾巴与 S41 都要它，4 核上开它会与全量验收打架，理由已写进 `dev/waves/2026-12-27.md`）。
+验收：`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243，+6）、bootstrap 固定点 **195190 字节 C1==C2**、
+`verify.sh` **21/21 双档**、fastcmp 一致 55 / 跳过 7 / 问题无、框架 **34 项**、`fmt-check` **64 文件全绿 + 3 条负向自测**、
+九内核护栏全绿（单跑 max `arr +12.5%`；`verify-all.sh` 里 max `struct +22.5%`）、`verify-all.sh` **427.759 s** 全绿。
+**复核更正项**：独立复核判 UI「有条件通过」——页面缺 `std/cli` 真实签名；总管合并时已补四个签名与四档真实输出。
+明日首选：**S41**（`rt.rs` 与 `checker.rs` 今天都腾空）→ **M6b 尾巴**（同吃 `rt.rs`，与 S41 串给同一人或分轮）→
+**S9 G1 骨架**（只动 parser/ast/checker 骨架）→ **S42**（`gui_xft_size` 截图竞态，SYS 顺手带）。
+新增红线（已进 `dev/ORG.md`）：**GUI 截图测试在并行负载下会挂，`gui_xft_size` 报红先单跑复验，别把竞态记到补丁账上**。
 
 **Wave-14 收盘（下一轮先读这段）**：3 名程序员（`fmt.rs`+`main.rs` / `rt.rs`+`interp.rs` / `lsp.rs`+`lsp_index.rs` 零交集）
 + 设计文档岗 1 名（不编译，不计入程序员）+ SYS/UI/RV 各一。验收：`cargo test` **243 passed / 0 failed**、

@@ -2851,8 +2851,33 @@ impl<'a> Cg<'a> {
             self.kind = K::Box;
             return format!("lm_call_fn({}, {}, {})", fv, args.len(), arr);
         }
-        // 方法调用：chan / future / shared
+        // 结构体字段闭包调用 / 方法调用：chan / future / shared
         if let Exp::Field(recv, m) = callee {
+            // 字段本身是 `fn(..) -> ..`：取字段值后统一走 lm_call_fn 调闭包。
+            let ft = self.type_of_exp(recv).and_then(|rt| match rt {
+                Type::Named(s) => self.structs.field_types(&s).and_then(|fd| {
+                    fd.iter()
+                        .find(|(n, _)| n == m)
+                        .map(|(_, t)| t.clone())
+                }),
+                _ => None,
+            });
+            if let Some(Type::Fn(..)) = ft {
+                let cv = self.gen_boxed(callee, None);
+                let fv = self.tmp();
+                self.emit(&format!("{} = {};", fv, cv));
+                let mut vals = Vec::new();
+                for a in args {
+                    vals.push(self.gen_boxed(a, None));
+                }
+                let arr = if vals.is_empty() {
+                    "NULL".to_string()
+                } else {
+                    format!("(lm_val[]){{ {} }}", vals.join(", "))
+                };
+                self.kind = K::Box;
+                return format!("lm_call_fn({}, {}, {})", fv, args.len(), arr);
+            }
             let r = self.gen_boxed(recv, None);
             let rt = self.tmp();
             self.emit(&format!("{} = {};", rt, r));
@@ -2871,7 +2896,13 @@ impl<'a> Cg<'a> {
                 "store" => "lm_shared_store",
                 "fetch_add" => "lm_shared_fetch_add",
                 "compare_exchange" => "lm_shared_cas",
-                _ => return "Vvoid()".to_string(),
+                // 认不出的形状：不再静默返回 Vvoid 吞掉调用，明确运行时报错。
+                other => {
+                    return format!(
+                        "lm_fatal(\"codegen: 无法识别的成员调用 {}\"), Vvoid()",
+                        other
+                    );
+                }
             };
             return format!("{}({})", f, vals.join(", "));
         }

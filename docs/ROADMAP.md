@@ -711,3 +711,84 @@ JSON-RPC stdio 会话。
 - **S4 关账**：BACKLOG 里「`lmtypes.h` 跨模块共享 `lm_stdesc`」的前提经复核不成立（语言没有 `extern` 结构体声明、
   结构体重复声明在 `Program::merge` 就被响亮拒绝、字段顺序改一只需重编不需改两处），证据见
   `dev/waves/2026-12-26.md` 文末。
+
+## 实施记录（v0.18.0）：同一份程序，四条路给出同一个结果
+
+上一轮修的是"坏文件被当成好文件"，这一轮修的是"同一份好文件被四条路当成四件事"。
+
+### 1. 结构体字段里的闭包调用不通（S39）
+
+**现象**（总管当场复现）：`type Box = struct f: fn(int) -> int end`，`main` 里 `b.f(41)`
+
+- `lumen run` → `42`，rc=0；
+- `lumen build` → `7:3: error[E3014]: 函数 main: Box 没有方法 f`，rc=1（类型检查直接挡死）；
+- `LUMEN_NO_CHECK=1 lumen build` → 编得过，跑起来**什么都不打印**，rc=0。
+
+**根因两处**：`checker.rs` 的 `Exp::Call` 只要 callee 是 `Exp::Field` 就无条件走 `check_method`（只认 chan/future/shared），
+字段类型是 `fn(..)` 也照走，于是报"没有方法"；`codegen.rs` 的 `gen_call` 把 `Exp::Field` 排除在闭包兜底之外，
+方法名匹配不上就 `return "Vvoid()"`——**静默吞掉调用**，比报错更危险。
+
+**修法**：`checker.rs` 在方法派发前先查字段类型（`field_type_of`），字段是 `fn(..) -> ..` 时用 `check_fn_sig`
+（与 `Exp::Call` 里既有 `Type::Fn` 分支同一套参数个数/类型/返回值检查，抽出来避免两套）；`codegen.rs` 对闭包字段
+取字段值后统一走 `lm_call_fn`，fast 与 `--legacy` 共用同一段；**认不出的成员调用不再返回 `Vvoid()`，改成
+`lm_fatal` 明确运行期报错**。`interp.rs` 实测本来就通，一行未改。
+
+**回归网**：`lumen/tests/struct_field_closure.rs` 8 形状（零捕获 / 标量捕获 / 双参与返回 / `--legacy` /
+别名 `local f = b.f; f(1)` / 同名方法字段 / 嵌套内层闭包 / string 返回），四档逐字节对拍；
+负向路径不变（非闭包字段仍 `E3014`、参数个数不符仍 `E3005`，fast 与 legacy 两档都验过）。
+
+**遗留**：JIT 侧闭包句柄分派目前只认 `Exp::Name` 局部变量闭包，结构体字段闭包由解释器兜底执行
+（输出正确、未崩，但没有直接代码生成）；闭包字段再作参数/返回值传递未补测试。
+
+### 2. LSP 大纲里字段 `range` 越界一行（S40）
+
+**现象**：`textDocument/documentSymbol` 的结构体字段 `range` 会扫到下一个兄弟字段行（`selectionRange` 正确）。
+
+**修法**：`lsp_index.rs` 的字段扫描改为**括号深度感知**——深度 0 处的 `,`、`end`、EOF、下一个兄弟字段（名字紧跟 `:`）、
+语句开头关键字才收边界，`map[K, V]` 与 `fn(a, b) -> T` 里的逗号不再误截断；多行字段 `range` 停在字段声明末行，
+`end.line` 严格小于下一字段 `start.line`；末字段不越界到父节点末行或 EOF。
+
+**回归网**：`lumen/tests/lsp_document_symbol.rs` 新增 4 用例（单行紧邻 / 多行字段 / 字段后紧跟函数 / 单字段末字段），
+断言写死期望行号；既有 4 用例原样保留。
+
+### 3. 标准库补上命令行解析（`std/cli`）
+
+`module cli` + `type Cli = struct positionals: string[], flags: map[string, string] end`，导出
+`parse(args: string[]): Cli`、`has_flag`、`flag_value`（无此旗走错误槽返回空串，不崩）、`positionals`。
+入参是 `string[]`（典型来源 `get_args()`），模块自己不读 argv——这样示例可以自构造入参、测试可以纯函数对拍。
+
+边界口径（写进模块头注释、`docs/std.md` §2.11、测试三处锁死）：`--key=value` 按首个 `=` 拆分；`--key=` 算"有此旗、值为空串"；
+`--key value` 的下一个以 `-` 开头时不吞它（视为空值）；`-abc` 拆三个布尔短旗（值 `"1"`）；裸 `-` 与 `-o=x` 归位置参数；
+`--` 之后全部位置参数；重复旗后者覆盖；未知旗不报错只保留。
+
+**回归网**：`std/examples/cli_demo.lm` + 黄金输出（三方对拍），`lumen/tests/stdlib_cli.rs` 12 形状（解释档 == 编译档逐字节）。
+
+### 4. 闸门自测再补两条（SYS）
+
+`scripts/fmt-check.sh` 原有「语法坏文件必须判红」一条自测；本轮再加两条：**语法合法但格式不规范必须判红**
+（证明闸门真的在比格式，而不只是能解析）、**0 字节空文件必须判绿**（空文件不是坏文件）。自检失败整体非零退出。
+正向作用域（`std/*.lm`、`examples/*.lm`、`apps/**/*.lm`）与既有判定/退出码一字未改，文件数 62 → 64（新增两个 `.lm`）。
+
+### 5. 验收
+
+`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243；增量 +6：S39 新测试 1、`stdlib_cli` 1、LSP 4）；
+`bootstrap.sh` 固定点 **C1 == C2**（195,190 字节 C）；`verify.sh` 双档 **21/21**；`fastcmp.sh` 一致 55 / 跳过 7 / **问题无**；
+`verify-framework.sh` **34 项**；`fmt-check.sh` **64 个文件全绿 + 3 条负向自测通过**；`guard.sh` 九内核全绿
+（单跑最大 `arr +12.5%`；`verify-all.sh` 里最大 `struct +22.5%`，两次都在 25% 容差内，CV 均记在 `dev/artifacts/2026-12-27/`）；
+`dev/verify-all.sh` 全绿，总耗时 **427.759 s**（`dev/artifacts/2026-12-27/timings.json`）。
+
+**护栏与耗时的口径**：SYS 在并发负载档先跑过一次，读数不可比，**如实标注"本轮测量不可用"、未 `--update` 基线**；
+总管在空载窗口复跑取得上面的数字，`bench/baseline.json` 与 `build_baseline.json` 本轮零改动。
+
+**复核更正项**：独立复核判 UI「有条件通过」——页面缺 `std/cli` 真实签名。合并时总管已把四个签名
+（`parse` / `has_flag` / `flag_value` / `positionals`）与四档真实输出补进 `index.html` 与 `README.md`，
+并对 `lumen build` 两档输出做了本机复验（四档均为 `42`）。
+
+### 6. 遗留
+
+- **S41**：native 侧没有独立闭包 tag（`T_FN` 报「函数」，解释档报「闭包」）；checker 静态文案（如 `push` 的 `E3003`）
+  空格口径未与运行时对齐。
+- **M6b 尾巴**：后备字体家族固定 `sans-serif:lang=zh-cn`，不吃 `LUMEN_GUI_FONT`；后备也缺时 `.notdef` 形态未断言。
+- **S42**：`lumen/tests/gui_xft_size.rs` 的截图竞态——被测程序 3 秒后 `gclose`，`import -window` 抢不到窗口会挂死；
+  本轮验收时并发跑真挂了 12 分钟，`kill` 掉 `import` 后单跑 6/6 通过。属既有环境竞态，不是本轮引入。
+- **S9 G1 / S3c2**：设计文档已在 `docs/design/`，等排期；G1 只落骨架、不产生代码。

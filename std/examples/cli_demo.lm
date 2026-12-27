@@ -1,0 +1,50 @@
+-- std/examples/cli_demo.lm —— std/cli.lm 命令行参数解析演示
+-- 说明：本示例不读取运行环境 argv，自行构造一个固定的 args 数组做解析，
+-- 因此解释档 / 编译档输出逐字节一致。
+import "../cli.lm"
+
+function main(): int
+  -- 固定入参（含程序名、长旗等号 / 空格取值、短旗簇、空值、-- 终止符）
+  local args: string[] = [
+  "prog", "build", "--target=release", "--jobs", "4", "-abc", "--config=", "--", "extra", "-x"
+  ];
+  local c = parse(args);
+
+  print("## cli demo");
+
+  local p = positionals(c);
+  print("positional count: " .. to_string(#p));
+  local i = 0;
+  while i < #p do
+    print("positional: " .. p[i]);
+    i = i + 1
+  end;
+
+  print("target: " .. flag_value(c, "target"));
+  print("jobs: " .. flag_value(c, "jobs"));
+  print("short a: " .. flag_value(c, "a"));
+  print("short b: " .. flag_value(c, "b"));
+  print("short c: " .. flag_value(c, "c"));
+
+  if has_flag(c, "config") then
+    local cv = flag_value(c, "config");
+    if cv == "" then
+      print("config: (empty)")
+    else
+      print("config: " .. cv)
+    end
+  end;
+
+  print("has config: " .. to_string(has_flag(c, "config")));
+  print("has missing: " .. to_string(has_flag(c, "zzz")));
+
+  -- 取不存在的旗：错误槽被写入，返回空串，程序不崩
+  local miss = flag_value(c, "zzz");
+  print("missing value: [" .. miss .. "]");
+  if has_error() == 1 then
+    print("missing error: " .. last_error());
+    clear_error()
+  end;
+
+  return 0
+end

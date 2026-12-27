@@ -2,7 +2,7 @@
 
 > 版本基线：编译器 v0.5.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
-> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）；第四批：`sort` / `test`（见 §2.9–2.10）。
+> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）；第四批：`sort` / `test`（见 §2.9–2.10）；第五批：`cli`（见 §2.11）。
 
 ## 1. 引入方式
 
@@ -325,6 +325,48 @@ FAIL: int mismatch | 期望: 2 | 实际: 1
 PASS 2 / FAIL 1
 ```
 
+### 2.11 `std/cli.lm`（module `cli`，类型 `Cli`）
+
+> 命令行参数解析，纯函数；**不读取运行环境 argv**，入参一律是调用方传入的 `string[]`（保持 argv 原样，含程序名），便于在解释档 / 编译档下用固定数组做确定性测试。
+>
+> **解析结果载体**：位置参数与旗名到值的映射分开存放；重复旗后者覆盖前者，显式空值与缺失值都在映射中占一个键。
+
+```
+type Cli = struct positionals: string[], flags: map[string, string] end
+```
+
+| 签名 | 行为 | 非法参数 / 限制 |
+|---|---|---|
+| `parse(args: string[]): Cli` | 按下方边界表解析参数数组，返回位置参数与旗映射 | 纯函数，不写错误槽；未知旗不报错 |
+| `has_flag(c: Cli, name: string): bool` | 是否存在旗 `name`（值为空串也算存在） | 不写错误槽 |
+| `flag_value(c: Cli, name: string): string` | 取旗 `name` 的值 | 旗不存在：`set_error("cli: 旗不存在: <name>")`，返回空串，程序不崩；旗存在但值为空串时返回空串且不写错误槽 |
+| `positionals(c: Cli): string[]` | 返回位置参数数组 | O(1) 取字段句柄 |
+
+**解析边界表（锁死）**：
+
+| 形状 | 口径 |
+|---|---|
+| `--key=value` | 按首个 `=` 拆分；`--key=` 表示「有此旗、值为空串」；值内其余 `=` 保留 |
+| `--key value` | 值取取下一个 token；若下一个 token 以 `-` 开头（含裸 `-`），视为空串值，且不吞下一个 token |
+| `-abc` | 拆成三个布尔短旗 `a` / `b` / `c`，值统一记为 `"1"`；短旗不支持带值 |
+| 裸 `-`（单字符） | 不解析为旗，整体作为位置参数 |
+| `-o=x`（短旗簇含 `=`） | 按未知 token 处理，整体保留为位置参数，不拆旗、不解析等号 |
+| `--` | 其后的全部 token 一律作为位置参数 |
+| 重复旗 | 后者覆盖前者 |
+| 未知长旗 / 未知短旗 | 不报错：长旗记入 `flags`，短旗拆为布尔旗 |
+
+示例（自构造入参，解释档与编译档输出一致）：
+
+```lumen
+import "../std/cli.lm"
+
+function main(): int
+  local args: string[] = ["prog", "build", "--target=release", "--jobs", "4", "-abc", "--config=", "--", "extra"];
+  local c = parse(args);
+  return 0
+end
+```
+
 ## 3. 错误约定
 
 1. 标准库没有异常，也没有 `Result` 类型；可恢复错误统一写入全局字符串错误槽：
@@ -394,7 +436,8 @@ PASS 2 / FAIL 1
   - `json_demo.lm`（第二批）：各序列化原语、中文 / 引号 / 反斜杠 / 换行 / 制表 / 控制字符转义、对象拼接与奇数键值对报错。
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
   - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_json_parse.rs`（S35 JSON 解析侧：六类合法文档与全部非法边界、`json_error` 偏移与原因、类型判定、原始片段保留、转义 / `\uXXXX` / 代理对解码、四类取值兜底、容器长度与键顺序、路径越界 / 类型错配 / 叶子下钻、重复键后者覆盖、200 / 250 层嵌套；解释档、fast 后端、`--legacy` 三档逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+  - `cli_demo.lm`（第五批）：自构造参数数组，演示长旗等号 / 空格取值、短旗簇、空值、`--` 终止与缺失旗错误槽。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_json_parse.rs`（S35 JSON 解析侧：六类合法文档与全部非法边界、`json_error` 偏移与原因、类型判定、原始片段保留、转义 / `\uXXXX` / 代理对解码、四类取值兜底、容器长度与键顺序、路径越界 / 类型错配 / 叶子下钻、重复键后者覆盖、200 / 250 层嵌套；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_cli.rs`（`std/cli`：空数组 / 纯位置 / 长短混合 / `--key=value` / `--key value` / `-abc` / `--` 终止 / `--key=` 空值 / 重复键覆盖 / 未知裸 `-x` 及 `-o=x`、裸 `-` 边界；解释档与 C 后端逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

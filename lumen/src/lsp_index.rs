@@ -487,11 +487,40 @@ pub fn build_outline(src: &str) -> Vec<OutlineSymbol> {
                     if fr.is_struct {
                         if let Tok::Name(nm) = &t.tok {
                             if matches!(toks.get(i + 1), Some(a) if matches!(a.tok, Tok::Sym(Sym::Colon))) {
+                                // 字段类型扫描：只覆盖该字段声明本身。
+                                // 边界（括号深度 0）：逗号 / `end` / 下一个兄弟字段
+                                // （Name 紧跟 `:`）/ 语句开头关键字 / EOF。
+                                // 括号内的逗号（`fn(a, b) -> T`、`map[K, V]`）不算边界。
                                 let mut k = i + 2;
+                                let mut depth: i32 = 0;
                                 let mut last: Option<&Token> = None;
                                 while k < toks.len() {
                                     match &toks[k].tok {
-                                        Tok::Sym(Sym::Comma) | Tok::Kw(Kw::End) => break,
+                                        Tok::Eof => break,
+                                        Tok::Kw(Kw::End) if depth == 0 => break,
+                                        Tok::Sym(Sym::Comma) if depth == 0 => break,
+                                        Tok::Sym(Sym::LParen)
+                                        | Tok::Sym(Sym::LBracket)
+                                        | Tok::Sym(Sym::LBrace) => {
+                                            depth += 1;
+                                            last = Some(&toks[k]);
+                                            k += 1;
+                                        }
+                                        Tok::Sym(Sym::RParen)
+                                        | Tok::Sym(Sym::RBracket)
+                                        | Tok::Sym(Sym::RBrace) => {
+                                            depth -= 1;
+                                            last = Some(&toks[k]);
+                                            k += 1;
+                                        }
+                                        Tok::Name(_) if depth == 0 => {
+                                            if matches!(toks.get(k + 1), Some(a) if matches!(a.tok, Tok::Sym(Sym::Colon))) {
+                                                break;
+                                            }
+                                            last = Some(&toks[k]);
+                                            k += 1;
+                                        }
+                                        Tok::Kw(k2) if depth == 0 && is_stmt_opener(*k2) => break,
                                         _ => {
                                             last = Some(&toks[k]);
                                             k += 1;

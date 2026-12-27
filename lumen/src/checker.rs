@@ -1049,38 +1049,65 @@ impl<'a> Ck<'a> {
             return err("E3002", format!("未定义的函数 {}", n));
         }
 
-        // 方法调用
+        // 结构体字段闭包调用 / 方法调用：先看字段类型，字段本身是 `fn(..) -> ..`
+        // 时按闭包调用规则检查；不是 Fn 才继续走 chan/future/shared 的方法派发。
         if let Exp::Field(recv, m) = callee {
             let rt = self.check_exp(recv, None)?;
+            if let Some(ft) = self.field_type_of(&rt, m) {
+                if let Type::Fn(ps, r) = &ft {
+                    return self.check_fn_sig(&**ps, r, args);
+                }
+            }
             return self.check_method(&rt, m, args);
         }
 
         let t = self.check_exp(callee, None)?;
         // 数组元素/字段里的闭包：`fs[0](...)`
         if let Type::Fn(ps, r) = &t {
-            if ps.len() != args.len() {
-                return err(
-                    "E3005",
-                    format!("{} 需要 {} 个参数，实际 {}", ty_str(&t), ps.len(), args.len()),
-                );
-            }
-            for (i, (a, p)) in args.iter().zip(ps.iter()).enumerate() {
-                let at = self.check_exp(a, Some(p))?;
-                if !self.assignable(p, &at) {
-                    return err(
-                        "E3005",
-                        format!(
-                            "第 {} 个参数应为 {}，实际 {}",
-                            i + 1,
-                            ty_str(p),
-                            ty_str(&at)
-                        ),
-                    );
-                }
-            }
-            return Ok((**r).clone());
+            return self.check_fn_sig(ps, r, args);
         }
         err("E3005", format!("{} 不可调用", ty_str(&t)))
+    }
+
+    /// 结构体 `rt` 上名为 `m` 的字段类型；`rt` 不是结构体或字段不存在时返回 None。
+    fn field_type_of(&self, rt: &Type, m: &str) -> Option<Type> {
+        match rt {
+            Type::Named(s) => self
+                .structs
+                .get(s)
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .find(|(f, _)| f == m)
+                .map(|(_, t)| t.clone()),
+            _ => None,
+        }
+    }
+
+    /// 闭包/函数值调用的参数个数、参数类型与返回类型检查（与 `Exp::Call` 里
+    /// `Type::Fn` 分支共用同一套规则，不另写一套）。
+    fn check_fn_sig(&mut self, ps: &[Type], r: &Type, args: &[Exp]) -> R<Type> {
+        if ps.len() != args.len() {
+            return err(
+                "E3005",
+                format!("需要 {} 个参数，实际 {}", ps.len(), args.len()),
+            );
+        }
+        for (i, (a, p)) in args.iter().zip(ps.iter()).enumerate() {
+            let at = self.check_exp(a, Some(p))?;
+            if !self.assignable(p, &at) {
+                return err(
+                    "E3005",
+                    format!(
+                        "第 {} 个参数应为 {}，实际 {}",
+                        i + 1,
+                        ty_str(p),
+                        ty_str(&at)
+                    ),
+                );
+            }
+        }
+        Ok(r.clone())
     }
 
     fn check_method(&mut self, rt: &Type, m: &str, args: &[Exp]) -> R<Type> {

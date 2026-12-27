@@ -1,0 +1,16 @@
+## cli demo
+positional count: 4
+positional: prog
+positional: build
+positional: extra
+positional: -x
+target: release
+jobs: 4
+short a: 1
+short b: 1
+short c: 1
+config: (empty)
+has config: true
+has missing: false
+missing value: []
+missing error: cli: 旗不存在: zzz

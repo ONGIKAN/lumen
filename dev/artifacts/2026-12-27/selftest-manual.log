@@ -1,0 +1,7 @@
+[bad] 文件=bad.lm 退出码=1 期望=nonzero
+  输出：/tmp/lumen-fmt-manual.790pB3/bad.lm:2:13: error[E1001]: 字符串字面量不能跨行
+[misformat] 文件=misformat.lm 退出码=1 期望=nonzero
+  输出：/tmp/lumen-fmt-manual.790pB3/misformat.lm: 需要格式化
+[empty] 文件=empty.lm 退出码=0 期望=zero
+  输出：/tmp/lumen-fmt-manual.790pB3/empty.lm: 已是规范格式
+手动演示汇总：FAIL=0
