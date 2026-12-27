@@ -80,9 +80,112 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 /// 每个用例独立 Xvfb 显示号，避免并行测试串台。
-fn next_disp() -> String {
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    format!(":{}", 250 + id)
+/// 起一台 Xvfb 并返回它的 DISPLAY。显示号必须每进程不同（两路 `cargo test` 并行时撞号，
+/// 后起的 Xvfb 直接失败，截图全空白）；候选号被占（残留 socket / 残留 lock）就换下一个重试。
+fn start_xvfb() -> (String, Child) {
+    let mut n = 300 + (std::process::id() % 600) * 4 + (NEXT_ID.fetch_add(1, Ordering::SeqCst) as u32) * 4;
+    for _ in 0..40 {
+        let disp = format!(":{}", n);
+        let sock = format!("/tmp/.X11-unix/X{}", n);
+        let lock = format!("/tmp/.X{}-lock", n);
+        n += 1;
+        if std::path::Path::new(&sock).exists() {
+            continue; // 这个号有人用
+        }
+        if std::path::Path::new(&lock).exists() {
+            // socket 不在但 lock 还在 = 上次异常退出的残留锁，清掉再用
+            let _ = std::fs::remove_file(&lock);
+        }
+        let mut ch = match Command::new("Xvfb")
+            .arg(&disp)
+            .arg("-screen")
+            .arg("0")
+            .arg("1280x800x24")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => panic!("Xvfb 启动失败（{}）：{}", disp, e),
+        };
+        // 等 socket 真的出现（最多 4s）；高负载下 900ms 不够，这是 S42 的另一半
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(4000);
+        let mut ok = false;
+        while std::time::Instant::now() < deadline {
+            if std::path::Path::new(&sock).exists() {
+                ok = true;
+                break;
+            }
+            if let Ok(Some(_)) = ch.try_wait() {
+                break; // Xvfb 自己退了（多半是撞号），换下一个
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if ok {
+            return (disp, ch);
+        }
+        let _ = ch.kill();
+        let _ = ch.wait();
+    }
+    panic!("连续 40 个候选显示号都起不来 Xvfb（检查 /tmp/.X*-lock 残留）");
+}
+
+/// 轮询等窗口出现：窗口映射有延迟，固定 `sleep` 在高负载下会睡过头。
+/// S42：以前是「睡 1.2 s → xdotool search → import」，并发跑两套全量 `cargo test` 时
+/// 窗口已销毁、`import -window` 会一直阻塞（实测挂 12 分钟）。
+fn find_window(disp: &str, name: &str, budget_ms: u64) -> Option<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget_ms);
+    loop {
+        let out = Command::new("xdotool")
+            .env("DISPLAY", disp)
+            .arg("search")
+            .arg("--name")
+            .arg(name)
+            .output()
+            .ok()?;
+        let id = String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        if !id.is_empty() {
+            return Some(id);
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+/// 截图，带硬超时。窗口已销毁时 `import -window <id>` 不会自己退出（S42 实测 12 分钟），
+/// 超时就 kill 并把原因带出来，绝不让整个测试进程静默挂死。
+fn shot(disp: &str, win: &str, png: &PathBuf, budget_ms: u64) -> Result<(), String> {
+    let mut ch = Command::new("import")
+        .env("DISPLAY", disp)
+        .arg("-window")
+        .arg(win)
+        .arg(png)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 import 失败：{}", e))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(budget_ms);
+    loop {
+        match ch.try_wait() {
+            Ok(Some(st)) if st.success() => return Ok(()),
+            Ok(Some(st)) => return Err(format!("import 退出码 {}", st.code().unwrap_or(-1))),
+            Ok(None) => {}
+            Err(e) => return Err(format!("等待 import 失败：{}", e)),
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = ch.kill();
+            let _ = ch.wait();
+            return Err(format!("import 超过 {} ms 仍未完成，已强制结束", budget_ms));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 /// 一行文本：x, y(基线), 内容, 字号。
@@ -111,7 +214,8 @@ function main(): int
   gclear(win, 0x0B1220);
 {body}  gpresent(win);
   local t = 0;
-  while t < 30 do
+  -- 存活 6s：并发负载下截图可能晚到，窗口别太早销毁（S42）
+  while t < 60 do
     sys_sleep_ms(100);
     local e = gpoll(win);
     if e.kind == 7 then
@@ -204,31 +308,14 @@ fn run_case(
     app.stderr(Stdio::inherit());
     let mut child = app.spawn().expect("启动被测程序失败");
 
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    let win = Command::new("xdotool")
-        .env("DISPLAY", disp)
-        .arg("search")
-        .arg("--name")
-        .arg("Lumen Xft Size")
-        .output()
-        .unwrap();
-    let win_id = String::from_utf8_lossy(&win.stdout)
-        .trim()
-        .lines()
-        .next()
-        .unwrap_or("")
-        .to_string();
-    assert!(!win_id.is_empty(), "找不到程序窗口（回退路径也不应崩）");
-
-    let _ = Command::new("import")
-        .env("DISPLAY", disp)
-        .arg("-window")
-        .arg(&win_id)
-        .arg(png)
-        .output();
+    let win_id = find_window(disp, "Lumen Xft Size", 3000)
+        .expect("找不到程序窗口（回退路径也不应崩）");
+    if let Err(e) = shot(disp, &win_id, png, 8000) {
+        panic!("截图失败：{}", e);
+    }
     assert!(png.exists(), "截图失败");
 
-    // 应用在轮询 30 次（3s）后自行 gclose 退出；等待其自然退出并核对退出码。
+    // 应用在轮询 60 次（6s）后自行 gclose 退出；等待其自然退出并核对退出码。
     let status = child.wait().expect("等待被测程序退出失败");
     Outcome { code: status.code() }
 }
@@ -270,19 +357,8 @@ fn gui_xft_size_monotonic_and_ratio() {
 
     let tmp = scratch("size");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let text = "中文 ABC 渲染测试";
     let lines: Vec<Line> = vec![
@@ -343,19 +419,8 @@ fn gui_xft_dejavu_ascii() {
     }
     let tmp = scratch("dejavu");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let lines: Vec<Line> = vec![(20, 60, "DejaVu Sans smoke ABC 123".to_string(), 19)];
     let png = tmp.join("dejavu.png");
@@ -381,19 +446,8 @@ fn gui_xft_bogus_family_chinese() {
     }
     let tmp = scratch("bogus");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let lines: Vec<Line> = vec![(20, 60, "回退匹配链中文测试".to_string(), 19)];
     let png = tmp.join("bogus.png");
@@ -419,19 +473,8 @@ fn gui_xft_missing_glyph_fallback() {
     }
     let tmp = scratch("missing");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     // DejaVu 主字体不含 CJK；U+9F98 / U+20BB7 只能由 CJK 后备字体绘制。
     let rare = "中文\u{9F98}\u{20BB7}回退";
@@ -470,7 +513,8 @@ function main(): int
   wg_panel(win, pan, "Controls", th);
   gpresent(win);
   local t = 0;
-  while t < 30 do
+  -- 存活 6s：并发负载下截图可能晚到，窗口别太早销毁（S42）
+  while t < 60 do
     sys_sleep_ms(100);
     local e = gpoll(win);
     if e.kind == 7 then
@@ -520,28 +564,10 @@ fn run_widgets_case(tmp: &PathBuf, disp: &str, png: &PathBuf) -> Outcome {
     app.stderr(Stdio::inherit());
     let mut child = app.spawn().expect("启动 widgets 被测程序失败");
 
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    let win = Command::new("xdotool")
-        .env("DISPLAY", disp)
-        .arg("search")
-        .arg("--name")
-        .arg("Lumen Widget Gallery")
-        .output()
-        .unwrap();
-    let win_id = String::from_utf8_lossy(&win.stdout)
-        .trim()
-        .lines()
-        .next()
-        .unwrap_or("")
-        .to_string();
-    assert!(!win_id.is_empty(), "找不到 widgets 测试窗口");
-
-    let _ = Command::new("import")
-        .env("DISPLAY", disp)
-        .arg("-window")
-        .arg(&win_id)
-        .arg(png)
-        .output();
+    let win_id = find_window(disp, "Lumen Widget Gallery", 3000).expect("找不到 widgets 测试窗口");
+    if let Err(e) = shot(disp, &win_id, png, 8000) {
+        panic!("widgets 截图失败：{}", e);
+    }
     assert!(png.exists(), "widgets 截图失败");
 
     let status = child.wait().expect("等待 widgets 程序退出失败");
@@ -557,19 +583,8 @@ fn gui_xft_widgets_title_bbox() {
     }
     let tmp = scratch("widgets");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let png = tmp.join("widgets.png");
     let out = run_widgets_case(&tmp, &disp, &png);
@@ -614,19 +629,8 @@ fn gui_xft_fallback_core_font() {
     }
     let tmp = scratch("core");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let lines: Vec<Line> = vec![(20, 60, "中文回退路径".to_string(), 19)];
     let png = tmp.join("core.png");
