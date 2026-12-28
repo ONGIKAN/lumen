@@ -55,6 +55,19 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 14 | v0.17.0 | `lumen fmt` 对语法/词法坏文件不再说"已是规范格式"（`format_src_strict()`，错误串与 build/run 同一套、exit 1、不写回，S36）；内建「类型不符/取值非法」文案三档逐字节统一并带实际类型（7 个内建 + 共享类型名词表，顺带修掉解释档 `parse_int/parse_float` 无类型检查静默返回 0，S37）；LSP 补 `documentSymbol` + `foldingRange` 并广告 capabilities（S38）；`fmt-check.sh` 加负向自测（SYS）；设计文档 `docs/design/generics.md`（单态化 G1–G4）与 `docs/design/closure-marshalling.md`（10 形状实测，抓出 S39）；S4 关账（前提不成立）；护栏换宿主后 A/B 证明零回归再重录；官网 v0.17.0 版块与 README（UI） | 已合并并推送 |
 | Wave 15 | v0.18.0 | 结构体字段里的闭包调用三档不一致修掉（S39：`checker.rs` 先判字段类型走闭包签名检查、`codegen.rs` 走 `lm_call_fn`、认不出的成员调用不再静默 `Vvoid()`；四档逐字节一致，新回归网 8 形状）；LSP 字段 `range` 越界一行修掉（S40，括号深度感知扫描 + 4 新用例）；新增 `std/cli`（`parse`/`has_flag`/`flag_value`/`positionals`，示例 + `docs/std.md` §2.11 + 12 形状双档对拍）；`fmt-check.sh` 负向自测扩到三条（不规范判红、空文件判绿，正向 64 文件）；官网 v0.18.0 版块（四档真实输出 + `std/cli` 真实签名）与 README（UI） | 已合并并推送 |
 
+| Wave 16 | v0.19.0 | 原生档不再把闭包报成「函数」（`T_FN`→「闭包」，四档 stderr 逐字节一致）+ 内建文案间距口径统一（静态 `E3003` 与运行时同句）；后备字体家族拆出独立变量 `LUMEN_GUI_FALLBACK`（驳回"跟随 `LUMEN_GUI_FONT`"方案：实测把中文画成 tofu）+ `.notdef` 实测形态断言；泛型声明 G1 骨架（`<T,U>` 解析 + 类型参数登记 + `E3022` 拒绝，含结构体字面量守卫）；GUI 截图竞态修掉（显示号按进程分配+换号重试、Xvfb 等 socket、8s 硬超时）；官网 v0.19.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
+
+**Wave-16 收盘（下一轮先读这段）**：**2 名**程序员（`rt.rs`+`interp.rs` 系 / `parser.rs`+`ast.rs`+`checker.rs` 系，文件零交集）
++ SYS/UI（总管兼）+ 刻薄项目经理 1 名。**为什么只开 2 名**：今日能独立验收的包只有两个，`lsp.rs`/`fmt.rs`/`std/**` 没有成型的积压项，
+S3c2 要先切形状，把 S41 里的 `checker.rs` 一句文案拆给第三人只会让同一处口径落在两双手里；4 核上两路构建 + 全量测试已是合理上限。
+验收：`cargo test` **264 passed / 0 failed / 3 ignored**（基线 249 + 15）、bootstrap 固定点 **195190 字节 C1==C2**、
+`verify.sh` **21/21 双档**、fastcmp **一致 56 / 跳过 7 / 问题 0**、框架 **34 项**、`fmt-check` **64 文件全绿 + 3 条负向自测**、
+九内核护栏全绿（max `arr +10.8%`、`struct +7.5%`）、`dev/verify-all.sh` **509.897 s** 全绿。
+**复核抓到的必修两条都已关闭**：① 后备字体跟随 `LUMEN_GUI_FONT` 会让中文变豆腐块（改成独立 `LUMEN_GUI_FALLBACK`）；
+② 泛型结构体**字面量**绕过 `E3022`（补 `Exp::StructLit` 守卫 + 2 用例 + 负向自测，拿掉守卫必挂）。
+明日首选：**G2 泛型函数单态化**（入口已在 `docs/design/generics.md`）→ **S3c2 剩余形状**（先切清单）→ **S43 `.notdef` 断言抗漂移**（SYS 顺手带）。
+两条新红线（已进 `dev/ORG.md`）：**"配置统一"不许拿中文可读性换**；**测试健壮性按全量 `cargo test` 口径验收，单跑绿不算绿**。
+
 **Wave-15 收盘（下一轮先读这段）**：3 名程序员（`checker.rs`+`codegen.rs` / `std/cli.lm`+文档 / `lsp_index.rs` 零交集）
 + SYS/UI/RV 各一，未派 `rt.rs`（M6b 尾巴与 S41 都要它，4 核上开它会与全量验收打架，理由已写进 `dev/waves/2026-12-27.md`）。
 验收：`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243，+6）、bootstrap 固定点 **195190 字节 C1==C2**、

@@ -35,6 +35,7 @@
 
 | 2026-12-26 | v0.17.0 | **3** | 现场数包：P1（`fmt.rs`+`main.rs` 的 `do_fmt`+新增 `fmt_parse_error.rs`）、P2（`rt.rs`+`interp.rs`+`selfhost/rt.c`+新增 `builtin_type_msg.rs`）、P3（`lsp.rs`+`lsp_index.rs`+`tests/common/mod.rs`+两个新 LSP 测试）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S4（`lm_stdesc`）今日复核**前提不成立当场关账**（语言没有 `extern` 结构体、重复声明已被 merge 拒绝、单一 AST 本就不存在两处手改）；M6b 尾巴要动 `rt.rs`，全被 P2 占着；S39（闭包字段调用不通）是**今天才由设计文档岗实测发现**的，当日来不及派；S9/S3c2 今天派的是**设计文档岗**（独立非 Rust 岗、不编译，人数不计入程序员）；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
 | 2026-12-27 | v0.18.0 | **3** | 现场数包：P1（`checker.rs`+`codegen.rs`+新增 `struct_field_closure.rs`，修 S39）、P2（新增 `std/cli.lm`+`std/examples/cli_demo.lm`+expected+`docs/std.md`+新增 `stdlib_cli.rs`）、P3（`lsp_index.rs`+`lsp_document_symbol.rs`，修 S40）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：M6b 尾巴与 S41 都要动 `rt.rs`，而 `rt.rs` 一开包就要连带 `selfhost/rt.c` 重生成 + 严格 gcc 口径复编 + `bootstrap.sh` 三次整链编译，在 4 核上与 P1 的全量 `cargo test` 抢机器，收益（后备字体家族吃 env、`.notdef` 形态断言）远小于风险，**主动不派并写明理由**；S9 G1 骨架要动 `checker.rs`，与 P1 抢；S3c2 整体封送依赖 S39 先落地；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `checker.rs` 或 `rt.rs` 的活，故 3 名 |
+| 2026-12-28 | v0.19.0 | **2** | 现场数包：P1（`rt.rs`+`interp.rs`+`selfhost/rt.c`+`gui_xft_fallback.rs`+`closure_typename.rs`，S41 + M6b 尾巴按「同一文件两包 = 一人两提交」串行）、P2（`ast.rs`+`parser.rs`+`checker.rs`+`jit.rs`+`generics_skeleton.rs`+3 个语法夹具，S9 G1）两个包文件零交集，故开 2 名。为什么不是 3 名（前一天是 3，**不是沿用**）：`lsp.rs`/`fmt.rs`/`std/**` 今日没有成型的积压项；S3c2 要先切剩余形状、需设计增量；把 S41 里 `checker.rs` 那**一句**文案拆给第三人，会让同一处口径落在两双手里（最容易返工的分法）；4 核上两路冷构建 + 全量 `cargo test` 已是合理的并发上限。另开 SYS/UI（总管兼）与刻薄项目经理 1 名（独立基线复核） |
 
 ## 一轮（Wave）的固定流程
 
@@ -119,3 +120,15 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
 
 - 打得动的新增 → `0.4.0`；修 bug → `0.3.2`；不许出现 `V1.0` 这种超前命名
 - 每轮合并后更新 `docs/CHANGELOG.md` 与 `docs/ROADMAP.md` 的实施记录
+
+- **"配置统一"不许拿中文可读性换**（2026-12-28 增补）：M6b 尾巴最初把缺失字回退的字体家族绑到
+  `LUMEN_GUI_FONT`，听着"配置统一"，实测主字体设 `DejaVu Sans`（不含 CJK）时中文整片退化成 8 个
+  `.notdef` 方框（同一探针 19px：真字包围盒宽 205px → 125px）。规矩：任何"把两个配置并成一个"的改动，
+  必须用同一探针量出两端最坏形状，坏的一侧不许因为"统一了"就算过关；宁可新增一个配置项（`LUMEN_GUI_FALLBACK`），
+  也不要扩大既有配置项的语义。
+
+- **测试健壮性按"全量并发"口径验收，单跑绿不算绿**（2026-12-28 增补）：S42 的 GUI 用例单跑 6/6、
+  两路并发各 6/6，但 `cargo test` 全量（66 个测试二进制）一起跑时 `gui_xft_missing_glyph_fallback`
+  仍报「找不到程序窗口」——6 个 GUI 用例并发抢 CPU，3 s 内窗口没出来。规矩：凡涉及 Xvfb / 外部进程 /
+  时间的测试，验收必须**全量 `cargo test` 连跑两遍全绿**；只单跑自己那个 test 文件的结论不算验收。
+  同理：`Xvfb` 起不来必须硬报错，不许沿用「跳过当通过」（撞号时截图全空，表现为像素断言失败而不是启动失败）。
