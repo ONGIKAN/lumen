@@ -68,6 +68,11 @@ S3c2 要先切形状，把 S41 里的 `checker.rs` 一句文案拆给第三人�
 明日首选：**G2 泛型函数单态化**（入口已在 `docs/design/generics.md`）→ **S3c2 剩余形状**（先切清单）→ **S43 `.notdef` 断言抗漂移**（SYS 顺手带）。
 两条新红线（已进 `dev/ORG.md`）：**"配置统一"不许拿中文可读性换**；**测试健壮性按全量 `cargo test` 口径验收，单跑绿不算绿**。
 
+**Wave-16 发版实况**：发版提交 `007ace2`，tag `v0.19.0` 打在 `007ace2`（CI `52201816384` 双 job 绿 + Pages `52201814418` 绿）；
+release 三附件 `lumen-0.19.0-x86_64-unknown-linux-gnu.tar.gz`（2,088,071 B）+ `Lumen-v0.19.0-src.tar.gz`
+（`git archive v0.19.0` 现打，20,183,734 B）+ `SHA256SUMS`；线上 https://ongikan.github.io/lumen/ 已出现 v0.19.0。
+本段与下面的收盘段落是在 tag 之后补的文档提交，**发布产物不含这两段记录**（与前几轮同口径）。
+
 **Wave-15 收盘（下一轮先读这段）**：3 名程序员（`checker.rs`+`codegen.rs` / `std/cli.lm`+文档 / `lsp_index.rs` 零交集）
 + SYS/UI/RV 各一，未派 `rt.rs`（M6b 尾巴与 S41 都要它，4 核上开它会与全量验收打架，理由已写进 `dev/waves/2026-12-27.md`）。
 验收：`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243，+6）、bootstrap 固定点 **195190 字节 C1==C2**、
