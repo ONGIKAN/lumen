@@ -214,8 +214,8 @@ function main(): int
   gclear(win, 0x0B1220);
 {body}  gpresent(win);
   local t = 0;
-  -- 存活 6s：并发负载下截图可能晚到，窗口别太早销毁（S42）
-  while t < 60 do
+  -- 存活 12s：全量测试里 6 个 GUI 用例并发抢 CPU，窗口出现可能晚于 3s，别太早销毁（S42）
+  while t < 120 do
     sys_sleep_ms(100);
     local e = gpoll(win);
     if e.kind == 7 then
@@ -308,7 +308,7 @@ fn run_case(
     app.stderr(Stdio::inherit());
     let mut child = app.spawn().expect("启动被测程序失败");
 
-    let win_id = find_window(disp, "Lumen Xft Size", 3000)
+    let win_id = find_window(disp, "Lumen Xft Size", 6000)
         .expect("找不到程序窗口（回退路径也不应崩）");
     if let Err(e) = shot(disp, &win_id, png, 8000) {
         panic!("截图失败：{}", e);
@@ -513,8 +513,8 @@ function main(): int
   wg_panel(win, pan, "Controls", th);
   gpresent(win);
   local t = 0;
-  -- 存活 6s：并发负载下截图可能晚到，窗口别太早销毁（S42）
-  while t < 60 do
+  -- 存活 12s：全量测试里 6 个 GUI 用例并发抢 CPU，窗口出现可能晚于 3s，别太早销毁（S42）
+  while t < 120 do
     sys_sleep_ms(100);
     local e = gpoll(win);
     if e.kind == 7 then
@@ -564,7 +564,7 @@ fn run_widgets_case(tmp: &PathBuf, disp: &str, png: &PathBuf) -> Outcome {
     app.stderr(Stdio::inherit());
     let mut child = app.spawn().expect("启动 widgets 被测程序失败");
 
-    let win_id = find_window(disp, "Lumen Widget Gallery", 3000).expect("找不到 widgets 测试窗口");
+    let win_id = find_window(disp, "Lumen Widget Gallery", 6000).expect("找不到 widgets 测试窗口");
     if let Err(e) = shot(disp, &win_id, png, 8000) {
         panic!("widgets 截图失败：{}", e);
     }
