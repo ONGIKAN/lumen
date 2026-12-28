@@ -792,3 +792,60 @@ JSON-RPC stdio 会话。
 - **S42**：`lumen/tests/gui_xft_size.rs` 的截图竞态——被测程序 3 秒后 `gclose`，`import -window` 抢不到窗口会挂死；
   本轮验收时并发跑真挂了 12 分钟，`kill` 掉 `import` 后单跑 6/6 通过。属既有环境竞态，不是本轮引入。
 - **S9 G1 / S3c2**：设计文档已在 `docs/design/`，等排期；G1 只落骨架、不产生代码。
+
+## 实施记录（v0.19.0）：报错说人话，字体别画豆腐块，泛型先立骨架
+
+这一轮不加语法糖，只清三笔债：口径债（同一个错误在原生档和解释档不是一个说法）、配置债（缺字回退的字体家族写死）、地基债（泛型连声明都解析不了）。**排期原则**：先做"改了立刻能在报错里看见"的，再做"看不见但会咬人"的。
+
+### 1. 原生档把闭包报成「函数」（S41）
+
+**现象**：`function take(f: fn(int) -> int): int return ord(f) end`，传闭包进去：
+`lumen run` 报 `ord 需要 string，实际 闭包`，`LUMEN_NO_CHECK=1 lumen build` 出来的二进制报 `…实际 函数`。
+
+**根因**：`rt.rs` 的 `lm_typename()` 把 `T_FN` 一律报「函数」，注释还写着「T_FN 同时在原生侧承载普通函数指针与闭包环境句柄」。这个前提是错的——本语言**没有函数值**（`local g = inc` 报 `E3005`），`T_FN` 只由 `lm_mkfn()` 产生、调用点只有闭包字面量（`codegen.rs` 两处）。所以每个 `T_FN` 都是闭包。解释档 `val_kind()` 早就报「闭包」。
+
+**修法**：`T_FN` 改报「闭包」，注释按事实重写。顺带统一内建参数文案的间距口径：`<内建名> 需要<期望类型>，实际 <实际类型>`，期望类型以 ASCII 开头空一格（`ord 需要 string`）、以中文开头不空格（`push 需要数组`）；`lm_fatal_builtin_type()` 按 `want` 首字节判断，不为 `push` 硬编码。四档 stderr 逐字节一致，静态 `E3003` 与运行时同一句。
+
+**回归网**：`lumen/tests/closure_typename.rs`（3 个用例：四档对拍、`push` 三档对拍、静态与运行时同句）。
+
+### 2. 后备字体家族从写死变可配（M6b 尾巴）
+
+**现象/根因**：`lm_xf_get()` 的主字体读 `LUMEN_GUI_FONT`，缺字回退却写死 `sans-serif:lang=zh-cn`，配置管不到回退；`fc-list :charset=10FFFD` 为空，说明没有任何字体覆盖私用区末端，`.notdef` 形态此前从未断言。
+
+**第一个实现被总管当场否决**：把后备家族绑到 `LUMEN_GUI_FONT`。理由不是风格问题，是实测代价——主字体常是不含 CJK 的拉丁字体，一绑中文整片变 `.notdef` 豆腐块（同一探针 19px：基线真字包围盒宽 205px，绑定后 125px、8 个方框）。**用"配置统一"换掉"中文能看"是本末倒置。**
+
+**最终修法**：后备单独一个变量 `LUMEN_GUI_FALLBACK`（剔除 `: , =` 防注入），不设即保持原 CJK 匹配链。`gui_xft_fallback.rs` 两侧都钉住：主字体换 DejaVu、后备不设 → 中文必须出真字（宽 ≥180px，实测 206）；显式设 `LUMEN_GUI_FALLBACK=DejaVu Sans` → 退化成豆腐块（宽 ≤160px，实测 126），证明变量真的接管了回退链；`.notdef`（U+10FFFD）按实测形态断言（fg=229，bbox=[22,37,43,62]）。
+
+### 3. 泛型 G1 骨架（S9 第一步）
+
+**做了什么**：`FuncDef`/`StructDef` 末尾追加 `typarams`；`function id<T>(x: T): T`、`type Pair<T> = struct …` 可解析；类型参数名登记进检查器；调用泛型函数、把泛型结构体当类型或当字面量用，一律报新码 `E3022`；空 `<>`、未闭合 `<T(` 报 `E2001`。
+
+**两处总管裁定**：
+1. **不给 `Type` 加 `Var` 变体**（与设计文档原案不同）。加变体要同步改 `codegen`/`interp`/`lsp_index`/`fmt` 里所有对 `Type` 的穷尽匹配，风险远大于 G1 收益；G1 改用「类型参数名集合 + 既有 `Type::Named` 占位」，实例化留 G2/G3。理由已写进 `docs/design/generics.md`。
+2. **结构体字面量必须一起拦**（复核抓到的旁路）：`Box { value = 1 }` 不走类型标注那条守卫，会掉进「字段 value 类型 T，实际 int」的错文案；在泛型函数体内（实参也是 `T`）更会静默放行，`LUMEN_NO_CHECK=1` 下编出字段类型未定的描述符。已补 `Exp::StructLit` 守卫 + 2 个回归用例（含泛型函数体内构造）。
+
+**回归网**：`lumen/tests/generics_skeleton.rs`（8 形状）；`grammar-tests/valid/v33_generic_skeleton.lm` + 两个 `E2001` invalid 夹具。
+
+### 4. GUI 截图竞态（S42，系统优化）
+
+Wave-15 验收时 `gui_xft_size` 挂死 12 分钟。三重脆弱点：固定 `sleep 1.2s`、显示号固定 `:250+序号`（两路并行必撞）、窗口销毁后 `import -window` 无限阻塞。现在：显示号按进程分配 + 碰到占用/残留 `lock` 就换号重试（最多 40 个候选）；Xvfb 等 socket 真出现（起不来直接报错，**不再"跳过当通过"**）；截图轮询找窗口 + 8s 硬超时后 kill；被测程序存活 3s→12s。
+
+**一个自己踩的坑**：改完先只做了单跑验证（6/6），跑全量 `cargo test` 才发现 6 个 GUI 用例并发抢 CPU 时窗口 3s 内可能还没出来——按全量口径把预算放宽后复跑才稳。**纪律：测试健壮性必须在"全量并发"口径下验收，单跑绿不算。**
+
+### 验收（2026-12-28 合并后实跑）
+
+| 项目 | 结果 |
+|---|---|
+| `cd lumen && cargo test --offline` | 264 passed / 0 failed / 3 ignored（基线 249 + 本轮 15） |
+| `./selfhost/bootstrap.sh` | C1 == C2（C 产物 195190 字节），20 示例 OK，框架冒烟 OK |
+| `FAST=1 ./verify.sh` | 21/21（解释档）/ 21/21（编译档） |
+| `./bench/fastcmp.sh` | 一致 56 / 跳过 7 / 问题 0 |
+| `./scripts/fmt-check.sh` | 64 文件全绿，三条负向自测通过 |
+| `./bench/guard.sh`（25% 容差） | 九内核全过，最大 `arr +10.8%`、`struct +7.5%` |
+| 生成物同源 | `sync_rt.py` 后 `rt.c` 零 diff；`mk.py` 后 `compiler.lm` 零 diff |
+
+### 遗留（下一轮入口）
+
+- **G2 入口**：检查器已能区分泛型原型与普通函数；G2 从收集调用点实参类型集合入手，`codegen.rs` 按实参类型克隆并 mangle，`interp.rs` 同步；`Type::Named("T")` 占位届时必须换成真类型变量。
+- **`.notdef` 断言的区间脆弱**：bbox ±2–3px，换机器/字体版本可能漂移；下一轮可改成"tofu 方框长宽比 + 与真字宽度的相对关系"。
+- **S41 遗留三处未动**（只记录）：`rt.rs` 被调闭包仍说「不是函数的值」；`fetch_add` 原生/解释两侧文案形状不一致；解释档 `Value::Func` 词表仍留「函数」。

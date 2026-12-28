@@ -1,7 +1,7 @@
-# Lumen v0.18.0
+# Lumen v0.19.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.18.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.19.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,61 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本补两处缺口：结构体字段里的闭包可直接被调用；标准库新增 `std/cli` 命令行参数解析模块。
+这个版本让报错说实话：原生档不再把闭包叫「函数」；GUI 缺字回退的字体家族可以单独配，但默认还是中文能看的那条链；泛型声明进了第一步骨架（认得出，用不了就说清楚）。
+
+## v0.19.0 新增了什么
+
+**闭包就叫闭包；后备字体家族可单独配；泛型声明 G1 骨架。**
+
+- **原生档不再把闭包报成「函数」**：`lm_typename()` 的 `T_FN` 原来一律报「函数」，解释档却报「闭包」。这个说法建立在错误前提上——本语言没有函数值（`local g = inc` 报 `E3005`），`T_FN` 只由闭包字面量产生。现在四档（`run` / `build` / `--legacy` / `--interpret`）同一句、逐字节一致。下面是本机实跑：
+
+```lm
+function take(f: fn(int) -> int): int
+  return ord(f)
+end
+
+function main(): int
+  local g = function (x: int): int
+    return x + 1;
+  end;
+  print(take(g));
+  return 0
+end
+```
+
+```bash
+$ lumen run closure_name.lm
+lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]
+$ LUMEN_NO_CHECK=1 lumen build closure_name.lm -o c && ./c
+lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]
+$ LUMEN_NO_CHECK=1 lumen build closure_name.lm -o c2 --legacy && ./c2
+lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]
+$ lumen run --interpret closure_name.lm
+lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]
+```
+
+  内建参数文案的间距口径也统一了：期望类型以 ASCII 开头时空一格（`ord 需要 string`），以中文开头时不空格（`push 需要数组`）；静态 `E3003` 与运行时是同一句：
+
+```bash
+$ lumen build push_bad.lm
+push_bad.lm: 2:3: error[E3003]: 函数 main: push 需要数组，实际 int
+```
+
+- **后备字体家族可配 `LUMEN_GUI_FALLBACK`**：缺字回退原来写死 `sans-serif:lang=zh-cn`、不吃任何配置；现在后备家族单独一个变量，不设即保持原 CJK 匹配链。**没有**把后备绑到 `LUMEN_GUI_FONT`——主字体常常是不含中文的拉丁字体，一绑中文就整片变 `.notdef` 豆腐块（本机 19px 实测：真字包围盒宽 206px，豆腐块 126px）。
+
+```bash
+LUMEN_GUI_FONT="DejaVu Sans"                                 # 中文仍出真字，包围盒宽 206px
+LUMEN_GUI_FONT="DejaVu Sans" LUMEN_GUI_FALLBACK="DejaVu Sans" # 后备被接管，中文退化为 .notdef，宽 126px
+```
+
+- **泛型声明 G1 骨架**：`function id<T>(x: T): T`、`type Pair<T> = struct a: T, b: T end` 能解析、类型参数能登记；本轮不打开实例化，调用泛型函数或把泛型结构体当类型用一律报 `E3022`。已有代码的检查结果与文案一个字节没变。
+
+```bash
+$ lumen build generic.lm
+generic.lm: 6:3: error[E3022]: 函数 main: 泛型函数 id 尚未实例化（G1 只有骨架，实例化在 G2）
+```
+
+- **工程**：GUI 截图测试的竞态修掉了——显示号按进程分配、Xvfb 等 socket、`import` 带硬超时。此前两路 `cargo test` 并行时会撞号并把 `import` 挂死 12 分钟；实测现在单跑 6/6、两路并发各 6/6。
 
 ## v0.18.0 新增了什么
 

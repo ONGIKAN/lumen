@@ -2,6 +2,49 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.19.0] - 2026-12-28（Wave-16）
+
+**报错说人话：闭包就叫闭包；GUI 的后备字体家族可单独配，中文默认还是真字；泛型声明进了第一步骨架。**
+
+### 修复
+
+- **原生档把闭包报成「函数」**（S41）：`lm_typename()` 的 `T_FN` 一律返回「函数」，解释档 `val_kind()` 却返回「闭包」——同一个错误两种说法。
+  这个说法本身建立在错误前提上：本语言没有函数值（`local g = inc` 报 `E3005`），`T_FN` 只由 `lm_mkfn()` 产生、调用点只有闭包字面量。
+  现在原生侧报「闭包」，与解释档对齐；`run` / `build` / `build --legacy` / `run --interpret` 四档 stderr 逐字节一致。
+  回归网 `lumen/tests/closure_typename.rs`（含跨档对拍、退出码、静态与运行时同句）。
+- **内建参数文案的间距口径统一**（S41 附带）：`<内建名> 需要<期望类型>，实际 <实际类型>`，期望类型以 ASCII 开头时空一格
+  （`ord 需要 string，实际 闭包`），以中文开头时不空格（`push 需要数组，实际 int`）。`rt.rs` 的 `lm_fatal_builtin_type()`
+  按 `want` 首字节判断，不硬编码某个内建；`interp.rs` 的 push 文案同步；静态 `E3003` 与三档运行时报告同一句。
+- **GUI 截图测试的竞态**（S42）：`gui_xft_size.rs` 原来是「睡 1.2s → `xdotool search` → `import`」，两路 `cargo test` 并行时
+  会撞显示号（`:250+序号`），后起的 Xvfb 起不来、截图全空；窗口销毁后 `import -window` 还会一直阻塞（实测挂 12 分钟）。
+  现在显示号按进程分配并跳过已占用/残留锁，Xvfb 等 socket 出现再走（起不来就报错，不再「跳过当通过」），
+  截图带硬超时并 kill，被测程序存活 3s→6s。实测：单跑 6/6；两路并发各 6/6，无残留 `import`。
+
+### 新增
+
+- **后备字体家族可配 `LUMEN_GUI_FALLBACK`**（M6b 尾巴）：缺字回退原来写死 `sans-serif:lang=zh-cn`、不吃任何配置；
+  现在后备家族单独一个环境变量（剔除 `: , =` 防注入），不设即保持原 CJK 匹配链。
+  **没有**把后备绑到 `LUMEN_GUI_FONT`：主字体常是不含中文的拉丁字体，一绑中文就整片成 `.notdef` 豆腐块
+  （本机实测 19px 下真字包围盒宽 206px、豆腐块 126px）。`lumen/tests/gui_xft_fallback.rs` 同时钉住「默认后备给真中文」与
+  「显式设 `LUMEN_GUI_FALLBACK` 真的接管」两侧，并断言 `.notdef`（U+10FFFD）的实测形态（fg=229，bbox=[22,37,43,62]）。
+- **泛型声明 G1 骨架**（S9 第一步）：`function id<T>(x: T): T` 与 `type Pair<T> = struct a: T, b: T end` 可解析，
+  类型参数名登记进检查器；本轮**不打开实例化**——调用泛型函数、把泛型结构体当类型用一律报新码 `E3022`
+  （`泛型函数 id 尚未实例化（G1 只有骨架，实例化在 G2）`）；空 `<>` 与未闭合 `<T(` 报解析错 `E2001`。
+  泛型结构体的**字面量**（`Box { value = 1 }`）与它在泛型函数体内的构造同样报 `E3022`——否则会掉进
+  「字段 value 类型 T，实际 int」的错文案，甚至在 `LUMEN_NO_CHECK=1` 下编出字段类型未定的描述符。
+  表示上不给 `Type` 加变体，类型参数暂以 `Type::Named` 占位（避免波及 codegen/interp/fmt/lsp 的穷尽匹配），
+  理由与 G2 入口写在 `docs/design/generics.md`。回归网 `lumen/tests/generics_skeleton.rs`（6 形状）+ 语法夹具 3 个。
+
+### 验收（本机实跑，2026-12-28 合并后）
+
+- `cd lumen && cargo test --offline`：**264 passed / 0 failed / 3 ignored**（基线 249 + 本轮新增 15：`closure_typename` 3、`gui_xft_fallback` 4、`generics_skeleton` 8）
+- `./selfhost/bootstrap.sh`：固定点 **C1 == C2**（C 产物 195190 字节），20 示例全 OK，框架内建冒烟 OK
+- `FAST=1 ./verify.sh`：**21/21** 解释档、**21/21** 编译档
+- `./bench/fastcmp.sh`：**一致 56 / 跳过 7 / 问题 0**
+- `./scripts/fmt-check.sh`：64 个文件全绿，三条负向自测通过
+- `./bench/guard.sh`（25% 容差，7 子轮 × 3 次中位数）：九内核全过，最大漂移 `arr +10.8%`、`struct +7.5%`，其余 ≤2.1%
+- `python3 selfhost/sync_rt.py` 后 `rt.c` 零 diff；`python3 selfhost/mk.py` 后 `compiler.lm` 零 diff
+
 ## [0.18.0] - 2026-12-27（Wave-15）
 
 **同一份程序，四条路给出同一个结果：结构体字段里的闭包能调了，标准库有了命令行解析。**

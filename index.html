@@ -297,6 +297,7 @@ section{scroll-margin-top:72px}
 .code pre .t{color:#e5b567}
 .code pre .s{color:#8ecf9a}
 .code pre .f{color:#78b9e0}
+.code pre .r{color:#b31b0f}
 
 /* 两列特性 */
 .split{display:grid;grid-template-columns:1fr 1fr;gap:36px;align-items:center}
@@ -628,12 +629,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.18.0</span>
+      <span class="nav-ver">v0.19.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0180">v0.18.0</a>
+      <a href="#v0190">v0.19.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -655,7 +656,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.18.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.19.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1249,6 +1250,76 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.19.0 新增 ===== -->
+<section class="sec release" id="v0190">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.19.0</span>
+      <h2>报错说人话：闭包就叫闭包；中文不再被画成豆腐块</h2>
+      <p>这一轮不加语法糖，只把「说出来的是实话、画出来的是字」两件事补齐：原生档不再把闭包报成「函数」，内建参数文案在静态检查与三档运行时是同一句；GUI 的后备字体家族可以单独配，且默认仍是中文能看的那条链；泛型声明语法进来了第一步骨架——认得出，用不了就明确报错。</p>
+    </div>
+
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>闭包不再被叫成「函数」</h3>
+        <p>原生运行时原来把 <code>T_FN</code> 一律报成「函数」，解释档却报「闭包」——同一个错误，两种说法。这个说法是有前提错的：本语言没有函数值（<code>local g = inc</code> 报 <code>E3005</code>），<code>T_FN</code> 只装闭包环境句柄。现在四档同一句，逐字节一致。</p>
+        <ul>
+          <li>内建参数文案的间距也统一了：期望类型以 ASCII 开头时空一格（<code>需要 string</code>），以中文开头时不空格（<code>需要数组</code>）。静态 <code>E3003</code> 与运行时报的是同一句。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">closure_name.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">function</span> <span class="f">take</span>(f: <span class="t">fn(int) -&gt; int</span>): int
+  <span class="k">return</span> <span class="f">ord</span>(f)
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> g = <span class="k">function</span> (x: int): int
+    <span class="k">return</span> x + <span class="n">1</span>;
+  <span class="k">end</span>;
+  <span class="f">print</span>(<span class="f">take</span>(g));
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">四档实跑（v0.19.0）</span></div>
+      <pre><span class="c">$</span> lumen run closure_name.lm
+<span class="r">lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]</span>
+<span class="c">$</span> LUMEN_NO_CHECK=1 lumen build closure_name.lm -o c &amp;&amp; ./c
+<span class="r">lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]</span>
+<span class="c">$</span> LUMEN_NO_CHECK=1 lumen build closure_name.lm -o c2 --legacy &amp;&amp; ./c2
+<span class="r">lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]</span>
+<span class="c">$</span> lumen run --interpret closure_name.lm
+<span class="r">lumen runtime error: ord 需要 string，实际 闭包  [closure_name.lm:2]</span>
+<span class="c">$</span> lumen build push_bad.lm
+<span class="r">push_bad.lm: 2:3: error[E3003]: 函数 main: push 需要数组，实际 int</span></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:34px">
+      <h4>后备字体家族可单独配：<code>LUMEN_GUI_FALLBACK</code></h4>
+      <p class="hint">主字体仍是 <code>LUMEN_GUI_FONT</code>，缺字回退原来写死 <code>sans-serif:lang=zh-cn</code>、不吃任何配置。现在后备链单独一个变量：不设就是原来那条 CJK 匹配链；设了才换。<b>没有</b>把后备绑到 <code>LUMEN_GUI_FONT</code> 上——主字体常常是不含中文的拉丁字体，那样一绑，中文会整片变成 <code>.notdef</code> 豆腐块（本机实测：真字包围盒宽 206px，豆腐块 126px）。</p>
+      <pre><code>LUMEN_GUI_FONT="DejaVu Sans"                    # 主字体换拉丁字体
+  → 中文仍出真字（默认后备走 fontconfig 的 CJK 链），包围盒宽 206px
+LUMEN_GUI_FONT="DejaVu Sans" LUMEN_GUI_FALLBACK="DejaVu Sans"
+  → 后备被显式接管，中文退化为 .notdef 方框，包围盒宽 126px</code></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:18px">
+      <h4>泛型声明：G1 骨架（认得出，用不了就说清楚）</h4>
+      <p class="hint">新增 <code>function id&lt;T&gt;(x: T): T</code> 与 <code>type Pair&lt;T&gt; = struct …</code> 的解析与类型参数登记；本轮<b>不打开实例化</b>：调用泛型函数、把泛型结构体当类型用，一律报 <code>E3022</code> 并说明留给 G2/G3。已有代码的检查结果与文案一个字节没变。</p>
+      <pre><code>$ lumen build generic.lm
+generic.lm: 6:3: error[E3022]: 函数 main: 泛型函数 id 尚未实例化（G1 只有骨架，实例化在 G2）</code></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:18px">
+      <h4>工程：GUI 截图不再挂死</h4>
+      <p class="hint">GUI 截图测试以前是「睡 1.2s → 找窗口 → <code>import</code>」，两路 <code>cargo test</code> 并行时会撞显示号、窗口已销毁后 <code>import</code> 一直阻塞（实测挂 12 分钟）。现在显示号按进程分配并跳过占用、Xvfb 等 socket 出现就失败即报、截图带硬超时。实测：单跑 6/6，两路并发各 6/6。</p>
     </div>
   </div>
 </section>
@@ -1937,7 +2008,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.18.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.19.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
