@@ -1,4 +1,4 @@
-//! M6b 尾巴：后备字体家族跟随 `LUMEN_GUI_FONT` + `.notdef`（缺字方框）形态断言。
+//! M6b 尾巴：后备字体家族可配（`LUMEN_GUI_FALLBACK`）+ `.notdef`（缺字方框）形态断言。
 //!
 //! 环境缺 Xvfb / Xft 库 / 中文字体 / Pillow 时整个测试明确 skip 并打印原因，
 //! 口径照抄 `gui_xft_size.rs` 的 `env_missing()`，不静默当作通过。
@@ -8,7 +8,10 @@
 //! 2. `.notdef` 形态：画所有字体都不覆盖的码点 U+10FFFD（私用区末端，`fc-list
 //!    :charset=10FFFD` 为空），截图统计前景像素与包围盒，断言实测观测到的 tofu 方框
 //!    形态（实测值见下方注释，本机三次重复像素数/包围盒逐次一致）；
-//! 3. `LUMEN_GUI_FONT="DejaVu Sans"` 画中文：后备家族随环境生效，能出像素、退出码 0。
+//! 3. 主字体换成拉丁字体（`DejaVu Sans`，不含 CJK）时，**默认后备仍是 CJK 匹配链**，
+//!    中文出真字（包围盒宽 ≥ 180px），不是豆腐块；
+//! 4. 显式 `LUMEN_GUI_FALLBACK="DejaVu Sans"` 时后备真的换成 DejaVu：中文退化成 .notdef
+//!    方框（包围盒宽 ≤ 160px）——证明这个变量确实接管了后备链（而不是被忽略）。
 //!
 //! 截图口径：轮询找窗口（最多 30×100ms），`import` 套 `timeout 10`，绝不裸调；
 //! 被测程序轮询 80×100ms（≥8s）后自行 gclose 退出。
@@ -91,10 +94,52 @@ fn scratch(tag: &str) -> PathBuf {
     t
 }
 
-/// 每个用例独立 Xvfb 显示号（270 段，避开 gui_xft_size 的 250 段）。
-fn next_disp() -> String {
-    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
-    format!(":{}", 270 + id)
+/// 起一台 Xvfb 并返回 DISPLAY。显示号按进程分配、被占就换号，两路 `cargo test`
+/// 并行时不撞号（S42）。
+fn start_xvfb() -> (String, Child) {
+    let mut n = 300 + (std::process::id() % 600) * 4 + (NEXT_ID.fetch_add(1, Ordering::SeqCst) as u32) * 4;
+    for _ in 0..40 {
+        let disp = format!(":{}", n);
+        let sock = format!("/tmp/.X11-unix/X{}", n);
+        let lock = format!("/tmp/.X{}-lock", n);
+        n += 1;
+        if std::path::Path::new(&sock).exists() {
+            continue;
+        }
+        if std::path::Path::new(&lock).exists() {
+            let _ = std::fs::remove_file(&lock);
+        }
+        let mut ch = match Command::new("Xvfb")
+            .arg(&disp)
+            .arg("-screen")
+            .arg("0")
+            .arg("1280x800x24")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => panic!("Xvfb 启动失败（{}）：{}", disp, e),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(4000);
+        let mut ok = false;
+        while std::time::Instant::now() < deadline {
+            if std::path::Path::new(&sock).exists() {
+                ok = true;
+                break;
+            }
+            if let Ok(Some(_)) = ch.try_wait() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        if ok {
+            return (disp, ch);
+        }
+        let _ = ch.kill();
+        let _ = ch.wait();
+    }
+    panic!("连续 40 个候选显示号都起不来 Xvfb（检查 /tmp/.X*-lock 残留）");
 }
 
 fn program_source(std_gui: &str, text: &str, size: i64) -> String {
@@ -111,7 +156,7 @@ function main(): int
   gtext(win, 20, 60, "{text}", 0xE2E8F0, {size});
   gpresent(win);
   local t = 0;
-  while t < 80 do
+  while t < 160 do
     sys_sleep_ms(100);
     local e = gpoll(win);
     if e.kind == 7 then
@@ -167,6 +212,7 @@ fn run_case(
     tmp: &PathBuf,
     disp: &str,
     env_font: Option<&str>,
+    env_fallback: Option<&str>,
     text: &str,
     png: &PathBuf,
     stem: &str,
@@ -197,6 +243,9 @@ fn run_case(
     if let Some(f) = env_font {
         app.env("LUMEN_GUI_FONT", f);
     }
+    if let Some(f) = env_fallback {
+        app.env("LUMEN_GUI_FALLBACK", f);
+    }
     // 子进程 stdio 不许继承测试管道：断言失败提前退出时，残留进程会挂住管道尾端。
     app.stdout(Stdio::null());
     app.stderr(Stdio::null());
@@ -204,7 +253,7 @@ fn run_case(
 
     // 轮询找窗口：最多 30 次 ×100ms；找不到就杀进程，不等裸截图挂死。
     let mut win_id = String::new();
-    for _ in 0..30 {
+    for _ in 0..60 {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let win = Command::new("xdotool")
             .env("DISPLAY", disp)
@@ -274,24 +323,11 @@ fn fallback_bogus_family_chinese() {
     }
     let tmp = scratch("bogus");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     let png = tmp.join("bogus.png");
-    let out = run_case(&tmp, &disp, Some("NoSuchFontZZZ"), "回退匹配链中文测试", &png, "bogus-app");
+    let out = run_case(&tmp, &disp, Some("NoSuchFontZZZ"), None, "回退匹配链中文测试", &png, "bogus-app");
     assert_eq!(out.code, Some(0), "假家族用例进程非正常退出：{:?}", out.code);
     let (fg, bbox) = count(&py, &png, (15, 20, 320, 100));
     println!("假家族中文：fg={} bbox={:?}", fg, bbox);
@@ -313,21 +349,8 @@ fn notdef_glyph_shape_observed() {
     }
     let tmp = scratch("notdef");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
-        return;
-    }
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
     // U+10FFFD：私用区末端，本机 `fc-list :charset=10FFFD` 为空，任何字体都不覆盖。
     // 实测（本机，默认未设 LUMEN_GUI_FONT，19px，深色底 0x0B1220 / 前景 0xE2E8F0，
@@ -335,7 +358,7 @@ fn notdef_glyph_shape_observed() {
     // 不是零像素；下面按实测形态落在窄区间内断言，像素数留余量兜住抗锯齿抖动。
     let notdef = "\u{10FFFD}";
     let png = tmp.join("notdef.png");
-    let out = run_case(&tmp, &disp, None, notdef, &png, "notdef-app");
+    let out = run_case(&tmp, &disp, None, None, notdef, &png, "notdef-app");
     assert_eq!(out.code, Some(0), ".notdef 用例进程非正常退出：{:?}", out.code);
     let (fg, bbox) = count(&py, &png, (10, 20, 200, 100));
     println!(".notdef U+10FFFD：fg={} bbox={:?}", fg, bbox);
@@ -355,39 +378,67 @@ fn notdef_glyph_shape_observed() {
 }
 
 #[test]
-fn fallback_dejavu_sans_chinese() {
+fn dejavu_main_keeps_cjk_fallback() {
     let miss = env_missing();
     if !miss.is_empty() {
-        eprintln!("跳过 DejaVu 后备家族用例：{}", miss.join("；"));
+        eprintln!("跳过 DejaVu 主字体 + 默认后备用例：{}", miss.join("；"));
         return;
     }
-    let tmp = scratch("dejavu");
+    let tmp = scratch("dejavu-default");
     let py = write_py_count(&tmp);
-    let disp = next_disp();
-    let mut xvfb: Option<Child> = Command::new("Xvfb")
-        .arg(&disp)
-        .arg("-screen")
-        .arg("0")
-        .arg("1280x800x24")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok();
-    std::thread::sleep(std::time::Duration::from_millis(900));
-    if xvfb.is_none() {
-        eprintln!("跳过：Xvfb 启动失败");
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
+
+    // 主字体换成不含 CJK 的 DejaVu Sans，后备**不设**：默认后备仍是 sans-serif 的
+    // CJK 匹配链，中文必须出真字。这是「不许为了统一配置把中文画成豆腐块」的回归闸门。
+    let png = tmp.join("dejavu-default.png");
+    let out = run_case(&tmp, &disp, Some("DejaVu Sans"), None, "中文后备家族测试", &png, "dj-default-app");
+    assert_eq!(out.code, Some(0), "DejaVu 主字体用例进程非正常退出：{:?}", out.code);
+    let (fg, bbox) = count(&py, &png, (15, 20, 320, 100));
+    println!("DejaVu 主字体 + 默认后备：fg={} bbox={:?}", fg, bbox);
+    assert!(fg >= 15, "DejaVu 主字体下中文未出像素（{}）", fg);
+    assert_eq!(bbox.len(), 4, "中文字形包围盒为空");
+    let w = bbox[2] - bbox[0] + 1;
+    assert!(w >= 180, "默认后备没给出真中文字形：包围盒宽 {}px（豆腐块约 125px）", w);
+
+    if let Some(c) = xvfb.as_mut() {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn fallback_env_takes_effect() {
+    let miss = env_missing();
+    if !miss.is_empty() {
+        eprintln!("跳过 LUMEN_GUI_FALLBACK 用例：{}", miss.join("；"));
         return;
     }
+    let tmp = scratch("fb-env");
+    let py = write_py_count(&tmp);
+    let (disp, xvfb_child) = start_xvfb();
+    let mut xvfb: Option<Child> = Some(xvfb_child);
 
-    // 实测（本机，19px）：fg=1056，bbox=[21,41,146,64]。DejaVu Sans 不含 CJK，
-    // 后备家族跟随环境后同样落到 DejaVu Sans，fontconfig 未做 CJK 族替换，
-    // 画面是 8 个 .notdef 方框；本用例口径只要求后备链出像素、进程正常退出。
-    let png = tmp.join("dejavu.png");
-    let out = run_case(&tmp, &disp, Some("DejaVu Sans"), "中文后备家族测试", &png, "dejavu-app");
-    assert_eq!(out.code, Some(0), "DejaVu 用例进程非正常退出：{:?}", out.code);
+    // 显式把后备也换成 DejaVu Sans（不含 CJK）：中文退化成 .notdef 方框。
+    // 断言宽度明显变窄，证明这个变量确实接管了后备字体链（不是被忽略）。
+    let png = tmp.join("fb-env.png");
+    let out = run_case(
+        &tmp,
+        &disp,
+        Some("DejaVu Sans"),
+        Some("DejaVu Sans"),
+        "中文后备家族测试",
+        &png,
+        "fb-env-app",
+    );
+    assert_eq!(out.code, Some(0), "LUMEN_GUI_FALLBACK 用例进程非正常退出：{:?}", out.code);
     let (fg, bbox) = count(&py, &png, (15, 20, 320, 100));
-    println!("DejaVu Sans 中文：fg={} bbox={:?}", fg, bbox);
-    assert!(fg >= 15, "DejaVu 后备链下中文未出像素（{}）", fg);
+    println!("LUMEN_GUI_FALLBACK=DejaVu Sans：fg={} bbox={:?}", fg, bbox);
+    assert!(fg >= 15, "后备换成 DejaVu 后连 tofu 都没画出来（{}）", fg);
+    assert_eq!(bbox.len(), 4, "tofu 包围盒为空");
+    let w = bbox[2] - bbox[0] + 1;
+    assert!(w <= 160, "LUMEN_GUI_FALLBACK 没生效：包围盒宽 {}px（应退化为 tofu 的 ~125px）", w);
 
     if let Some(c) = xvfb.as_mut() {
         let _ = c.kill();

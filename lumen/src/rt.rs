@@ -1814,6 +1814,7 @@ typedef struct {
   void* xft_fmt;
   /* Xft 主字体家族：取环境变量 LUMEN_GUI_FONT，缺省 sans-serif（fontconfig 匹配链） */
   char xf_family[160];
+  char xf_fb_family[160];
 } LmFwState;
 
 static LmFwState lm_fwx;
@@ -1930,12 +1931,25 @@ static const char* lm_xf_family(void) {
   return lm_fwx.xf_family;
 }
 
-/* 后备字体家族：显式设置 LUMEN_GUI_FONT（非空）时跟随主字体家族，缺字回退仍带
-   :lang=zh-cn；未设置或为空时保持 sans-serif 现状。主字体语义见 lm_xf_family()。 */
+/* 后备字体家族：LUMEN_GUI_FALLBACK 单独配置（非空时生效，剔除 : , = 防注入），
+   缺省 sans-serif —— 交给 fontconfig 的 CJK 匹配链。
+   为什么不跟随 LUMEN_GUI_FONT：主字体常是拉丁字体（DejaVu Sans 之类），把它当后备
+   只会把中文画成 .notdef 豆腐块（本机实测 19px 下宽 125px vs 真字 230px），
+   等于用「配置统一」换掉「中文能看」，本末倒置。要连后备一起换，就显式设这个变量。 */
 static const char* lm_xf_fallback_family(void) {
-  const char* env = getenv("LUMEN_GUI_FONT");
-  if (env != NULL && env[0] != '\0') return lm_xf_family();
-  return "sans-serif";
+  if (lm_fwx.xf_fb_family[0]) return lm_fwx.xf_fb_family;
+  const char* env = getenv("LUMEN_GUI_FALLBACK");
+  size_t w = 0;
+  if (env) {
+    for (size_t k = 0; env[k] && w < 150; k++) {
+      char c = env[k];
+      if (c == ':' || c == ',' || c == '=') continue;
+      lm_fwx.xf_fb_family[w++] = c;
+    }
+  }
+  if (w == 0) { memcpy(lm_fwx.xf_fb_family, "sans-serif", 10); w = 10; }
+  lm_fwx.xf_fb_family[w] = 0;
+  return lm_fwx.xf_fb_family;
 }
 
 /* 字号夹紧：<=0 取默认 14；有效区间 8..96，越界夹紧 */
