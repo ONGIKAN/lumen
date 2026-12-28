@@ -187,6 +187,49 @@ local b = Box<int> { value = 7, tag = 0 };
   4. 新增夹具：合法泛型函数能解析过检查器；缺实参类型列 / 类型变量逃出函数体等非法形状进
      `grammar-tests/invalid` 并报明确错误码。
 
+#### G1 落地记录（2026-12-28 施工轮）
+
+**真做了哪些**
+
+- `ast.rs`：`FuncDef` / `StructDef` 末尾各追加 `typarams: Vec<String>`（ABI 纪律：只末尾追加，
+  既有字段顺序未动）。
+- `parser.rs`：新增 `typarams()` 辅助方法，在函数名 / 结构体名后识别可选 `<T, U>`（逗号分隔标识符）；
+  `<>` 空表与未闭合尖括号报 E2001；词法层未动（`Sym::Lt` / `Sym::Gt` 复用现成 token）。
+- `checker.rs`：登记 `generic_funcs` / `generic_structs` 两张名字集合；当前函数的类型参数名并入
+  类型标注的已知名字集合（形参 / 返回类型 / 结构体字段 / 局部变量标注四处）；泛型函数被调用
+  （含 `spawn`）、泛型结构体被当作类型使用时，报新错误码 **E3022**：
+  - 函数：`泛型函数 <id> 尚未实例化（G1 只有骨架，实例化在 G2）`；
+  - 结构体：`泛型结构体 <Name> 尚未实例化（G1 只有骨架，实例化在 G3）`。
+- 夹具：`grammar-tests/valid/v33_generic_skeleton.lm`（合法泛型函数 + 泛型结构体声明）；
+  `grammar-tests/invalid/e2001_empty_typarams.lm`、`e2001_unclosed_typarams.lm`。
+- 集成测试：`lumen/tests/generics_skeleton.rs`，6 个子进程用例（声明不调用通过 / 结构体 + 形参
+  类型参数通过 / 调泛型函数 E3022 / 泛型结构体当变量类型 E3022 / 空表 E2001 / 未闭合 E2001）。
+
+**与设计文档的偏差及理由**
+
+- **未给 `Type` 枚举加 `Type::Var` 变体**（原 §4.1 / 本节首条改动写的是 `Type::Var`）。
+  理由：加变体要同步改 `codegen.rs` / `interp.rs` / `lsp_index.rs` / `fmt.rs` 里所有对 `Type`
+  的穷尽匹配，波及面与风险远大于 G1 骨架收益。G1 改用「类型参数名集合 + 既有 `Type::Named`」表示：
+  声明记录形参名，检查器把当前作用域内的类型参数名当成合法类型名，类型变量在 AST 里暂以
+  `Type::Named("T")` 占位。实例化（含真正的类型变量表示）留到 G2 再定。
+- E3001–E3021 已占用，新码取 **E3022**；既有 `E30xx` 文案与错误顺序未改，非泛型代码路径行为不变。
+- `selfhost/*.lm` 未使用新语法，未跑 `mk.py` 重生成；固定点由 `bootstrap.sh` 闸门兜底。
+
+**G2 的入口在哪**
+
+- 检查器已能区分泛型原型与普通函数；G2 从 `checker.rs` 收集调用点实参类型集合入手，
+  `codegen.rs` 按实参类型克隆 `FuncDef` 并 mangling 实例化名，`interp.rs` 按实参类型克隆后解释；
+  `Type::Named("T")` 占位在 G2 需要替换为真正的类型变量表示（届时再评估 `Type::Var` 变体成本）。
+- 泛型结构体实例化（独立 `lm_stdesc`、`owned_structs` 登记）排在 G3。
+
+**实测闸门（本轮真实数字）**
+
+- `cargo test --offline`：255 passed / 0 failed / 3 ignored（基线 249 + 本轮新增 6）。
+- `./selfhost/bootstrap.sh`：C1 == C2（195190 字节 C），第 6 步框架冒烟 OK；`selfhost/` 无 diff。
+- `FAST=1 ./verify.sh`：21/21 双档通过。
+- `./bench/fastcmp.sh`：56 一致 / 7 跳过 / 0 问题（基线 55 + 新夹具 v33 原生构建对拍一致）。
+- `./scripts/fmt-check.sh`：64 个文件全部规范；新夹具在闸门作用域之外。
+
 ### G2：泛型函数单态化（原生 + 解释档）
 
 - 改动：`codegen.rs` 按调用点实参类型克隆函数体、mangle 实例化名；`interp.rs` 按实参类型克隆

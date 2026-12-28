@@ -163,13 +163,14 @@ moduledef   = "module" NAME { moditem } "end" ;
 moditem     = funcdef | externdef | typedef | exportdef ;
 exportdef   = "export" funcdef ;
 
-funcdef     = "function" NAME "(" [ params ] ")" [ ":" type ] block "end" ;
+funcdef     = "function" NAME [ typarams ] "(" [ params ] ")" [ ":" type ] block "end" ;
+typarams    = "<" NAME { "," NAME } ">" ;
 params      = param { "," param } [ "," ] ;
 param       = NAME ":" type ;
 
 externdef   = "extern" [ STR ] "fn" NAME "(" [ params ] ")" [ ":" type ] ;
 
-typedef     = "type" NAME "=" "struct" [ field { "," field } [ "," ] ] "end" ;
+typedef     = "type" NAME [ typarams ] "=" "struct" [ field { "," field } [ "," ] ] "end" ;
 field       = NAME ":" type ;
 ```
 
@@ -182,6 +183,7 @@ field       = NAME ":" type ;
 - 顶层（`module` 之外）定义的函数等价于导出，全局唯一。
 - 同名遮蔽：顶层用户函数 / `extern` 与内建同名时，用户定义遮蔽内建（见 §1.2）；模块私有函数在模块作用域内遮蔽同名内建，不影响其他模块。
 - `type` 只有 `struct` 一种形式（别名已删除），无 lookahead 分歧。
+- `typarams`（`<T, U>`）当前为 G1 骨架：只登记类型参数名；泛型函数原型被调用、泛型结构体原型被当作类型用时报 E3022，实例化尚未打开（函数在 G2、结构体在 G3）。空表 `<>` 与未闭合尖括号报 E2001。
 
 ### 3.2 类型
 

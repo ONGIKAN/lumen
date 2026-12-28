@@ -170,9 +170,10 @@ static void lm_fatal(const char* msg) {
 
 /* 类型名词表：与解释器 val_kind()（lumen/src/interp.rs 顶部）逐字对齐，
    两边词表必须一眼可对上；新增类型名先改这两处，不要单侧改。
-   装箱/原生打包数组统一报「数组」，打包 map 统一报「map」；T_FN 在原生侧
-   同时承载普通函数指针与闭包环境句柄，报「函数」（解释器的「闭包」标签
-   在原生运行时没有独立 tag）。 */
+   装箱/原生打包数组统一报「数组」，打包 map 统一报「map」。
+   T_FN 只承载闭包环境句柄：本语言没有函数值（函数不能当值传递），
+   T_FN 唯一由 lm_mkfn() 产生，调用点仅闭包字面量（codegen.rs），
+   因此原生侧一律报「闭包」，与解释档 val_kind() 的 Closure 标签对齐。 */
 static const char* lm_typename(lm_val v) {
   switch (v.t) {
     case T_VOID: return "void";
@@ -184,7 +185,7 @@ static const char* lm_typename(lm_val v) {
     case T_MAP: case T_IMAP: return "map";
     case T_ST: return "结构体";
     case T_PTR: return "指针";
-    case T_FN: return "函数";
+    case T_FN: return "闭包";
     case T_CHAN: return "chan";
     case T_FUTURE: return "future";
     case T_SHARED: return "shared";
@@ -192,11 +193,13 @@ static const char* lm_typename(lm_val v) {
   }
 }
 
-/* 内建实参类型不符：`<内建名> 需要 <期望类型>，实际 <实际类型名>`。
-   与解释器侧 rterr! 模板逐字对齐（S37）。 */
+/* 内建实参类型不符：`<内建名> 需要<期望类型>，实际 <实际类型名>`。
+   间距口径（S41）：期望类型名以 ASCII 开头时「需要」后空一格，以中文开头
+   （首字节 >= 0x80，UTF-8 首字节）时不空格；与解释器侧 rterr! 模板逐字对齐。 */
 static void lm_fatal_builtin_type(const char* name, const char* want, lm_val v) {
   char b[320];
-  snprintf(b, sizeof b, "%s 需要 %s，实际 %s", name, want, lm_typename(v));
+  int want_zh = want[0] != '\0' && (unsigned char)want[0] >= 0x80;
+  snprintf(b, sizeof b, "%s 需要%s%s，实际 %s", name, want_zh ? "" : " ", want, lm_typename(v));
   lm_fatal(b);
 }
 /* 越界：与解释器文案保持一致（下标 k，长度 n） */
@@ -1921,6 +1924,14 @@ static const char* lm_xf_family(void) {
   return lm_fwx.xf_family;
 }
 
+/* 后备字体家族：显式设置 LUMEN_GUI_FONT（非空）时跟随主字体家族，缺字回退仍带
+   :lang=zh-cn；未设置或为空时保持 sans-serif 现状。主字体语义见 lm_xf_family()。 */
+static const char* lm_xf_fallback_family(void) {
+  const char* env = getenv("LUMEN_GUI_FONT");
+  if (env != NULL && env[0] != '\0') return lm_xf_family();
+  return "sans-serif";
+}
+
 /* 字号夹紧：<=0 取默认 14；有效区间 8..96，越界夹紧 */
 static int lm_xf_clamp(i64 size) {
   int s = (int)size;
@@ -1956,7 +1967,7 @@ static int lm_xf_get(LmFwWin* W, int size, void** out_main, void** out_fb) {
     if (W->xf_fb[slot]) { lm_xft.font_close(W->dpy, W->xf_fb[slot]); W->xf_fb[slot] = NULL; }
     W->xf_size[slot] = size;
     W->xf_main[slot] = lm_xf_open_one(W->dpy, lm_xf_family(), size, 0);
-    W->xf_fb[slot] = lm_xf_open_one(W->dpy, "sans-serif", size, 1);
+    W->xf_fb[slot] = lm_xf_open_one(W->dpy, lm_xf_fallback_family(), size, 1);
     if (!W->xf_main[slot] || !W->xf_fb[slot]) {
       if (W->xf_main[slot]) { lm_xft.font_close(W->dpy, W->xf_main[slot]); W->xf_main[slot] = NULL; }
       if (W->xf_fb[slot]) { lm_xft.font_close(W->dpy, W->xf_fb[slot]); W->xf_fb[slot] = NULL; }

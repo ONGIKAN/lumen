@@ -252,6 +252,7 @@ impl Parser {
     fn funcdef(&mut self, module: &str, exported: bool) -> PResult<FuncDef> {
         self.expect_kw(Kw::Function)?;
         let name = self.expect_name()?;
+        let typarams = self.typarams()?;
         self.expect_sym(Sym::LParen)?;
         let params = self.params()?;
         self.expect_sym(Sym::RParen)?;
@@ -271,7 +272,35 @@ impl Parser {
             params,
             ret,
             body,
+            typarams,
         })
+    }
+
+    /// 函数名 / 结构体名后的可选类型参数列 `<T, U>`。
+    /// G1 骨架：只登记类型参数名，不解析类型实参、不做实例化；
+    /// `<>` 空表与未闭合都报 E2001。没有 `<` 时返回空 vec（非泛型）。
+    fn typarams(&mut self) -> PResult<Vec<String>> {
+        if !self.is_sym(Sym::Lt) {
+            return Ok(Vec::new());
+        }
+        self.bump();
+        let mut v = Vec::new();
+        if self.is_sym(Sym::Gt) {
+            return self.err("E2001", "类型参数表不能为空：`<>` 里至少需要一个类型参数名");
+        }
+        loop {
+            let name = self.expect_name()?;
+            v.push(name);
+            if self.eat_sym(Sym::Comma) {
+                if self.is_sym(Sym::Gt) {
+                    return self.err("E2001", "类型参数表末尾多余的逗号");
+                }
+            } else {
+                break;
+            }
+        }
+        self.expect_sym(Sym::Gt)?;
+        Ok(v)
     }
 
     fn externdef(&mut self) -> PResult<ExternDef> {
@@ -303,6 +332,7 @@ impl Parser {
     fn typedef(&mut self) -> PResult<StructDef> {
         self.expect_kw(Kw::Type)?;
         let name = self.expect_name()?;
+        let typarams = self.typarams()?;
         self.expect_sym(Sym::Assign)?;
         self.expect_kw(Kw::Struct)?;
         let mut fields = Vec::new();
@@ -322,7 +352,7 @@ impl Parser {
             }
         }
         self.expect_end()?;
-        Ok(StructDef { name, fields })
+        Ok(StructDef { name, fields, typarams })
     }
 
     fn params(&mut self) -> PResult<Vec<Param>> {

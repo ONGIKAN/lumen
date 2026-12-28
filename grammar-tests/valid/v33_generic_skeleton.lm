@@ -1,0 +1,12 @@
+-- expect: accept
+-- covers: G1 泛型函数 / 泛型结构体声明骨架（只登记类型参数名，不打开实例化）
+
+function id<T>(x: T): T
+  return x
+end
+
+type Pair<T> = struct a: T, b: T end
+
+function main(): int
+  return 0
+end

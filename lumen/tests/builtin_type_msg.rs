@@ -2,7 +2,8 @@
 //!
 //! 统一口径：
 //!
-//! - 类型不符 → `<内建名> 需要 <期望类型>，实际 <实际类型名>`；
+//! - 类型不符 → `<内建名> 需要<期望类型>，实际 <实际类型名>`：期望类型名 ASCII
+//!   开头时「需要」后空一格，中文开头时不空格（`ord 需要 string` / `push 需要数组`）；
 //! - 取值非法 → `<内建名>(<实参>) 非法：<原因>`（`ord("")` 定为 `ord("") 非法：空字符串`）；
 //! - 类型名词表两侧逐字相同：int / float / bool / string / 数组 / map / 结构体 /
 //!   指针 / 函数 / 闭包 / chan / future / shared / void（解释档 `val_kind()`，
@@ -111,7 +112,7 @@ const CASES: &[Case] = &[
     Case {
         name: "push_int",
         src: "function main(): int\n  local x = push(1, 2);\n  return 0\nend\n",
-        msg: "push 需要 数组，实际 int",
+        msg: "push 需要数组，实际 int",
         line: 2,
         skip_check: true,
     },

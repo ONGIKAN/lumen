@@ -631,6 +631,7 @@ fn hoist_one(
         params: params.clone(),
         ret: ret.clone(),
         body: body.clone(),
+        typarams: Vec::new(),
     };
     clo_map.insert(e as *const Exp as usize, name.clone());
     caps_of.insert(name.clone(), caps);

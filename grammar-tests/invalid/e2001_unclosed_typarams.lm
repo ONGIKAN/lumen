@@ -1,0 +1,9 @@
+-- expect: reject(E2001)
+-- covers: G1 类型参数表未闭合：缺 `>`，解析错
+
+function f<T(x: int)
+end
+
+function main(): int
+  return 0
+end

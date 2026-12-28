@@ -1,0 +1,9 @@
+-- expect: reject(E2001)
+-- covers: G1 空类型参数表 `<>`：解析错，至少需要一个类型参数名
+
+function f<>()
+end
+
+function main(): int
+  return 0
+end

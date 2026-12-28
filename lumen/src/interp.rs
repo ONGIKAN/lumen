@@ -1284,7 +1284,7 @@ impl<'a> Interp<'a> {
                     a.borrow_mut().push(v);
                     Ok(Value::Void)
                 }
-                other => rterr!("push 需要 数组，实际 {}", val_kind(other)),
+                other => rterr!("push 需要数组，实际 {}", val_kind(other)),
             },
             "substr" => {
                 let s = match arg(&args, 0)? {

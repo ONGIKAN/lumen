@@ -133,6 +133,9 @@ pub struct FuncDef {
     pub params: Vec<Param>,
     pub ret: Type,
     pub body: Block,
+    /// G1 骨架：类型参数名（如 `<T, U>` 里的 `T` / `U`）；空表示非泛型。
+    /// G1 不打开实例化，类型变量暂以 `Type::Named(T)` 占位，实例化留到 G2/G3。
+    pub typarams: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,6 +150,8 @@ pub struct ExternDef {
 pub struct StructDef {
     pub name: String,
     pub fields: Vec<Field>,
+    /// G1 骨架：类型参数名（如 `<T>` 里的 `T`）；空表示非泛型。实例化留到 G3。
+    pub typarams: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -8,7 +8,7 @@
 //! 加 span 需要改 AST 与整个解析器，留作后续。
 
 use crate::ast::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub struct CkError {
@@ -113,6 +113,14 @@ struct Ck<'a> {
     cur_pos: Option<crate::token::Pos>,
     in_extern: bool,
     fname: String,
+    /// G1 骨架：全部结构体名（类型标注的已知名字集合）。
+    type_names: Vec<String>,
+    /// G1 骨架：当前作用域可见的类型参数名（以 `Type::Named` 占位，不新增类型变量变体）。
+    typarams: Vec<String>,
+    /// G1 骨架：泛型函数名集合；原型被直接调用即报 E3022。
+    generic_funcs: HashSet<String>,
+    /// G1 骨架：泛型结构体名集合；原型被当作类型使用即报 E3022。
+    generic_structs: HashSet<String>,
     errors: Vec<CkError>,
 }
 
@@ -130,6 +138,10 @@ impl<'a> Ck<'a> {
             cur_pos: None,
             in_extern: false,
             fname: String::new(),
+            type_names: Vec::new(),
+            typarams: Vec::new(),
+            generic_funcs: HashSet::new(),
+            generic_structs: HashSet::new(),
             errors: Vec::new(),
         }
     }
@@ -188,6 +200,9 @@ impl<'a> Ck<'a> {
                         });
                         continue;
                     }
+                    if !s.typarams.is_empty() {
+                        self.generic_structs.insert(s.name.clone());
+                    }
                     let fields = s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
                     self.structs.insert(s.name.clone(), fields);
                 }
@@ -199,6 +214,9 @@ impl<'a> Ck<'a> {
                             pos: None,
                         });
                         continue;
+                    }
+                    if !f.typarams.is_empty() {
+                        self.generic_funcs.insert(f.name.clone());
                     }
                     self.funcs.insert(
                         f.name.clone(),
@@ -226,19 +244,24 @@ impl<'a> Ck<'a> {
         }
 
         // 第二遍：校验所有类型标注里的名字
-        let names: Vec<String> = self.structs.keys().cloned().collect();
+        self.type_names = self.structs.keys().cloned().collect();
+        let names: Vec<String> = self.type_names.clone();
         for item in &self.prog.items {
             match item {
                 Item::Struct(s) => {
+                    let mut local_names = names.clone();
+                    local_names.extend(s.typarams.iter().cloned());
                     for f in &s.fields {
-                        self.check_type(&f.ty, &names, &format!("结构体 {} 字段 {}", s.name, f.name));
+                        self.check_type(&f.ty, &local_names, &format!("结构体 {} 字段 {}", s.name, f.name));
                     }
                 }
                 Item::Func(f) => {
+                    let mut local_names = names.clone();
+                    local_names.extend(f.typarams.iter().cloned());
                     for p in &f.params {
-                        self.check_type(&p.ty, &names, &format!("函数 {} 参数 {}", f.name, p.name));
+                        self.check_type(&p.ty, &local_names, &format!("函数 {} 参数 {}", f.name, p.name));
                     }
-                    self.check_type(&f.ret, &names, &format!("函数 {} 返回类型", f.name));
+                    self.check_type(&f.ret, &local_names, &format!("函数 {} 返回类型", f.name));
                 }
                 Item::Extern(e) => {
                     self.in_extern = true;
@@ -297,7 +320,15 @@ impl<'a> Ck<'a> {
             return;
         }
         match t {
-            Type::Named(n) if !names.contains(n) => {
+            Type::Named(n) if self.generic_structs.contains(n) => {
+                // G1 骨架：泛型结构体原型不能直接当类型用，实例化在 G3。
+                self.errors.push(CkError {
+                    code: "E3022",
+                    msg: format!("{}: 泛型结构体 {} 尚未实例化（G1 只有骨架，实例化在 G3）", ctx, n),
+                    pos: None,
+                });
+            }
+            Type::Named(n) if !names.contains(n) && !self.typarams.contains(n) => {
                 self.errors.push(CkError {
                     code: "E3008",
                     msg: format!("{}: 未知类型 {}", ctx, n),
@@ -326,6 +357,7 @@ impl<'a> Ck<'a> {
         self.ret = f.ret.clone();
         self.loop_depth = 0;
         self.scopes = vec![HashMap::new()];
+        self.typarams = f.typarams.clone();
         for p in &f.params {
             if p.ty == Type::Void {
                 self.push_err(CkError {
@@ -339,6 +371,7 @@ impl<'a> Ck<'a> {
         if let Err(e) = self.check_block(&f.body) {
             self.push_err(e);
         }
+        self.typarams.clear();
         self.fname.clear();
     }
 
@@ -365,6 +398,12 @@ impl<'a> Ck<'a> {
                         format!("声明 {} 个变量但有 {} 个初始值", binds.len(), init.len()),
                     );
                 }
+                let local_names: Vec<String> = self
+                    .type_names
+                    .iter()
+                    .cloned()
+                    .chain(self.typarams.iter().cloned())
+                    .collect();
                 for (i, b) in binds.iter().enumerate() {
                     // int32/int64 是 extern 专用标注，本地变量先用它就必须报清楚
                     if let Some(w) = &b.ty {
@@ -380,6 +419,8 @@ impl<'a> Ck<'a> {
                             });
                             continue;
                         }
+                        // 标注里的结构体名 / 当前函数类型参数是否合法（泛型结构体原型在此拦下）
+                        self.check_type(w, &local_names, &format!("局部变量 {}", b.name));
                     }
                     let ty = if !init.is_empty() {
                         let t = self.check_exp(&init[i], b.ty.as_ref())?;
@@ -777,6 +818,15 @@ impl<'a> Ck<'a> {
                 }
             }
             Exp::StructLit(name, given) => {
+                // G1 骨架：泛型结构体的字面量同样不能直接用——不然 `Box { value = 1 }` 会绕到
+                // 字段比较里，报出「字段 value 类型 T，实际 int」这种把人往错路上带的文案；
+                // 在泛型函数体内（实参也是 T）更会静默放行并编出字段类型未定的描述符。
+                if self.generic_structs.contains(name) {
+                    return err(
+                        "E3022",
+                        format!("泛型结构体 {} 尚未实例化（G1 只有骨架，实例化在 G3）", name),
+                    );
+                }
                 let fields = match self.structs.get(name) {
                     Some(f) => f.clone(),
                     None => return err("E3008", format!("未知结构体 {}", name)),
@@ -797,6 +847,13 @@ impl<'a> Ck<'a> {
                 Ok(Type::Named(name.clone()))
             }
             Exp::Spawn(name, args) => {
+                // G1 骨架：泛型函数原型不能被 spawn，实例化在 G2。
+                if self.generic_funcs.contains(name) {
+                    return err(
+                        "E3022",
+                        format!("泛型函数 {} 尚未实例化（G1 只有骨架，实例化在 G2）", name),
+                    );
+                }
                 let sig = match self.funcs.get(name) {
                     Some(s) => s.clone(),
                     None => {
@@ -1012,6 +1069,13 @@ impl<'a> Ck<'a> {
 
     fn check_call(&mut self, callee: &Exp, args: &[Exp]) -> R<Type> {
         if let Exp::Name(n) = callee {
+            // G1 骨架：泛型函数原型不能被直接调用，实例化在 G2。
+            if self.generic_funcs.contains(n) {
+                return err(
+                    "E3022",
+                    format!("泛型函数 {} 尚未实例化（G1 只有骨架，实例化在 G2）", n),
+                );
+            }
             // 用户函数 / 外部声明优先于内建：用户定义可遮蔽内建，与解释档、C 后端口径一致。
             if let Some(sig) = self.funcs.get(n).cloned() {
                 self.check_args(n, &sig.0, args)?;
