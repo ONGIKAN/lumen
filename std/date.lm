@@ -1,0 +1,338 @@
+-- std/date.lm —— 日期 / 星期 / 格式化（纯整数运算，UTC 口径）
+--
+-- 口径（锁死，调用方务必阅读）：
+-- 1. 全部时间值以 Unix 纪元毫秒（epoch 毫秒，UTC）为入参 / 返回值；本模块不做本地时区、
+--    不做夏令时、不涉及时区偏移。`time_ms()` 返回的墙钟毫秒可直接作为入参。
+-- 2. 全程整数运算，不使用浮点，避免精度 / 舍入漂移；闰年规则：能被 4 整除且不被 100 整除，
+--    或能被 400 整除。
+-- 3. 支持负毫秒（1970 年之前）：`-1` → 1969-12-31 23:59:59.999（UTC）。
+-- 4. 星期口径：`0 = 周日 … 6 = 周六`；1970-01-01 为周四（`dt_weekday(0) == 4`）。
+-- 5. 解析失败时写入全局错误槽（`set_error`）并返回承诺零值 `-1`，进程不崩；调用方可用
+--    `has_error()` / `last_error()` 读取原因。
+-- 6. 本模块不做：时区换算、时区名、儒略日、相对日期（加减天数）、农历、多语言星期之外的
+--    日期文案。
+
+module date
+  -- 结构体字段顺序即 ABI，后续加字段只能追加在末尾。仅模块内部使用。
+  type Civil = struct y: int, mo: int, d: int, h: int, mi: int, s: int, ms: int end
+
+  -- 私有：b > 0 的向下取整除法（floor）。语言内建 `/` 与 `%` 为向零截断，
+  -- 对负数不等价于 floor；这里用余数符号把商回退一格。
+  function floor_div(a: int, b: int): int
+    local q = a / b;
+    local r = a % b;
+    if r < 0 then
+      q = q - 1
+    end;
+    return q
+  end
+
+  -- 私有：闰年判定（与导出的 dt_is_leap 同口径）。
+  function is_leap(y: int): bool
+    if y % 400 == 0 then
+      return true
+    end;
+    if y % 100 == 0 then
+      return false
+    end;
+    return y % 4 == 0
+  end
+
+  -- 私有：返回 y 年 m 月的天数；m 为 1..12。
+  function dim(y: int, m: int): int
+    if m == 2 then
+      if is_leap(y) then
+        return 29
+      end;
+      return 28
+    end;
+    if m == 4 or m == 6 or m == 9 or m == 11 then
+      return 30
+    end;
+    return 31
+  end
+
+  -- 公历日期 → 自 1970-01-01 以来的天数（允许负数）。Howard Hinnant 民用日历算法的
+  -- 整数版本，era 步长 400 年 / 146097 天；`days_from_civil(1970, 1, 1) == 0`。
+  function days_from_civil(y: int, m: int, d: int): int
+    local yy = y;
+    if m <= 2 then
+      yy = yy - 1
+    end;
+    local era = floor_div(yy, 400);
+    local yoe = yy - era * 400;
+    local mp = m;
+    if m > 2 then
+      mp = m - 3
+    else
+      mp = m + 9
+    end;
+    local doy = (153 * mp + 2) / 5 + d - 1;
+    local doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468
+  end
+
+  -- 私有：把 epoch 毫秒拆成公历年月日与时分秒毫秒。内部统一走这一条路径，保证各取值函数
+  -- 口径一致；年份先用 `days/366` 粗估，再按 1 月 1 日边界回退 / 前进校正，避免依赖
+  -- 求逆公式。
+  function decompose(ms: int): Civil
+    local sec = floor_div(ms, 1000);
+    local millis = ms - sec * 1000;
+    local days = floor_div(sec, 86400);
+    local tod = sec - days * 86400;
+    local h = tod / 3600;
+    local rem = tod % 3600;
+    local mi = rem / 60;
+    local s = rem % 60;
+    local year = 1970 + days / 366;
+    local jan1 = days_from_civil(year, 1, 1);
+    while days < jan1 do
+      year = year - 1;
+      jan1 = days_from_civil(year, 1, 1)
+    end;
+    local next = days_from_civil(year + 1, 1, 1);
+    while days >= next do
+      year = year + 1;
+      jan1 = days_from_civil(year, 1, 1);
+      next = days_from_civil(year + 1, 1, 1)
+    end;
+    local yd = days - jan1;
+    local m = 1;
+    local dimv = dim(year, m);
+    while yd >= dimv do
+      yd = yd - dimv;
+      m = m + 1;
+      dimv = dim(year, m)
+    end;
+    return Civil{y = year, mo = m, d = yd + 1, h = h, mi = mi, s = s, ms = millis}
+  end
+
+  -- 私有：整数补零到两位（0..59 / 1..12 等场景）；负数不进入本函数。
+  function pad2(v: int): string
+    if v < 10 then
+      return "0" .. to_string(v)
+    end;
+    return to_string(v)
+  end
+
+  -- 私有：毫秒补零到三位。
+  function pad3(v: int): string
+    if v < 10 then
+      return "00" .. to_string(v)
+    end;
+    if v < 100 then
+      return "0" .. to_string(v)
+    end;
+    return to_string(v)
+  end
+
+  -- 私有：年份补零到四位；年份 >= 10000 时原样返回。
+  function pad4(v: int): string
+    if v < 10 then
+      return "000" .. to_string(v)
+    end;
+    if v < 100 then
+      return "00" .. to_string(v)
+    end;
+    if v < 1000 then
+      return "0" .. to_string(v)
+    end;
+    return to_string(v)
+  end
+
+  -- 私有：pattern 从 i 起是否等于 token（按字节逐字比对，越界返回 false）。
+  function slice_eq(pattern: string, i: int, token: string): bool
+    local k = #token;
+    if i + k > #pattern then
+      return false
+    end;
+    local j = 0;
+    while j < k do
+      if char_at(pattern, i + j) != char_at(token, j) then
+        return false
+      end;
+      j = j + 1
+    end;
+    return true
+  end
+
+  -- 私有：从 s 的 lo 起取 width 位数字；含非数字或越界返回 -1。
+  function parse_fixed(s: string, lo: int, width: int): int
+    local v = 0;
+    local i = lo;
+    while i < lo + width do
+      if i >= #s then
+        return -1
+      end;
+      local c = char_at(s, i);
+      if c < 48 or c > 57 then
+        return -1
+      end;
+      v = v * 10 + (c - 48);
+      i = i + 1
+    end;
+    return v
+  end
+
+  -- 年份是否为闰年：能被 4 整除且不被 100 整除，或能被 400 整除。
+  export function dt_is_leap(y: int): bool
+    return is_leap(y)
+  end
+
+  -- 返回 y 年 m 月的天数；m 为 1..12。入参月份越界时仍按 28/30/31 表回退，不写错误槽。
+  export function dt_days_in_month(y: int, m: int): int
+    return dim(y, m)
+  end
+
+  -- 公历日期 → 自 1970-01-01 以来的天数（允许负数）；`dt_days_from_civil(1970, 1, 1) == 0`。
+  export function dt_days_from_civil(y: int, m: int, d: int): int
+    return days_from_civil(y, m, d)
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 年。
+  export function dt_year_of(ms: int): int
+    return decompose(ms).y
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 月（1..12）。
+  export function dt_month_of(ms: int): int
+    return decompose(ms).mo
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 日（1..31）。
+  export function dt_day_of(ms: int): int
+    return decompose(ms).d
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 时（0..23）。
+  export function dt_hour_of(ms: int): int
+    return decompose(ms).h
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 分（0..59）。
+  export function dt_minute_of(ms: int): int
+    return decompose(ms).mi
+  end
+
+  -- 取 epoch 毫秒对应的 UTC 秒（0..59）。
+  export function dt_second_of(ms: int): int
+    return decompose(ms).s
+  end
+
+  -- 取 epoch 毫秒对应的毫秒分量（0..999）。
+  export function dt_millis_of(ms: int): int
+    return decompose(ms).ms
+  end
+
+  -- 星期序号：0 = 周日 … 6 = 周六；1970-01-01 为周四（返回 4）。
+  export function dt_weekday(ms: int): int
+    local sec = floor_div(ms, 1000);
+    local days = floor_div(sec, 86400);
+    local w = (days + 4) % 7;
+    if w < 0 then
+      w = w + 7
+    end;
+    return w
+  end
+
+  -- 星期中文名："周日"…"周六"。
+  export function dt_weekday_name_cn(ms: int): string
+    local names: string[] = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+    return names[dt_weekday(ms)]
+  end
+
+  -- 星期英文名（三字母缩写）："Sun"…"Sat"。
+  export function dt_weekday_name_en(ms: int): string
+    local names: string[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return names[dt_weekday(ms)]
+  end
+
+  -- 按 ISO 定死格式输出："YYYY-MM-DD hh:mm:ss"（UTC，全部补零，不含毫秒）。
+  export function dt_format_iso(ms: int): string
+    return dt_format(ms, "YYYY-MM-DD hh:mm:ss")
+  end
+
+  -- 按 pattern 格式化 epoch 毫秒（UTC）。支持占位符：`YYYY` 年（四位补零）、`MM` 月、
+  -- `DD` 日、`hh` 时、`mm` 分、`ss` 秒、`SSS` 毫秒；其余字符按字面量原样输出。
+  export function dt_format(ms: int, pattern: string): string
+    local c = decompose(ms);
+    local out = "";
+    local n = #pattern;
+    local i = 0;
+    while i < n do
+      if slice_eq(pattern, i, "YYYY") then
+        out = out .. pad4(c.y);
+        i = i + 4
+      elseif slice_eq(pattern, i, "MM") then
+        out = out .. pad2(c.mo);
+        i = i + 2
+      elseif slice_eq(pattern, i, "DD") then
+        out = out .. pad2(c.d);
+        i = i + 2
+      elseif slice_eq(pattern, i, "hh") then
+        out = out .. pad2(c.h);
+        i = i + 2
+      elseif slice_eq(pattern, i, "mm") then
+        out = out .. pad2(c.mi);
+        i = i + 2
+      elseif slice_eq(pattern, i, "ss") then
+        out = out .. pad2(c.s);
+        i = i + 2
+      elseif slice_eq(pattern, i, "SSS") then
+        out = out .. pad3(c.ms);
+        i = i + 3
+      else
+        out = out .. chr(char_at(pattern, i));
+        i = i + 1
+      end
+    end;
+    return out
+  end
+
+  -- 解析 ISO 日期时间字符串为 epoch 毫秒（UTC）。接受两种形态：
+  --   "YYYY-MM-DD hh:mm:ss"（19 字节）与 "YYYY-MM-DD"（10 字节，时分秒取 0）。
+  -- 解析失败（长度不符、分隔符错、含非数字、月份 / 日 / 时 / 分 / 秒越界）时写错误槽并返回 -1。
+  export function dt_parse_iso(s: string): int
+    local n = #s;
+    local y = 0;
+    local m = 0;
+    local d = 0;
+    local h = 0;
+    local mi = 0;
+    local sec = 0;
+    local ok = true;
+    if n == 19 then
+      if char_at(s, 4) != 45 or char_at(s, 7) != 45 or char_at(s, 10) != 32 or char_at(s, 13) != 58 or char_at(s, 16) != 58 then
+        ok = false
+      end;
+      if ok then
+        y = parse_fixed(s, 0, 4);
+        m = parse_fixed(s, 5, 2);
+        d = parse_fixed(s, 8, 2);
+        h = parse_fixed(s, 11, 2);
+        mi = parse_fixed(s, 14, 2);
+        sec = parse_fixed(s, 17, 2)
+      end
+    elseif n == 10 then
+      if char_at(s, 4) != 45 or char_at(s, 7) != 45 then
+        ok = false
+      end;
+      if ok then
+        y = parse_fixed(s, 0, 4);
+        m = parse_fixed(s, 5, 2);
+        d = parse_fixed(s, 8, 2)
+      end
+    else
+      ok = false
+    end;
+    if ok and (y < 0 or m < 1 or m > 12 or d < 1 or d > dim(y, m) or h < 0 or h > 23 or mi < 0 or mi > 59 or sec < 0 or sec > 59) then
+      ok = false
+    end;
+    if not ok then
+      set_error("date: 非法日期时间格式（期望 YYYY-MM-DD hh:mm:ss 或 YYYY-MM-DD）");
+      return -1
+    end;
+    local days = days_from_civil(y, m, d);
+    return days * 86400000 + h * 3600000 + mi * 60000 + sec * 1000
+  end
+end

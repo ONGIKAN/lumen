@@ -69,7 +69,7 @@ fn invalid_cases_reject_with_expected_code() {
             .unwrap_or_else(|| panic!("{} 缺少 `-- expect: reject(EXXXX)` 头", f.display()))
             .to_string();
 
-        if expect.starts_with("E3") {
+        if expect.starts_with("E3") && expect != "E3024" {
             // 检查器层错误：先必须能解析，再跑类型检查，命中对应错误码即通过
             let prog = match lumen::parse_program(&src) {
                 Ok(p) => p,

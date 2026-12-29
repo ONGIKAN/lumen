@@ -1,0 +1,61 @@
+-- std/examples/date_demo.lm —— std/date.lm 日期 / 星期 / 格式化演示
+-- 说明：全部入参为固定 epoch 毫秒或固定字符串，不读取运行环境，
+-- 因此解释档 / 编译档输出逐字节一致。口径为 UTC，不做时区换算。
+import "../date.lm"
+
+function main(): int
+  print("## date demo");
+
+  -- 闰年与月末天数
+  print("leap 2000: " .. to_string(dt_is_leap(2000)));
+  print("leap 1900: " .. to_string(dt_is_leap(1900)));
+  print("leap 2024: " .. to_string(dt_is_leap(2024)));
+  print("leap 2023: " .. to_string(dt_is_leap(2023)));
+  print("dim 2000-02: " .. to_string(dt_days_in_month(2000, 2)));
+  print("dim 1900-02: " .. to_string(dt_days_in_month(1900, 2)));
+  print("dim 2024-12: " .. to_string(dt_days_in_month(2024, 12)));
+
+  -- 纪元锚点：1970-01-01 周四
+  print("epoch iso: " .. dt_format_iso(0));
+  print("epoch weekday: " .. to_string(dt_weekday(0)) .. " " .. dt_weekday_name_en(0) .. " " .. dt_weekday_name_cn(0));
+
+  -- 1970 之前：负毫秒 -1 → 1969-12-31 23:59:59.999（周三）
+  print("minus one iso: " .. dt_format_iso(-1));
+  print("minus one parts: " .. to_string(dt_year_of(-1)) .. "-" .. to_string(dt_month_of(-1)) .. "-" .. to_string(dt_day_of(-1)) .. " " .. to_string(dt_hour_of(-1)) .. ":" .. to_string(dt_minute_of(-1)) .. ":" .. to_string(dt_second_of(-1)) .. "." .. to_string(dt_millis_of(-1)));
+  print("minus one weekday: " .. to_string(dt_weekday(-1)) .. " " .. dt_weekday_name_en(-1) .. " " .. dt_weekday_name_cn(-1));
+
+  -- 解析往返：完整时间戳与仅日期
+  local ts = dt_parse_iso("2026-12-29 06:00:00");
+  print("parse full: " .. to_string(ts) .. " -> " .. dt_format_iso(ts));
+  print("parse full weekday: " .. dt_weekday_name_en(ts) .. " " .. dt_weekday_name_cn(ts));
+  local d0 = dt_parse_iso("1969-12-31");
+  print("parse date-only: " .. to_string(d0) .. " -> " .. dt_format_iso(d0));
+
+  -- 自定义格式：占位符 YYYY MM DD hh mm ss SSS
+  print("custom: " .. dt_format(ts, "YYYY/MM/DD hh:mm:ss.SSS"));
+
+  -- 日期天数：1970-01-01 = 0
+  print("days from civil 1970-01-01: " .. to_string(dt_days_from_civil(1970, 1, 1)));
+
+  -- 非法解析：返回 -1 并写错误槽
+  local bad1 = dt_parse_iso("2026-02-30");
+  print("bad Feb 30: " .. to_string(bad1));
+  if has_error() == 1 then
+    print("bad1 error: " .. last_error());
+    clear_error()
+  end;
+  local bad2 = dt_parse_iso("2026-13-01");
+  print("bad month 13: " .. to_string(bad2));
+  if has_error() == 1 then
+    print("bad2 error: " .. last_error());
+    clear_error()
+  end;
+  local bad3 = dt_parse_iso("not a date");
+  print("bad text: " .. to_string(bad3));
+  if has_error() == 1 then
+    print("bad3 error: " .. last_error());
+    clear_error()
+  end;
+
+  return 0
+end

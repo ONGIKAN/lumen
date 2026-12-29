@@ -1,7 +1,7 @@
-# Lumen v0.19.0
+# Lumen v0.20.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.19.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.20.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,103 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本让报错说实话：原生档不再把闭包叫「函数」；GUI 缺字回退的字体家族可以单独配，但默认还是中文能看的那条链；泛型声明进了第一步骨架（认得出，用不了就说清楚）。
+这个版本让泛型第一次真的能用：`function id<T>(x: T): T` 按调用点实参类型单态化，三档输出逐字节一致；顺手修掉 `lumen fmt` 会把泛型声明打碎的缺陷，并补上标准库 `std/date`（epoch 毫秒 ↔ 日历、星期、格式化）。
+
+## v0.20.0 新增了什么
+
+**泛型函数真的能用了；`fmt` 不再把泛型声明打碎；标准库补上日历。**
+
+- **泛型函数单态化（G2）**：`function id<T>(x: T): T` 不再报 `E3022`。编译器按调用点实参类型推断类型实参、克隆函数体、mangle 出实例名（`id__int` / `id__string`），解释档与两个原生后端吃同一份单态化后的程序。同一程序里同一泛型用不同类型调用会各得一个实例；支持多类型参数、`T[]` 形参、泛型调泛型、闭包内调泛型。下面是本机实跑，三档输出逐字节一致：
+
+```lm
+function id<T>(x: T): T
+  return x
+end
+
+function pick<T, U>(a: T, b: U): T
+  return a
+end
+
+function head<T>(xs: T[]): T
+  return xs[0]
+end
+
+function main(): int
+  print(id(7));
+  print(id("hello"));
+  print(pick(2.5, "ignored"));
+  print(head([10, 20, 30]));
+  print(head(["a", "b"]));
+  return 0
+end
+```
+
+```bash
+$ lumen run gen.lm
+7
+hello
+2.5
+10
+a
+$ lumen build gen.lm -o g1 && ./g1        # 默认原生后端
+7
+hello
+2.5
+10
+a
+$ lumen build gen.lm -o g2 --legacy && ./g2
+7
+hello
+2.5
+10
+a
+```
+
+  推不出类型实参的形状在**编译期**就拒绝，不产出半吊子代码：
+
+```bash
+$ lumen build make_return_only.lm
+make_return_only.lm: error[E3023]: 函数 make: 泛型函数 make 的类型参数 T 只出现在返回位置（或未确定的类型上），无法从实参推断
+
+$ lumen build explicit.lm
+explicit.lm:6:16: error[E3024]: 显式类型实参 `f<T>(...)` 暂不支持（G2 由实参类型推断实例化，去掉 `<...>`）
+
+$ lumen build add1_bad.lm                 # add1<T>(x) 体内 x + 1，传 string 实例化后检查
+add1_bad.lm: 2:3: error[E3003]: 函数 add1__string: 算术运算需要数值，实际 string 与 int
+```
+
+  泛型**结构体**仍是 `E3022`（G3 才做）；同名普通函数与泛型函数暂不支持共存（编译期报重复定义，不静默误绑）。
+
+- **`lumen fmt` 不再打碎泛型声明**：G1 之后 `function id<T>(x: T): T` 会被格式化成 `function id < T > (x: T): T`——`fmt` 是验收链里的硬闸门，闸门把合法源码改坏等于让人手工救文件。现在类型位置的 `<>` 紧贴名字、内侧不留空格，比较运算符仍两侧各一空格；`scripts/fmt-check.sh` 加了第 4 条负向自测：泛型样本格式化后必须仍能 `lumen build` 通过。
+
+- **`std/date`（16 个导出）**：`std/time` 只有 CPU 时钟与墙钟毫秒，"日期 / 星期 / 格式化"一直是文档里明写的空白。现在补上 UTC 口径、纯整数运算的一套：
+
+```lm
+import "std/date.lm"
+
+function main(): int
+  local ms = 1798524000000;          -- 2026-12-29 06:00:00 UTC
+  print(dt_format_iso(ms));
+  print(dt_weekday_name_cn(ms));
+  print(dt_format(ms, "YYYY/MM/DD hh:mm:ss.SSS"));
+  print(dt_format_iso(-1));          -- 1970 前也要对
+  return 0
+end
+```
+
+```bash
+$ lumen run date_demo.lm
+2026-12-29 06:00:00
+周二
+2026/12/29 06:00:00.000
+1969-12-31 23:59:59
+```
+
+  API：`dt_is_leap` / `dt_days_in_month` / `dt_days_from_civil` / `dt_year_of` 等 7 个取值 /
+  `dt_weekday`（0=周日）/ `dt_weekday_name_cn|en` / `dt_format_iso` / `dt_format`（`YYYY MM DD hh mm ss SSS`）/
+  `dt_parse_iso`（失败返回 -1 并写错误槽）。
+
+- **工程**：`.notdef` 形态断言改成相对口径（方框宽高比 + 填充率 + 与同轮真字宽的比例），换机器不再假红；护栏基线因宿主机换型（Intel 6986P-C → AMD EPYC 9Y24）先做同机交替 A/B 证明九内核零回归（±3% 内）后重录。
 
 ## v0.19.0 新增了什么
 

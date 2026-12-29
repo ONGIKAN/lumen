@@ -1,0 +1,11 @@
+-- expect: reject(E3024)
+-- covers: G2 显式类型实参 `id<int>(7)` 不支持，明确报错，不当成比较表达式
+
+function id<T>(x: T): T
+    return x
+end
+
+function main(): int
+    print(id<int>(7));
+    return 0
+end

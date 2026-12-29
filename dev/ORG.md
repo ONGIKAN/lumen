@@ -35,6 +35,7 @@
 
 | 2026-12-26 | v0.17.0 | **3** | 现场数包：P1（`fmt.rs`+`main.rs` 的 `do_fmt`+新增 `fmt_parse_error.rs`）、P2（`rt.rs`+`interp.rs`+`selfhost/rt.c`+新增 `builtin_type_msg.rs`）、P3（`lsp.rs`+`lsp_index.rs`+`tests/common/mod.rs`+两个新 LSP 测试）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：S4（`lm_stdesc`）今日复核**前提不成立当场关账**（语言没有 `extern` 结构体、重复声明已被 merge 拒绝、单一 AST 本就不存在两处手改）；M6b 尾巴要动 `rt.rs`，全被 P2 占着；S39（闭包字段调用不通）是**今天才由设计文档岗实测发现**的，当日来不及派；S9/S3c2 今天派的是**设计文档岗**（独立非 Rust 岗、不编译，人数不计入程序员）；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `rt.rs` 的活，故 3 名 |
 | 2026-12-27 | v0.18.0 | **3** | 现场数包：P1（`checker.rs`+`codegen.rs`+新增 `struct_field_closure.rs`，修 S39）、P2（新增 `std/cli.lm`+`std/examples/cli_demo.lm`+expected+`docs/std.md`+新增 `stdlib_cli.rs`）、P3（`lsp_index.rs`+`lsp_document_symbol.rs`，修 S40）三个包文件零交集，故开 3 名。为什么不是 4 名（前一天是 3，**不是沿用**）：M6b 尾巴与 S41 都要动 `rt.rs`，而 `rt.rs` 一开包就要连带 `selfhost/rt.c` 重生成 + 严格 gcc 口径复编 + `bootstrap.sh` 三次整链编译，在 4 核上与 P1 的全量 `cargo test` 抢机器，收益（后备字体家族吃 env、`.notdef` 形态断言）远小于风险，**主动不派并写明理由**；S9 G1 骨架要动 `checker.rs`，与 P1 抢；S3c2 整体封送依赖 S39 先落地；S10/S18b 无对应机器。硬拆第 4 个只能拆出抢 `checker.rs` 或 `rt.rs` 的活，故 3 名 |
+| 2026-12-29 | v0.20.0 | **3** | 现场数包：P1（`checker.rs`+`codegen.rs`+`interp.rs`+新增 `mono.rs`+`generics_mono.rs`，S9 G2 单态化）、P2（`fmt.rs`+新增 `fmt_generics.rs`+`fmt-check.sh`，修 fmt 打碎泛型）、P3（新增 `std/date.lm`+示例+`docs/std.md`+`stdlib_date.rs`）三个包文件零交集，故开 3 名。为什么不是 2 名（前一天是 2，**不是沿用**）：今天的三个包是三次独立发现——G2 是既定次日首选 #1，fmt 缺陷是总管当日实测复现（`function id<T>` → `id < T >`），std/date 是文档里明写的空白（日期/星期/格式化"不做"）；把 fmt 或 date 塞给 G2 的人，会让重包与自己抢 4 核编译。为什么不是 4 名：S3c2 与 G2 抢 `codegen.rs`/`interp.rs`，S41 遗留三处都在 `rt.rs`/`interp.rs`，`lsp.rs` 当日无成型积压项，硬拆第 4 个只能拆出抢文件的活。另开 SYS/UI（总管兼）与刻薄项目经理 1 名（独立基线复核：自写 10 组对抗探针，三包全过、无 P0/P1） |
 | 2026-12-28 | v0.19.0 | **2** | 现场数包：P1（`rt.rs`+`interp.rs`+`selfhost/rt.c`+`gui_xft_fallback.rs`+`closure_typename.rs`，S41 + M6b 尾巴按「同一文件两包 = 一人两提交」串行）、P2（`ast.rs`+`parser.rs`+`checker.rs`+`jit.rs`+`generics_skeleton.rs`+3 个语法夹具，S9 G1）两个包文件零交集，故开 2 名。为什么不是 3 名（前一天是 3，**不是沿用**）：`lsp.rs`/`fmt.rs`/`std/**` 今日没有成型的积压项；S3c2 要先切剩余形状、需设计增量；把 S41 里 `checker.rs` 那**一句**文案拆给第三人，会让同一处口径落在两双手里（最容易返工的分法）；4 核上两路冷构建 + 全量 `cargo test` 已是合理的并发上限。另开 SYS/UI（总管兼）与刻薄项目经理 1 名（独立基线复核） |
 
 ## 一轮（Wave）的固定流程
@@ -126,6 +127,14 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
   `.notdef` 方框（同一探针 19px：真字包围盒宽 205px → 125px）。规矩：任何"把两个配置并成一个"的改动，
   必须用同一探针量出两端最坏形状，坏的一侧不许因为"统一了"就算过关；宁可新增一个配置项（`LUMEN_GUI_FALLBACK`），
   也不要扩大既有配置项的语义。
+
+
+- **闸门类工具必须证明"不把好输入改坏"，不只是"能抓住坏输入"**（2026-12-29 增补）：`lumen fmt` 是
+  `dev/verify-all.sh` 里的硬闸门，G1 上线第二天就发现它把 `function id<T>(x: T): T` 改写成
+  `function id < T > (x: T): T`——闸门自己把合法源码改坏，比"少一个功能"严重得多。规矩：任何会**改写**
+  输入的闸门（formatter / 自动修复 / codemod），除了负向自测（坏输入必须判红），必须再加一条
+  **正向前提断言：格式化后的产物必须仍能通过编译检查**。`scripts/fmt-check.sh` 已加第 4 条：
+  泛型样本 `fmt` 后必须 `lumen build` 通过。判据一句话：**闸门要能证明自己没把语义改坏。**
 
 - **测试健壮性按"全量并发"口径验收，单跑绿不算绿**（2026-12-28 增补）：S42 的 GUI 用例单跑 6/6、
   两路并发各 6/6，但 `cargo test` 全量（66 个测试二进制）一起跑时 `gui_xft_missing_glyph_fallback`

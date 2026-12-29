@@ -2,7 +2,7 @@
 
 > 版本基线：编译器 v0.5.0。本批标准库全部用 Lumen 自身编写，位于仓库 `std/` 目录。
 > 语言没有泛型、没有异常；错误统一走可恢复错误槽 `set_error` / `last_error` / `has_error` / `clear_error`。
-> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）；第四批：`sort` / `test`（见 §2.9–2.10）；第五批：`cli`（见 §2.11）。
+> 第一批：`math` / `string` / `list`；第二批：`map` / `set` / `json`（见 §2.4–2.6）；第三批：`fs` / `time`（见 §2.7–2.8）；第四批：`sort` / `test`（见 §2.9–2.10）；第五批：`cli`（见 §2.11）；第六批：`date`（见 §2.12）。
 
 ## 1. 引入方式
 
@@ -367,6 +367,42 @@ function main(): int
 end
 ```
 
+### 2.12 `std/date.lm`（module `date`）
+
+> epoch 毫秒 ↔ 公历年月日 / 星期 / 格式化，纯整数运算（不使用浮点），**UTC 口径**：不做本地时区、
+> 夏令时与时区偏移。入参 / 返回值一律是 Unix 纪元毫秒（与 `time_ms()` / `std/time` 的 `wall_now()` 同口径）。
+>
+> - **闰年规则**：能被 4 整除且不被 100 整除，或能被 400 整除。
+> - **负毫秒**：支持 1970 年之前；`-1` → 1969-12-31 23:59:59.999（UTC，周三）。
+> - **星期口径**：`0 = 周日 … 6 = 周六`；1970-01-01 为周四（`dt_weekday(0) == 4`）。
+> - **解析失败**：写全局错误槽（`set_error`）并返回承诺零值 `-1`，进程不崩；原因见 `last_error()`。
+
+| 签名 | 行为 | 非法参数 / 限制 |
+|---|---|---|
+| `dt_is_leap(y: int): bool` | 闰年判定 | 对负年份同样按整除规则判定 |
+| `dt_days_in_month(y: int, m: int): int` | 返回 y 年 m 月天数 | `m` 越界时按 28/30/31 表回退，不写错误槽 |
+| `dt_days_from_civil(y: int, m: int, d: int): int` | 公历日期 → 自 1970-01-01 以来的天数（允许负数） | `dt_days_from_civil(1970, 1, 1) == 0`；不校验日期合法性 |
+| `dt_year_of(ms: int): int` | 取 UTC 年 | — |
+| `dt_month_of(ms: int): int` | 取 UTC 月（1..12） | — |
+| `dt_day_of(ms: int): int` | 取 UTC 日（1..31） | — |
+| `dt_hour_of(ms: int): int` | 取 UTC 时（0..23） | — |
+| `dt_minute_of(ms: int): int` | 取 UTC 分（0..59） | — |
+| `dt_second_of(ms: int): int` | 取 UTC 秒（0..59） | — |
+| `dt_millis_of(ms: int): int` | 取毫秒分量（0..999） | — |
+| `dt_weekday(ms: int): int` | 星期序号：0 周日 … 6 周六 | 1970-01-01 周四 → 4 |
+| `dt_weekday_name_cn(ms: int): string` | 星期中文名："周日"…"周六" | — |
+| `dt_weekday_name_en(ms: int): string` | 星期英文名（三字母）："Sun"…"Sat" | — |
+| `dt_format_iso(ms: int): string` | 定死格式 `"YYYY-MM-DD hh:mm:ss"`（UTC，全部补零，不含毫秒） | — |
+| `dt_format(ms: int, pattern: string): string` | 按 `pattern` 格式化；占位符 `YYYY` 年（四位补零）、`MM` 月、`DD` 日、`hh` 时、`mm` 分、`ss` 秒、`SSS` 毫秒；其余字符按字面量输出 | 未列入的占位符不做转义；`YYYY` 之外的年份写法不支持 |
+| `dt_parse_iso(s: string): int` | 解析 `"YYYY-MM-DD hh:mm:ss"`（19 字节）或 `"YYYY-MM-DD"`（10 字节，时分秒取 0）为 epoch 毫秒 | 长度不符 / 分隔符错 / 含非数字 / 月日时分秒越界：`set_error("date: 非法日期时间格式（期望 YYYY-MM-DD hh:mm:ss 或 YYYY-MM-DD）")`，返回 `-1` |
+
+**口径与边界（务必阅读）**：
+
+- **纯整数运算**：年 / 月 / 日 / 时 / 分 / 秒 / 毫秒全部由整数除法与取模得到，不经过浮点，无舍入漂移；负数除法按向下取整处理。
+- **时区不在范围**：本模块只表达 UTC 墙上时间；本地时区偏移、时区名、夏令时换算由调用方自行处理，本模块不提供。
+- **日期合法性**：取值函数（`dt_year_of` 等）不校验输入日期是否存在；解析侧 `dt_parse_iso` 会校验月份 1..12、日 1..当月天数、时 0..23、分秒 0..59。
+- **不支持**：农历、相对日期（加减天 / 周 / 月）、儒略日、12 小时制 / AM-PM、除中 / 英三字母外的星期文案。
+
 ## 3. 错误约定
 
 1. 标准库没有异常，也没有 `Result` 类型；可恢复错误统一写入全局字符串错误槽：
@@ -397,7 +433,7 @@ end
 - **`exists` 不再依赖 shell**：改为 `stat(2)` 判定，路径可含单引号等 shell 元字符，不区分文件 / 目录。
 - **`time` 区分 CPU 时钟与墙钟**：`now_sec` / `ms_since` / `elapsed_str` 走 libc `clock()` 的 CPU tick，受调度与 CPU 占用影响，用于性能计时；`wall_now` / `wall_ms_since` / `wall_elapsed_str` 走墙钟 `time_ms()`（Unix 纪元毫秒），用于墙上时间戳。纯解释档（`run_capture`）已接入时钟源，extern `clock` 与内建 `time_ms` 在解释档、JIT、C 原生后端均可调用。
 - **多段编译 extern 包装去重（本轮已修）**：此前分模块编译时 extern 包装函数在每个编译单元都生成一份定义，多模块 + extern 会报 `multiple definition of lm_ext_<name>`，`std/time.lm` 因此在默认 `lumen build` 路径下链接失败。现改为「第一个模块出唯一一份包装定义，其余模块只出原型声明」（`codegen::generate_fast_module_owning` 的 `own_wrappers`，与结构体描述表的去重口径一致）；`std/examples/time_demo.lm` 已能在默认多段编译路径下构建并运行。
-- **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地日期 / 星期 / 时区格式化。墙钟时间已由内建 `time_ms()` 与 `std/time` 的 `wall_*` 接口提供；日期 / 星期 / 时区格式化不在本轮范围。
+- **第三批明确不做**（运行时无对应能力，不硬造）：目录遍历、文件删除 / 重命名、创建目录、`sleep`、本地时区换算。墙钟时间已由内建 `time_ms()` 与 `std/time` 的 `wall_*` 接口提供；UTC 日期 / 星期 / 格式化已由 `std/date`（§2.12）补上，本地时区 / 夏令时换算仍不在范围。
 
 ## 4.5 第四批：框架层（v0.11.0）
 
@@ -437,7 +473,8 @@ end
   - `fs_demo.lm`（第三批）：写 / 读回、追加、exists 真假、缺失文件读取兜底、join 斜杠处理、lines 空文本 / 末尾换行 / 中间空行边界。
   - `time_demo.lm`（第三批）：计时单调性、毫秒非负、`elapsed_str` 定死格式；耗时数值随调度波动，故不提供黄金输出，只断言单调性与格式。
   - `cli_demo.lm`（第五批）：自构造参数数组，演示长旗等号 / 空格取值、短旗簇、空值、`--` 终止与缺失旗错误槽。
-- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_json_parse.rs`（S35 JSON 解析侧：六类合法文档与全部非法边界、`json_error` 偏移与原因、类型判定、原始片段保留、转义 / `\uXXXX` / 代理对解码、四类取值兜底、容器长度与键顺序、路径越界 / 类型错配 / 叶子下钻、重复键后者覆盖、200 / 250 层嵌套；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_cli.rs`（`std/cli`：空数组 / 纯位置 / 长短混合 / `--key=value` / `--key value` / `-abc` / `--` 终止 / `--key=` 空值 / 重复键覆盖 / 未知裸 `-x` 及 `-o=x`、裸 `-` 边界；解释档与 C 后端逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
+  - `date_demo.lm`（第六批）：闰年 / 月末天数、纪元锚点、1970 前负毫秒、解析往返、星期中英文名、自定义格式占位符与非法日期解析兜底。
+- 测试：`lumen/tests/stdlib.rs`（收集 `std/examples/*.lm` 中所有带黄金输出的示例；无黄金输出且不在 `NATIVE_ONLY` 豁免表里的示例会直接判失败，防止漏写 expected 逃过对拍）、`lumen/tests/stdlib2.rs`（第二批三个示例）、`lumen/tests/stdlib3.rs`（第三批 `fs_demo` 双档三向对拍 + 边界断言；`time_demo` 解释档与原生后端单调性与格式断言）、`lumen/tests/stdlib4.rs`（第四批 `sort` / `test`：随机 1000 元素与插入排序参照实现比对、空 / 单元素 / 已排序 / 逆序四类边界、二分查找命中与未命中、断言家族计数与差异打印，解释档与 C 后端输出逐字节一致）、`lumen/tests/stdlib_string_utf8.rs`（S32 码点 API：中文 / 4 字节 emoji 的码点计数与切片边界、截断不切半字符、`utf8_valid` 对截断 / 超长 / 代理区 / 超范围 / 裸续字节判 false、`split_lines` 三种形状、`replace_all` 空 from 与未命中；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_json_parse.rs`（S35 JSON 解析侧：六类合法文档与全部非法边界、`json_error` 偏移与原因、类型判定、原始片段保留、转义 / `\uXXXX` / 代理对解码、四类取值兜底、容器长度与键顺序、路径越界 / 类型错配 / 叶子下钻、重复键后者覆盖、200 / 250 层嵌套；解释档、fast 后端、`--legacy` 三档逐字节一致）、`lumen/tests/stdlib_cli.rs`（`std/cli`：空数组 / 纯位置 / 长短混合 / `--key=value` / `--key value` / `-abc` / `--` 终止 / `--key=` 空值 / 重复键覆盖 / 未知裸 `-x` 及 `-o=x`、裸 `-` 边界；解释档与 C 后端逐字节一致）、`lumen/tests/stdlib_date.rs`（`std/date`：闰年 2000 / 1900 / 2024、月末 2 月 / 12 月、跨年秒跨、1970 前 `-1`、2026-12-29 06:00:00 往返、纪元锚点周几、星期中英文名、自定义格式占位符、闰年日合法 / 平年 2 月 29 非法、三类非法日期解析兜底；解释档与 C 后端逐字节一致）。对每个可黄金比对的示例分别跑解释档与 C 后端，三向比对（解释档 == 编译档 == 黄金输出，逐字节一致）；边界用例在两档下单独断言关键行。
 - 运行：
 
 ```bash

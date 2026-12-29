@@ -68,20 +68,17 @@ fn generic_struct_and_param_typaram_ok() {
     );
 }
 
-// ③ 调用泛型函数：E3022，退出码非 0，stderr 含「尚未实例化」。
+// ③ 调用泛型函数：G2 起按实参类型单态化，编译/运行通过（旧 E3022 只保留给泛型结构体）。
 #[test]
-fn call_generic_fn_rejected() {
+fn call_generic_fn_instantiates_ok() {
     let dir = scratch("call-fn");
-    let src = "function id<T>(x: T): T\n  return x\nend\n\nfunction main(): int\n  local y = id(1);\n  return 0\nend\n";
-    let out = run(&dir, src, "build");
+    let src = "function id<T>(x: T): T\n  return x\nend\n\nfunction main(): int\n  local y = id(1);\n  print(y);\n  return 0\nend\n";
+    let out = run(&dir, src, "run");
     assert!(
-        !out.status.success(),
-        "调用泛型函数必须非零退出，实际 stdout:\n{}",
-        String::from_utf8_lossy(&out.stdout)
+        out.status.success(),
+        "调用泛型函数单态化后不应报错，实际 stderr:\n{}",
+        stderr(&out)
     );
-    let err = stderr(&out);
-    assert!(err.contains("E3022"), "stderr 缺少 E3022:\n{err}");
-    assert!(err.contains("尚未实例化"), "stderr 缺少「尚未实例化」:\n{err}");
 }
 
 // ④ 把泛型结构体用作变量类型：E3022，退出码非 0。
@@ -143,11 +140,11 @@ fn generic_struct_literal_rejected() {
     );
 }
 
-// ⑧ 泛型函数体内构造自家泛型结构体（实参也是 T）：以前会静默放行并编出字段类型未定的描述符。
+// ⑧ 泛型函数体内构造自家泛型结构体：实例化后按具体类型补查，泛型结构体字面量仍报 E3022。
 #[test]
 fn generic_struct_literal_inside_generic_fn_rejected() {
     let dir = scratch("struct-lit-inner");
-    let src = "type Box<T> = struct value: T end\n\nfunction wrap<T>(a: T): T\n  local b = Box { value = a };\n  return a\nend\n\nfunction main(): int\n  return 0\nend\n";
+    let src = "type Box<T> = struct value: T end\n\nfunction wrap<T>(a: T): T\n  local b = Box { value = a };\n  return a\nend\n\nfunction main(): int\n  local _ = wrap(1);\n  return 0\nend\n";
     let out = run(&dir, src, "build");
     assert!(
         !out.status.success(),

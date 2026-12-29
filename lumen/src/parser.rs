@@ -498,7 +498,14 @@ impl Parser {
         Ok(Type::Fn(ps, Box::new(ret)))
     }
 
-    // ---------- 语句 ----------
+    fn is_type_kw(k: Kw) -> bool {
+        matches!(
+            k,
+            Kw::Int | Kw::Float | Kw::Bool | Kw::StringT | Kw::Void | Kw::Map | Kw::Chan | Kw::Future | Kw::Shared | Kw::Fn
+        )
+    }
+
+// ---------- 语句 ----------
 
     fn block(&mut self, stops: &[Stop]) -> PResult<Block> {
         let mut stats = Vec::new();
@@ -839,6 +846,11 @@ impl Parser {
 
     fn postfix(&mut self) -> PResult<Exp> {
         let mut e = self.primary()?;
+        // G2 不支持显式类型实参调用 `f<T>(...)`：识别 `Name < 类型列表 > (` 形状，
+        // 明确报 E3024，不把它静默当成 `f < T` 比较表达式继续解析。
+        if matches!(e, Exp::Name(_)) {
+            self.reject_explicit_targs()?;
+        }
         loop {
             if self.eat_sym(Sym::LParen) {
                 let args = self.args()?;
@@ -865,6 +877,65 @@ impl Parser {
             }
         }
         Ok(e)
+    }
+
+    /// 识别 `Name < 类型列表 > (` 形状的显式类型实参调用；不是就还原位置，
+    /// 交回比较表达式解析。
+    fn reject_explicit_targs(&mut self) -> PResult<()> {
+        if !self.is_sym(Sym::Lt) {
+            return Ok(());
+        }
+        let save = self.i;
+        self.bump(); // `<`
+        let mut depth: i32 = 1;
+        let mut saw_ty = false;
+        loop {
+            match self.peek_clone() {
+                Tok::Sym(Sym::Gt) => {
+                    depth -= 1;
+                    self.bump();
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Sym(Sym::Lt) => {
+                    depth += 1;
+                    self.bump();
+                }
+                Tok::Sym(Sym::LParen) | Tok::Sym(Sym::LBracket) => {
+                    depth += 1;
+                    self.bump();
+                }
+                Tok::Sym(Sym::RParen) | Tok::Sym(Sym::RBracket) => {
+                    depth -= 1;
+                    self.bump();
+                }
+                Tok::Name(_) => {
+                    saw_ty = true;
+                    self.bump();
+                }
+                Tok::Kw(k) if Self::is_type_kw(k) => {
+                    saw_ty = true;
+                    self.bump();
+                }
+                Tok::Sym(Sym::Star) | Tok::Sym(Sym::Comma) | Tok::Sym(Sym::Arrow) => {
+                    self.bump();
+                }
+                Tok::Eof => break,
+                _ => break,
+            }
+            if depth <= 0 {
+                break;
+            }
+        }
+        if depth == 0 && saw_ty && self.is_sym(Sym::LParen) {
+            return self.err(
+                "E3024",
+                "显式类型实参 `f<T>(...)` 暂不支持（G2 由实参类型推断实例化，去掉 `<...>`）",
+            );
+        }
+        self.i = save;
+        Ok(())
     }
 
     fn primary(&mut self) -> PResult<Exp> {

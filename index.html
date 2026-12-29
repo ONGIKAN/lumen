@@ -629,12 +629,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.19.0</span>
+      <span class="nav-ver">v0.20.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0190">v0.19.0</a>
+      <a href="#v0200">v0.20.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -656,7 +656,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.19.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.20.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1250,6 +1250,96 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.20.0 新增 ===== -->
+<section class="sec release" id="v0200">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.20.0</span>
+      <h2>泛型函数真的能用了；工具不再把源码改坏</h2>
+      <p>上一轮把泛型"认得出、拒绝得干净"的骨架立起来，这一轮把它接通：按调用点实参类型单态化，同一份程序三档输出逐字节一致。顺手修掉一个更难堪的缺陷——<code>lumen fmt</code> 会把刚支持的泛型声明格式化成 <code>function id &lt; T &gt; (…)</code>，等于闸门自己把合法源码改坏。标准库补上日期时间。</p>
+    </div>
+
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>泛型函数：按实参类型单态化</h3>
+        <p>推断 → 克隆函数体 → mangle 实例名（<code>id__int</code> / <code>id__string</code>）→ 实例层补查类型。解释档和两个原生后端吃同一份单态化后的程序，所以三档不可能"各有各的答案"。同一程序里同一泛型用不同类型调用，各得一个实例。</p>
+        <ul>
+          <li>支持多类型参数 <code>pick&lt;T, U&gt;</code>、<code>T[]</code> 形参、泛型调泛型、闭包内调泛型。</li>
+          <li>推不出实参类型（类型参数只出现在返回位置）报 <code>E3023</code>；显式类型实参 <code>id&lt;int&gt;(7)</code> 报 <code>E3024</code>，不静默变成比较表达式。</li>
+          <li>实例化后的类型错误照常在编译期报：<code>add1("s")</code> 的 <code>x + 1</code> 会报 <code>E3003</code>。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">generics.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">function</span> <span class="f">id</span>&lt;T&gt;(x: <span class="t">T</span>): <span class="t">T</span>
+  <span class="k">return</span> x
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">head</span>&lt;T&gt;(xs: <span class="t">T[]</span>): <span class="t">T</span>
+  <span class="k">return</span> xs[<span class="n">0</span>]
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="f">print</span>(<span class="f">id</span>(<span class="n">7</span>));
+  <span class="f">print</span>(<span class="f">id</span>(<span class="s">"hello"</span>));
+  <span class="f">print</span>(<span class="f">head</span>([<span class="n">10</span>, <span class="n">20</span>, <span class="n">30</span>]));
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">三档实跑（v0.20.0）</span></div>
+      <pre><span class="c">$</span> lumen run gen.lm
+7
+hello
+10
+<span class="c">$</span> lumen build gen.lm -o g1 &amp;&amp; ./g1
+7
+hello
+10
+<span class="c">$</span> lumen build gen.lm -o g2 --legacy &amp;&amp; ./g2
+7
+hello
+10
+<span class="c">$</span> lumen build make_return_only.lm
+<span class="r">make_return_only.lm: error[E3023]: 函数 make: 泛型函数 make 的类型参数 T 只出现在返回位置（或未确定的类型上），无法从实参推断</span>
+<span class="c">$</span> lumen build explicit.lm
+<span class="r">explicit.lm:6:16: error[E3024]: 显式类型实参 `f&lt;T&gt;(...)` 暂不支持（G2 由实参类型推断实例化，去掉 `&lt;...&gt;`）</span>
+<span class="c">$</span> lumen build add1_bad.lm
+<span class="r">add1_bad.lm: 2:3: error[E3003]: 函数 add1__string: 算术运算需要数值，实际 string 与 int</span></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:34px">
+      <h4><code>fmt</code> 不再打碎泛型声明</h4>
+      <p class="hint">G1 上线第二天就发现：<code>lumen fmt</code> 把类型位置的 <code>&lt;</code> / <code>&gt;</code> 当比较运算符，于是 <code>function id&lt;T&gt;(x: T): T</code> 被改写成 <code>function id &lt; T &gt; (x: T): T</code>。现在类型位置的尖括号紧贴名字、内侧不留空格，比较运算符一侧不变。验收链里的 <code>fmt-check</code> 也加了第 4 条负向自测：泛型样本格式化后必须仍能 <code>lumen build</code> 通过——<b>闸门必须能证明自己没把源码改坏</b>。</p>
+      <pre><code>$ lumen fmt gen.lm
+gen.lm: 已是规范格式
+$ head -1 gen.lm
+function id&lt;T&gt;(x: T): T
+$ lumen fmt cmp.lm          # 比较运算符不受影响
+$ grep 'if a' cmp.lm
+if a &lt; b then</code></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:18px">
+      <h4><code>std/date</code>：epoch 毫秒 ↔ 日历</h4>
+      <p class="hint">16 个导出，UTC 口径、纯整数运算（不用浮点，避免舍入漂移），1970 前的负毫秒也对。<code>dt_weekday</code> 口径：0=周日 … 6=周六。</p>
+      <pre><code>import "std/date.lm"
+local ms = dt_parse_iso("2026-12-29 06:00:00");
+print(dt_format_iso(ms));                        → 2026-12-29 06:00:00
+print(dt_weekday_name_cn(ms));                   → 周二
+print(dt_format(ms, "YYYY/MM/DD hh:mm:ss.SSS")); → 2026/12/29 06:00:00.000
+print(dt_format_iso(-1));                        → 1969-12-31 23:59:59</code></pre>
+    </div>
+
+    <div class="relbox" style="margin-top:18px">
+      <h4>工程：断言抗漂移、护栏先证零回归</h4>
+      <p class="hint"><code>.notdef</code> 豆腐块的断言不再钉死绝对像素（换机器必假红），改成「方框宽高比 + 填充率 + 高度与字号同量级 + 宽度与同轮真字宽度同量级」。性能护栏报红时先看宿主指纹：这次宿主机从 Intel 6986P-C 换成 AMD EPYC 9Y24，同机交替 A/B 九内核全部落在 ±3% 内（<code>arr −1.0%</code>、<code>struct −0.7%</code>）才重录基线。</p>
     </div>
   </div>
 </section>
@@ -2008,7 +2098,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.19.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.20.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>

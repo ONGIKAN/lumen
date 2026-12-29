@@ -26,13 +26,14 @@
 #   - `lumen fmt --check <file>` 退出码：0 已规范；1 需要格式化；2 读不到/IO 错误。
 #     后两类都记为不通过，清单里分开标注。
 #
-# 负向自检（Wave-14 新增一步；Wave-15 再加两条）：除上方正向判定外，在临时目录里
-# 造三类样本，用同一个二进制跑 `lumen fmt --check`，分别断言：
+# 负向自检（Wave-14 新增一步；Wave-15 再加两条；Wave-17 再加泛型 build 回归）：除上方正向判定外，在临时目录里造样本，用同一个二进制跑，分别断言：
 #   1. 语法/词法坏掉的文件（未闭合字符串，对应 grammar-tests/invalid 的 E1001 夹具）
 #      必须非零退出（判红）——若坏文件被判绿，说明闸门对语法坏掉的样本失明（P1 缺陷）。
 #   2. 语法合法但格式不规范的文件（缩进多加一级、行内多余空格）必须非零退出（判红）
 #      ——证明闸门真的在比较格式，而不是"只要能解析就放过"。
 #   3. 0 字节空文件必须零退出（判绿）——空文件不是坏文件，不许误报。
+#   4. 泛型声明样本先 `fmt` 再 `build`：格式化后必须仍能通过检查 / 编译，
+#      证明闸门不会再把泛型 `<…>` 打碎成语法/类型错误。
 # 任一自检失败必须让整个 fmt-check 失败（exit 1），不许只打警告。自检只在临时目录
 # 里造样本，不接触仓库作用域内文件；临时目录用 mktemp -d 创建、EXIT 陷阱清理，不留垃圾。
 #
@@ -148,6 +149,30 @@ else
   SELFTEST_FAIL=1
 fi
 
+# 样本 4：泛型声明样本（grammar-tests/valid/v33_generic_skeleton.lm）。
+# 先就地 `lumen fmt` 再 `lumen build`：格式化后必须仍能通过检查 / 编译，
+# 证明闸门不会再把泛型 `<…>` 打碎成语法/类型错误（Wave-17 P2 回归）。
+GEN_SRC="$ROOT/grammar-tests/valid/v33_generic_skeleton.lm"
+GEN_FILE="$SELFTEST_TMP/generic.lm"
+gf_rc=2
+if [ ! -f "$GEN_SRC" ]; then
+  echo "fmt-check: 负向自测失败：找不到泛型样本 $GEN_SRC" >&2
+  SELFTEST_FAIL=1
+else
+  cp "$GEN_SRC" "$GEN_FILE"
+  "$LUMEN" fmt "$GEN_FILE" >/dev/null 2>&1
+  gf_out="$(cd "$SELFTEST_TMP" && "$LUMEN" build generic.lm -o generic-bin 2>&1)"
+  gf_rc=$?
+  if [ "$gf_rc" -eq 0 ]; then
+    echo "负向自测通过：泛型样本格式化后 build 仍通过（退出码 $gf_rc）"
+  else
+    echo "fmt-check: 负向自测失败：泛型样本格式化后 build 未通过（退出码 $gf_rc），闸门可能打碎了泛型语义" >&2
+    echo "  build 本次输出：" >&2
+    echo "$gf_out" >&2
+    SELFTEST_FAIL=1
+  fi
+fi
+
 rm -rf "$SELFTEST_TMP"
 
 if [ ${#dirty_files[@]} -ne 0 ] || [ ${#err_files[@]} -ne 0 ]; then
@@ -161,5 +186,5 @@ if [ "$SELFTEST_FAIL" -ne 0 ]; then
 fi
 
 echo "fmt-check: 全部通过（$total 个文件均已规范）"
-echo "负向自测通过：坏文件判红（退出码 $st_rc）、不规范文件判红（退出码 $mf_rc）、空文件判绿（退出码 $em_rc）"
+echo "负向自测通过：坏文件判红（退出码 $st_rc）、不规范文件判红（退出码 $mf_rc）、空文件判绿（退出码 $em_rc）、泛型样本 build 通过（退出码 $gf_rc）"
 exit 0

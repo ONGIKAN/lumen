@@ -216,6 +216,31 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
+                // G2 单态化：按调用点实参类型克隆泛型函数；实例化出的函数体按具体类型补查。
+                let mono = match lumen::mono::monomorphize(&prog) {
+                    Ok((p, _)) => p,
+                    Err(errs) => {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!("{}: {} 个泛型实例化错误，编译中止", path, errs.len());
+                        return ExitCode::from(1);
+                    }
+                };
+                if std::env::var("LUMEN_NO_CHECK").is_err() {
+                    let errs = lumen::checker::check(&mono);
+                    if !errs.is_empty() {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!(
+                            "{}: {} 个类型错误（泛型实例化后），编译中止",
+                            path,
+                            errs.len()
+                        );
+                        return ExitCode::from(1);
+                    }
+                }
                 let defout = manifest
                     .as_ref()
                     .and_then(|m| m.out.clone())
@@ -227,7 +252,7 @@ fn main() -> ExitCode {
                 {
                     argv2.push("--safe".into());
                 }
-                return build(&path, &prog, &argv2, defout.as_deref());
+                return build(&path, &mono, &argv2, defout.as_deref());
             }
 
             match cmd {
@@ -248,7 +273,28 @@ fn main() -> ExitCode {
                         ExitCode::from(1)
                     }
                 }
-                _ => std::panic::catch_unwind(|| lumen::run_program(&prog, prog_args))
+                _ => {
+                let mono = match lumen::mono::monomorphize(&prog) {
+                    Ok((p, n)) => (p, n),
+                    Err(errs) => {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!("{}: {} 个泛型实例化错误", path, errs.len());
+                        return ExitCode::from(1);
+                    }
+                };
+                if mono.1 > 0 {
+                    let errs = lumen::checker::check(&mono.0);
+                    if !errs.is_empty() {
+                        for e in &errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!("{}: {} 个类型错误（泛型实例化后）", path, errs.len());
+                        return ExitCode::from(1);
+                    }
+                }
+                std::panic::catch_unwind(|| lumen::run_program(&mono.0, prog_args))
                     .map(|r| match r {
                         Ok(code) => ExitCode::from((code & 0xff) as u8),
                         Err(e) => {
@@ -259,7 +305,8 @@ fn main() -> ExitCode {
                     .unwrap_or_else(|_| {
                         eprintln!("lumen runtime error: 内部错误（执行引擎 panic）");
                         ExitCode::from(70)
-                    }),
+                    })
+                }
             }
         }
         other => {

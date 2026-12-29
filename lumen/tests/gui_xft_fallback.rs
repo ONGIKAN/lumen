@@ -6,8 +6,9 @@
 //! 覆盖判据：
 //! 1. `LUMEN_GUI_FONT="NoSuchFontZZZ"` 画中文：主家族匹配不上，后备链仍出像素、退出码 0；
 //! 2. `.notdef` 形态：画所有字体都不覆盖的码点 U+10FFFD（私用区末端，`fc-list
-//!    :charset=10FFFD` 为空），截图统计前景像素与包围盒，断言实测观测到的 tofu 方框
-//!    形态（实测值见下方注释，本机三次重复像素数/包围盒逐次一致）；
+//!    :charset=10FFFD` 为空），断言的是**相对形态**而不是绝对像素（S43）：画出来了、
+//!    宽高比像方框、填充率像带叉方框、高度与字号同量级、宽度与同一轮真字「中」的宽度
+//!    同量级。绝对像素只打印作诊断——换机器/字体版本不许假红；
 //! 3. 主字体换成拉丁字体（`DejaVu Sans`，不含 CJK）时，**默认后备仍是 CJK 匹配链**，
 //!    中文出真字（包围盒宽 ≥ 180px），不是豆腐块；
 //! 4. 显式 `LUMEN_GUI_FALLBACK="DejaVu Sans"` 时后备真的换成 DejaVu：中文退化成 .notdef
@@ -353,22 +354,72 @@ fn notdef_glyph_shape_observed() {
     let mut xvfb: Option<Child> = Some(xvfb_child);
 
     // U+10FFFD：私用区末端，本机 `fc-list :charset=10FFFD` 为空，任何字体都不覆盖。
-    // 实测（本机，默认未设 LUMEN_GUI_FONT，19px，深色底 0x0B1220 / 前景 0xE2E8F0，
-    // 连续三次重复）：fg=229，bbox=[22,37,43,62]，形态为带叉的 .notdef 方框（tofu），
-    // 不是零像素；下面按实测形态落在窄区间内断言，像素数留余量兜住抗锯齿抖动。
+    //
+    // 断言口径（S43，Wave-17 改）：不再钉死绝对像素区间。旧断言把 bbox 钉在
+    // `22..=24 / 37..=40 / 43..=45 / 62..=64`，换机器或换字体版本必然假红——tofu 的
+    // 绝对位置由字体 ascent/descent 与行高决定，不是我们承诺的语义。现在只承诺
+    // **相对形态**，并与同一轮、同一字号下真实中文字形的宽度作比较：
+    //   1) 画出来了（包围盒非空、前景像素数 > 0）；
+    //   2) 是个"方框"而不是细线/粘连：宽高比与填充率落在方框区间；
+    //   3) 高度与字号同量级（0.9×size ～ 1.8×size），排除整块填充或漏画；
+    //   4) 宽度与真字宽同量级（真字宽的 0.7～1.5 倍）——tofu 是占位方框，宽度应接近一个 em。
+    // 绝对像素仍打印出来供诊断，但不再当断言依据。
+    let size = 19i64;
     let notdef = "\u{10FFFD}";
     let png = tmp.join("notdef.png");
     let out = run_case(&tmp, &disp, None, None, notdef, &png, "notdef-app");
     assert_eq!(out.code, Some(0), ".notdef 用例进程非正常退出：{:?}", out.code);
     let (fg, bbox) = count(&py, &png, (10, 20, 200, 100));
-    println!(".notdef U+10FFFD：fg={} bbox={:?}", fg, bbox);
+    println!(".notdef U+10FFFD：fg={} bbox={:?}（绝对像素仅作诊断）", fg, bbox);
     assert_eq!(bbox.len(), 4, "区域内前景像素包围盒为空：实测 fg={}，.notdef 没画出形态", fg);
-    assert!(fg >= 200 && fg <= 260, "fg={} 偏离实测 229 的 tofu 方框区间 [200,260]", fg);
+    assert!(fg > 0, "包围盒非空但前景像素数为 0");
     let (minx, miny, maxx, maxy) = (bbox[0], bbox[1], bbox[2], bbox[3]);
-    assert!((20..=24).contains(&minx), "minx={} 偏离实测 22", minx);
-    assert!((35..=40).contains(&miny), "miny={} 偏离实测 37", miny);
-    assert!((41..=45).contains(&maxx), "maxx={} 偏离实测 43", maxx);
-    assert!((60..=64).contains(&maxy), "maxy={} 偏离实测 62", maxy);
+    let w = maxx - minx + 1;
+    let h = maxy - miny + 1;
+    assert!(w > 0 && h > 0, "包围盒退化：w={} h={}", w, h);
+
+    // 2) 方框形态：宽高比接近 1（实测 22×26 ≈ 0.85），填充率 12%～65%（实测 229/572 ≈ 0.40）。
+    let ratio = w as f64 / h as f64;
+    assert!(
+        (0.55..=1.45).contains(&ratio),
+        ".notdef 宽高比 {:.2}（{}×{}）不像方框，可能画成了细线或粘连",
+        ratio,
+        w,
+        h
+    );
+    let fill = fg as f64 / (w * h) as f64;
+    assert!(
+        (0.12..=0.65).contains(&fill),
+        ".notdef 填充率 {:.2}（fg={} 面积={}）不像带叉方框（实测约 0.40）",
+        fill,
+        fg,
+        w * h
+    );
+
+    // 3) 高度与字号同量级。
+    assert!(
+        (size as f64 * 0.9..=size as f64 * 1.8).contains(&(h as f64)),
+        ".notdef 高度 {}px 与字号 {}px 不成比例",
+        h,
+        size
+    );
+
+    // 4) 宽度与同轮同字号的真实中文字宽同量级（相对口径，抗字体/机器漂移）。
+    let cjk_png = tmp.join("cjk-ref.png");
+    let cjk_out = run_case(&tmp, &disp, None, None, "中", &cjk_png, "cjk-ref-app");
+    assert_eq!(cjk_out.code, Some(0), "中文字宽参照用例进程非正常退出：{:?}", cjk_out.code);
+    let (cjk_fg, cjk_bbox) = count(&py, &cjk_png, (10, 20, 200, 100));
+    assert_eq!(cjk_bbox.len(), 4, "中文字宽参照没出像素（fg={}）", cjk_fg);
+    let cjk_w = cjk_bbox[2] - cjk_bbox[0] + 1;
+    println!("参照真字「中」：fg={} 宽={}px；.notdef 宽={}px 高={}px", cjk_fg, cjk_w, w, h);
+    let rel = w as f64 / cjk_w as f64;
+    assert!(
+        (0.7..=1.5).contains(&rel),
+        ".notdef 宽 {}px 与真字宽 {}px 比例 {:.2} 超出 [0.7,1.5]：tofu 不是 em 方框？",
+        w,
+        cjk_w,
+        rel
+    );
 
     if let Some(c) = xvfb.as_mut() {
         let _ = c.kill();

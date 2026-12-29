@@ -1,0 +1,24 @@
+## date demo
+leap 2000: true
+leap 1900: false
+leap 2024: true
+leap 2023: false
+dim 2000-02: 29
+dim 1900-02: 28
+dim 2024-12: 31
+epoch iso: 1970-01-01 00:00:00
+epoch weekday: 4 Thu 周四
+minus one iso: 1969-12-31 23:59:59
+minus one parts: 1969-12-31 23:59:59.999
+minus one weekday: 3 Wed 周三
+parse full: 1798524000000 -> 2026-12-29 06:00:00
+parse full weekday: Tue 周二
+parse date-only: -86400000 -> 1969-12-31 00:00:00
+custom: 2026/12/29 06:00:00.000
+days from civil 1970-01-01: 0
+bad Feb 30: -1
+bad1 error: date: 非法日期时间格式（期望 YYYY-MM-DD hh:mm:ss 或 YYYY-MM-DD）
+bad month 13: -1
+bad2 error: date: 非法日期时间格式（期望 YYYY-MM-DD hh:mm:ss 或 YYYY-MM-DD）
+bad text: -1
+bad3 error: date: 非法日期时间格式（期望 YYYY-MM-DD hh:mm:ss 或 YYYY-MM-DD）

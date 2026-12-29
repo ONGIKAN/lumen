@@ -63,6 +63,19 @@ fn boundary_as_int(t: &Type) -> Type {
     }
 }
 
+/// 类型树里是否出现具名类型 `n`（用于判断类型参数是否出现在形参位置）。
+fn type_has_name(t: &Type, n: &str) -> bool {
+    match t {
+        Type::Named(x) => x == n,
+        Type::Array(x) | Type::Ptr(x) | Type::Chan(x) | Type::Future(x) | Type::Shared(x) => {
+            type_has_name(x, n)
+        }
+        Type::Map(k, v) => type_has_name(k, n) || type_has_name(v, n),
+        Type::Fn(ps, r) => ps.iter().any(|p| type_has_name(p, n)) || type_has_name(r, n),
+        _ => false,
+    }
+}
+
 fn err<T>(code: &'static str, msg: impl Into<String>) -> R<T> {
     Err(CkError {
         code,
@@ -358,6 +371,26 @@ impl<'a> Ck<'a> {
         self.loop_depth = 0;
         self.scopes = vec![HashMap::new()];
         self.typarams = f.typarams.clone();
+        // G2：泛型原型的函数体不在原型层检查——单态化后按具体类型在实例上检查
+        // （类型变量 T 此时还是占位具名类型，按原型直接查会把算术/比较全部误报）。
+        if !f.typarams.is_empty() {
+            for tp in &f.typarams {
+                let in_params = f.params.iter().any(|p| type_has_name(&p.ty, tp));
+                if !in_params {
+                    self.push_err(CkError {
+                        code: "E3023",
+                        msg: format!(
+                            "泛型函数 {} 的类型参数 {} 只出现在返回位置（或未确定的类型上），无法从实参推断",
+                            f.name, tp
+                        ),
+                        pos: None,
+                    });
+                }
+            }
+            self.typarams.clear();
+            self.fname.clear();
+            return;
+        }
         for p in &f.params {
             if p.ty == Type::Void {
                 self.push_err(CkError {
@@ -1069,12 +1102,14 @@ impl<'a> Ck<'a> {
 
     fn check_call(&mut self, callee: &Exp, args: &[Exp]) -> R<Type> {
         if let Exp::Name(n) = callee {
-            // G1 骨架：泛型函数原型不能被直接调用，实例化在 G2。
+            // G2：泛型原型在 mono 阶段按实参类型单态化；这里只宽松检查实参表达式
+            // 本身，不做形参可赋值判定（形参类型里还有类型变量占位）。
             if self.generic_funcs.contains(n) {
-                return err(
-                    "E3022",
-                    format!("泛型函数 {} 尚未实例化（G1 只有骨架，实例化在 G2）", n),
-                );
+                for a in args {
+                    self.check_exp(a, None)?;
+                }
+                let sig = self.funcs.get(n).cloned();
+                return Ok(sig.map(|s| s.1).unwrap_or(Type::Void));
             }
             // 用户函数 / 外部声明优先于内建：用户定义可遮蔽内建，与解释档、C 后端口径一致。
             if let Some(sig) = self.funcs.get(n).cloned() {

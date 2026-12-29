@@ -1,0 +1,10 @@
+-- expect: reject(E3023)
+-- covers: G2 类型参数只出现在返回位置，实参推断不出来（checker 声明层拦截）
+
+function make<T>(): T
+    return 1
+end
+
+function main(): int
+    return 0
+end

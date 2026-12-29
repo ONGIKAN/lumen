@@ -56,8 +56,11 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 | Wave 15 | v0.18.0 | 结构体字段里的闭包调用三档不一致修掉（S39：`checker.rs` 先判字段类型走闭包签名检查、`codegen.rs` 走 `lm_call_fn`、认不出的成员调用不再静默 `Vvoid()`；四档逐字节一致，新回归网 8 形状）；LSP 字段 `range` 越界一行修掉（S40，括号深度感知扫描 + 4 新用例）；新增 `std/cli`（`parse`/`has_flag`/`flag_value`/`positionals`，示例 + `docs/std.md` §2.11 + 12 形状双档对拍）；`fmt-check.sh` 负向自测扩到三条（不规范判红、空文件判绿，正向 64 文件）；官网 v0.18.0 版块（四档真实输出 + `std/cli` 真实签名）与 README（UI） | 已合并并推送 |
 
 | Wave 16 | v0.19.0 | 原生档不再把闭包报成「函数」（`T_FN`→「闭包」，四档 stderr 逐字节一致）+ 内建文案间距口径统一（静态 `E3003` 与运行时同句）；后备字体家族拆出独立变量 `LUMEN_GUI_FALLBACK`（驳回"跟随 `LUMEN_GUI_FONT`"方案：实测把中文画成 tofu）+ `.notdef` 实测形态断言；泛型声明 G1 骨架（`<T,U>` 解析 + 类型参数登记 + `E3022` 拒绝，含结构体字面量守卫）；GUI 截图竞态修掉（显示号按进程分配+换号重试、Xvfb 等 socket、8s 硬超时）；官网 v0.19.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
+| Wave 17 | v0.20.0 | 泛型函数单态化（S9 G2：新增 `mono.rs`，按实参类型推断 σ、克隆函数体、mangle 实例名，三档逐字节一致；多类型参数 / `T[]` 形参 / 泛型调泛型 / 闭包内调泛型可用；`E3023` 推断失败与超限、`E3024` 显式类型实参，泛型结构体仍 `E3022`）；`lumen fmt` 不再把泛型声明改写成 `id < T > (…)`（`fmt-check.sh` 加第 4 条负向自测：格式化后仍能 build）；新增 `std/date` 16 个导出（UTC、纯整数 `floor_div`、负毫秒正确、双档一致）；`.notdef` 断言改相对口径（S43）；护栏换宿主后同机 A/B 九内核 ±3% 内再重录；官网 v0.20.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
 
-**Wave-16 收盘（下一轮先读这段）**：**2 名**程序员（`rt.rs`+`interp.rs` 系 / `parser.rs`+`ast.rs`+`checker.rs` 系，文件零交集）
+**Wave-17 收盘（下一轮先读这段）**：**3 名**程序员（`checker/codegen/interp`+`mono.rs` 系 / `fmt.rs` 系 / `std/date` 系，文件零交集）；刻薄项目经理独立复核三包全过（无 P0/P1），最严重一条是**同名普通函数与泛型函数暂不支持共存**（编译期判重复定义，不静默误绑）。
+
+**Wave-16 收盘（历史）**：**2 名**程序员（`rt.rs`+`interp.rs` 系 / `parser.rs`+`ast.rs`+`checker.rs` 系，文件零交集）
 + SYS/UI（总管兼）+ 刻薄项目经理 1 名。**为什么只开 2 名**：今日能独立验收的包只有两个，`lsp.rs`/`fmt.rs`/`std/**` 没有成型的积压项，
 S3c2 要先切形状，把 S41 里的 `checker.rs` 一句文案拆给第三人只会让同一处口径落在两双手里；4 核上两路构建 + 全量测试已是合理上限。
 验收：`cargo test` **264 passed / 0 failed / 3 ignored**（基线 249 + 15）、bootstrap 固定点 **195190 字节 C1==C2**、

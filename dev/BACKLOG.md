@@ -28,7 +28,34 @@
 | S42 | **已合并**。显示号按进程分配+换号重试、Xvfb 等 socket 且起不来硬报错、截图 8s 硬超时、存活 3s→12s | 全量 `cargo test` 66 个二进制全绿；两路并发各 6/6；无残留 `import` |
 | S9 G1 | **已合并**（骨架）。`<T,U>` 可解析、类型参数可登记；调用泛型函数/泛型结构体当类型/字面量一律 `E3022`；`<>`/未闭合 `E2001` | `tests/generics_skeleton.rs`（8 用例，含负向自测：拿掉守卫必挂）；夹具 v33 + 2 个 invalid |
 
-## 排队（Wave 16 收盘重排，2026-12-28 → 下一轮开工先看这里）
+## 已结案（Wave 17 收盘，2026-12-29，v0.20.0）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| S9 G2 | **已合并**。泛型函数按调用点实参类型单态化：新增 `lumen/src/mono.rs`（推断 σ → 克隆函数体 → mangle `{proto}__{类型签名}` → 实例层补查），三档逐字节一致；多类型参数、`T[]` 形参、泛型调泛型、闭包内调泛型均可用；`E3023` 推断失败/冲突/超限（深度与个数 64）、`E3024` 显式类型实参，泛型结构体仍 `E3022` | `lumen/tests/generics_mono.rs`（13 形状，含 4 个负向）；`docs/design/generics.md` G2 落地记录；复核独立探针 10 组三档一致 |
+| fmt 泛型 | **已合并**（本轮新发现的缺陷）。`lumen fmt` 原把类型位置的 `<`/`>` 当比较运算符，`function id<T>(x: T): T` 被改成 `function id < T > (x: T): T`——闸门改坏合法源码。现按上下文区分，`<>` 内侧不留空格、紧贴名字，比较运算符不变；`fmt-check.sh` 加第 4 条负向自测「泛型样本格式化后必须仍能 build」 | `lumen/tests/fmt_generics.rs`（9 用例）；`scripts/fmt-check.sh` 4 条自测；66 文件全绿 |
+| S43 | **已合并**。`.notdef` 断言改相对口径：方框宽高比 + 填充率 + 高度与字号同量级 + 宽度与同轮真字宽度同量级；绝对像素只打印作诊断 | `lumen/tests/gui_xft_fallback.rs` 实测：`fg=229`、`bbox=[22,37,43,62]`、真字「中」宽 22px、比例 1.00 |
+| 新：`std/date` | **已合并**。16 个导出（闰年/月天数/civil↔days/7 个取值/星期/中英名/ISO 格式化/自定义格式/解析），UTC、纯整数、自写 `floor_div` 处理负毫秒 | `lumen/tests/stdlib_date.rs`（33 条期望行）；`std/examples/expected/date_demo.out` 双档一致 |
+
+## 排队（Wave 17 收盘重排，2026-12-29 → 下一轮开工先看这里）
+
+| # | 工作包 | 阻塞/风险 | 状态 |
+|---|---|---|---|
+| G3 | **泛型结构体实例化**（S9 第三步）：`type Box<T> = struct value: T end` 按实例生成 `lm_stdesc` 并登记 `owned_structs`，`Box<int>{…}` 字面量与标注可用 | `mono.rs` 的 σ 替换机制已在 G2 跑通，G3 主要是描述符生成 + 字面量守卫放开；与"实例名泄漏"同域 | 排队（**次日首选 #1**） |
+| E3024-msg | **实例名不许泄漏进用户报错**：`add1("s")` 现在报 `函数 add1__string: 算术运算需要数值`，应回显 `add1<string>` 或 `add1<T>` | 只动报错文案来源（mono/checker），小口径 | 排队（**次日首选 #2**，可与 G3 同人） |
+| S3c2 | **闭包跨边界封送**：设计文档 `docs/design/closure-marshalling.md` 已有 10 形状实测，S39 是第一刀；剩余形状（进容器/进 map/跨函数返回后捕获）清单还没切 | 改动面大，先切清单再派 | 排队（**次日首选 #3**） |
+| S41 遗留 | 三处口径没动：`rt.rs` 被调闭包仍说「不是函数的值」；`fetch_add` 原生/解释两侧文案形状不一致；解释档 `Value::Func` 词表仍留「函数」 | 只动 `rt.rs` + `interp.rs` | 排队（低） |
+| S18b | 跨平台发行清单仍只有静态口径 | 无 macOS/Windows 机器 | 排队（低） |
+| S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器 | 排队（低） |
+
+### Wave-17 次日首选（下一轮开工直接照这个排）
+
+1. **G3 泛型结构体**——G2 的单态化管线已经把 σ 替换、实例命名、实例层补查都做完了，G3 只剩"结构体描述符按实例生成"；
+   不做 G3，泛型就永远只能用在函数上，`Box<T>` 还是个只能声明不能用的东西。
+2. **实例名泄漏修复**——用户看到 `add1__string` 是 mangle 的内部细节，报错应该说人话；小口径，随 G3 同人带。
+3. **S3c2 剩余形状清单**——先切清单（哪些形状解释档能跑而原生档不能），再派代码。
+
+## 排队（Wave 16 收盘重排，2026-12-28；历史，已被上方 Wave-17 重排取代）
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|
@@ -175,6 +202,8 @@
 > Wave-9 落地：M5（跨模块未初始化结构体局部变量，三档 + 解释档零值）、M6（GUI 文本 Xft 中文，含回退）、S6（单 TU 接入 manifest 同口径 + 顺带修 `--emit-c` 头文件路径）、S21c（LSP 接 `[deps]` 根）、**自举内建表 65/65 对齐 + 未知名字响亮报错 + bootstrap 框架冒烟闸门**（v0.11.0 漏项，本轮补）。S17 / S21b / S3c2（收窄）/ S15 / S3c（主体）/ S21（收窄版）/ S12 / S14 / S16 / S18（主体）/ S19 / S20 / S11 / S7 / S3b（阶段二）/ S13（口径主体）/ S1 / S2 / S5 / S8 均已完成，别再重提。
 
 ## 已完成
+
+- Wave 17（v0.20.0）：**泛型函数第一次能跑，工具不再改坏源码** —— 泛型函数单态化（S9 G2：新增 `lumen/src/mono.rs`，按实参类型推断 σ、克隆函数体、mangle 实例名，三档逐字节一致；多类型参数 / `T[]` 形参 / 泛型调泛型可用；`E3023` 推断失败与超限、`E3024` 显式类型实参，泛型结构体仍 `E3022`）；`lumen fmt` 不再把 `function id<T>(x: T): T` 改写成 `id < T > (…)`（`fmt-check.sh` 加第 4 条负向自测：泛型样本格式化后必须仍能 build）；新增 `std/date` 16 个导出（UTC、纯整数、负毫秒正确、双档一致）；`.notdef` 断言改相对口径（S43）；护栏因换宿主（Intel 6986P-C → AMD EPYC 9Y24）先做同机 A/B（九内核 ±3% 内）证明零回归再重录。验收：`cargo test` **287 passed / 0 failed / 3 ignored**、bootstrap 固定点 195,190 字节 C1==C2、verify 21/21 双档、fastcmp 56 一致 / 7 跳过 / 0 问题、fmt-check 66 文件 + 4 条自测、九内核护栏全绿。
 
 - Wave 15（v0.18.0）：**同一份程序，四条路给出同一个结果** —— 结构体字段里的闭包调用三档不一致修掉（S39）：`checker.rs` 在方法派发前先判字段类型、字段是 `fn(..) -> ..` 时复用既有闭包签名检查（抽 `check_fn_sig`），`codegen.rs` 对闭包字段取字段值后统一走 `lm_call_fn`（fast 与 `--legacy` 共用），**认不出的成员调用不再静默 `Vvoid()` 而是运行期明确报错**；`run` / `build` / `--legacy` / `--interpret` 四档逐字节一致，新回归网 `struct_field_closure.rs` 8 形状；LSP 字段 `range` 越界一行修掉（S40，`lsp_index.rs` 括号深度感知扫描，多行字段与末字段不越界，新增 4 用例、既有 4 用例原样保留）；新增 `std/cli` 命令行解析（`parse/has_flag/flag_value/positionals`，示例 + `docs/std.md` §2.11 + `stdlib_cli.rs` 12 形状双档对拍）；`scripts/fmt-check.sh` 负向自测扩到三条（不规范文件判红、0 字节空文件判绿，正向 62→64 文件一字未改）；官网 v0.18.0 版块（四档真实输出 + `std/cli` 真实签名）与 README（UI）。验收：`cargo test` **249 passed / 0 failed / 3 ignored**（基线 243，+6）、bootstrap 固定点 195,190 字节 C1==C2、verify 21/21 双档、fastcmp 55 一致 / 7 跳过 / 0 问题、fmt-check 64 文件全绿 + 3 条自测、九内核护栏全绿（max +12.5% `arr`）。
 - Wave 14（v0.17.0）：**别把坏东西当好东西放行** —— `lumen fmt` 对语法/词法坏文件不再说"已是规范格式"：新增 `format_src_strict()`，错误串与 `build`/`run` 同一套（`文件:行:列: error[EXXXX]`）、stderr、exit 1、一字节不写回（S36）；内建「类型不符/取值非法」文案三档逐字节统一并带实际类型（`lm_typename()` 与 `val_kind()` 14 个类型名逐字一致，7 个内建对齐，顺带修掉解释档 `parse_int/parse_float` 无类型检查静默返回 0 的 bug，S37）；LSP 补 `documentSymbol` + `foldingRange` 并广告 capabilities（单文件视图、UTF-16 列、复用 `LineMap`，S38）；`scripts/fmt-check.sh` 加负向自测（坏文件必须判红，SYS）；设计文档 `docs/design/generics.md`（单态化路线，G1–G4）与 `docs/design/closure-marshalling.md`（10 形状实测，抓出 S39）；护栏因换宿主（8457C→6986P-C）报红，同机 A/B（v0.16.0 vs v0.17.0 九内核 −10.6%~+2.7%）证明零回归后重录基线；官网 v0.17.0 版块与 README（UI）。验收：`cargo test` 243 passed / 0 failed、bootstrap 固定点 195,190 字节 C1==C2、verify 21/21、fastcmp 55 一致 / 0 问题、框架 34 项、fmt-check 0/62、九内核全绿、`verify-all.sh` 386.904 s 全绿。

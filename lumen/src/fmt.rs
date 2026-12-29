@@ -6,10 +6,12 @@
 //!   - 连续空行最多留 1 行；文件末尾恰好一个换行
 //!   - 行内空格规范化（保守集合）：
 //!       * 二元/赋值运算符两侧各一个空格：`+ - * / % == != < <= > >= .. =`，以及 `and` / `or`
+//!       * 泛型声明 / 类型实参表的 `<…>` 紧贴名字、内侧不留空格：`id<T, U>`、`Box<int>`；
+//!         仅在明确的声明 / 类型位置认定 `<` 为开括号，表达式位置的 `<` / `>` 仍按比较运算符
 //!       * 逗号后一个空格、逗号前无空格；分号后同行另一条语句时一个空格，行尾无空格
 //!       * 函数调用 `f(` 之间不留空格；`if` / `while` / `for` / `parfor` 后一个空格
 //!       * `[` `]` 内侧不留空格（数组字面量与下标）
-//!       * 成员访问 `.`、`->` 两侧不留空格；类型标注 `:` 前无空格、后一个空格
+//!       * 成员访问 `.` 两侧不留空格；类型标注 `:` 前无空格、后一个空格；函数类型 `->` 两侧各一个空格
 //!       * 前缀一元 `-`、`#` 后不留空格；`not` 后保留一个空格（避免贴成标识符）
 //!       * 行尾注释 `--` 前至少两个空格，注释内容原样保留
 //!
@@ -276,6 +278,30 @@ fn is_binop(t: &Token) -> bool {
     }
 }
 
+/// 判断 `spans[k]` 这个 `<` 是否为泛型 / 类型实参表的开括号。
+/// 只在不会出现在表达式位置的上下文认定：
+///   - 声明位置：`function 名<...>` / `type 名<...>`（前面允许有 `export`）；
+///   - 类型位置：`:` / `->` 之后类型名的 `<...>`。
+/// 表达式位置（`=`、`(`、`,` 之后的比较式）一律不认；宁可不贴，也不许把比较式贴坏。
+fn generic_open(spans: &[(usize, usize, &Token)], k: usize) -> bool {
+    if sym(spans[k].2) != Some(Sym::Lt) {
+        return false;
+    }
+    let Some(prev) = k.checked_sub(1).map(|i| spans[i].2) else {
+        return false;
+    };
+    if !matches!(prev.tok, Tok::Name(_)) {
+        return false;
+    }
+    let Some(prev2) = k.checked_sub(2).map(|i| spans[i].2) else {
+        return false;
+    };
+    if matches!(kw(prev2), Some(Kw::Function | Kw::Type)) {
+        return true;
+    }
+    matches!(sym(prev2), Some(Sym::Colon | Sym::Arrow))
+}
+
 /// 能否作为一个表达式的结尾（用于区分一元 `-` 与二元 `-`）
 fn ends_expr(t: &Token) -> bool {
     match &t.tok {
@@ -297,10 +323,13 @@ fn after_close_sep(next: &Token) -> &'static str {
 
 /// 相邻两个 token 之间的分隔符；`None` 表示规则未覆盖，保留原始空白。
 /// `prev_unary` 仅在前一个 token 是 `-` 时有效：该 `-` 是否为一元负号。
+/// `prev_gen` / `next_gen`：两端 token 是否属于泛型 / 类型实参表的开括号 `<` 或配对闭括号 `>`。
 fn gap_between(
     prev: Option<&Token>,
     next: &Token,
     prev_unary: bool,
+    prev_gen: bool,
+    next_gen: bool,
 ) -> Option<&'static str> {
     let ns = sym(next);
     let ps = prev.and_then(sym);
@@ -311,16 +340,41 @@ fn gap_between(
         return Some("");
     }
 
+    // 泛型 / 类型实参表：`<` 紧贴函数名 / 类型名，`<>` 内侧不留空格；
+    // 表内逗号仍走"逗号后一个空格"的既有规则。
+    if next_gen && ns == Some(Sym::Lt) {
+        return Some("");
+    }
+    if prev_gen && ps == Some(Sym::Lt) {
+        return Some("");
+    }
+    if next_gen && ns == Some(Sym::Gt) {
+        return Some("");
+    }
+    if prev_gen && ps == Some(Sym::Gt) {
+        return match ns {
+            // `>` 后紧跟调用括号 / 下标 / 列表分隔符：不留空格
+            Some(Sym::LParen | Sym::LBracket | Sym::Comma | Sym::RParen | Sym::RBracket | Sym::RBrace | Sym::Semi) => {
+                Some("")
+            }
+            // `>` 后接 `=` / 比较运算符：交回下方二元运算符规则，两侧各一个空格
+            _ => None,
+        };
+    }
+
     // 下一个 token 前的间隙
     match ns {
         Some(Sym::Comma) | Some(Sym::Semi) => return Some(""),
         Some(Sym::RParen | Sym::RBracket | Sym::RBrace) => return Some(""),
-        Some(Sym::Dot | Sym::Arrow) => return Some(""),
+        Some(Sym::Dot) => return Some(""),
+        // 函数类型的 `->`：两侧各一个空格（与文档口径 `fn(int) -> int` 一致）
+        Some(Sym::Arrow) => return Some(" "),
         Some(Sym::Colon) => return Some(""),
         Some(Sym::LParen) => {
-            // 调用 `f(` 不留空格；其余（如 `if (`）保守留一个空格
+            // 调用 `f(`、函数类型 `fn(` 不留空格；其余（如 `if (`）保守留一个空格
             return match prev {
                 Some(p) if matches!(p.tok, Tok::Name(_)) => Some(""),
+                Some(p) if matches!(p.tok, Tok::Kw(Kw::Fn)) => Some(""),
                 _ => Some(" "),
             };
         }
@@ -344,7 +398,9 @@ fn gap_between(
         Some(Sym::Comma) => return Some(" "),
         Some(Sym::Semi) => return Some(" "),
         Some(Sym::LParen | Sym::LBracket | Sym::LBrace) => return Some(""),
-        Some(Sym::Dot | Sym::Arrow) => return Some(""),
+        Some(Sym::Dot) => return Some(""),
+        // 函数类型的 `->`：两侧各一个空格
+        Some(Sym::Arrow) => return Some(" "),
         Some(Sym::Colon) => return Some(" "),
         Some(Sym::RParen | Sym::RBracket | Sym::RBrace) => return Some(after_close_sep(next)),
         _ => {}
@@ -422,12 +478,31 @@ fn normalize_line(raw: &str, toks: &[&Token], scan: &LineScan) -> Option<String>
         }
     }
 
+    // 3.5) 预判泛型 / 类型实参表的 `<` 与配对 `>`（行内按深度配对）；
+    // 只有明确的声明 / 类型位置才算开括号，其余 `<` / `>` 仍按比较运算符处理。
+    let mut gen_open: Vec<bool> = vec![false; spans.len()];
+    let mut gen_close: Vec<bool> = vec![false; spans.len()];
+    let mut depth: i32 = 0;
+    for (k, (_, _, t)) in spans.iter().enumerate() {
+        if sym(t) == Some(Sym::Lt) {
+            if generic_open(&spans, k) {
+                gen_open[k] = true;
+                depth += 1;
+            }
+        } else if sym(t) == Some(Sym::Gt) && depth > 0 {
+            gen_close[k] = true;
+            depth -= 1;
+        }
+    }
+
     // 4) 按 token 序列重建代码，相邻 token 之间插入规则分隔符
     let mut out = String::new();
     for (k, (st, en, t)) in spans.iter().enumerate() {
         if k > 0 {
             let prev = spans[k - 1].2;
-            match gap_between(Some(prev), t, unary[k - 1]) {
+            let prev_gen = gen_open[k - 1] || gen_close[k - 1];
+            let next_gen = gen_open[k] || gen_close[k];
+            match gap_between(Some(prev), t, unary[k - 1], prev_gen, next_gen) {
                 Some(sep) => out.push_str(sep),
                 // 规则未覆盖：保留原始间隙（原间隙本就只有空白）
                 None => {

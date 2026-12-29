@@ -14,6 +14,7 @@ pub mod loader;
 pub mod lsp;
 pub mod lsp_index;
 pub mod manifest;
+pub mod mono;
 pub mod names;
 pub mod parser;
 pub mod rt;
