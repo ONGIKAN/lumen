@@ -57,8 +57,20 @@ git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOK
 
 | Wave 16 | v0.19.0 | 原生档不再把闭包报成「函数」（`T_FN`→「闭包」，四档 stderr 逐字节一致）+ 内建文案间距口径统一（静态 `E3003` 与运行时同句）；后备字体家族拆出独立变量 `LUMEN_GUI_FALLBACK`（驳回"跟随 `LUMEN_GUI_FONT`"方案：实测把中文画成 tofu）+ `.notdef` 实测形态断言；泛型声明 G1 骨架（`<T,U>` 解析 + 类型参数登记 + `E3022` 拒绝，含结构体字面量守卫）；GUI 截图竞态修掉（显示号按进程分配+换号重试、Xvfb 等 socket、8s 硬超时）；官网 v0.19.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
 | Wave 17 | v0.20.0 | 泛型函数单态化（S9 G2：新增 `mono.rs`，按实参类型推断 σ、克隆函数体、mangle 实例名，三档逐字节一致；多类型参数 / `T[]` 形参 / 泛型调泛型 / 闭包内调泛型可用；`E3023` 推断失败与超限、`E3024` 显式类型实参，泛型结构体仍 `E3022`）；`lumen fmt` 不再把泛型声明改写成 `id < T > (…)`（`fmt-check.sh` 加第 4 条负向自测：格式化后仍能 build）；新增 `std/date` 16 个导出（UTC、纯整数 `floor_div`、负毫秒正确、双档一致）；`.notdef` 断言改相对口径（S43）；护栏换宿主后同机 A/B 九内核 ±3% 内再重录；官网 v0.20.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
+| Wave 18 | v0.21.0 | 泛型结构体实例化（S9 G3：`Type::Inst` + `StructLit` 三元组；`mono.rs` 的 `instantiate_struct` 按 σ 克隆描述符、实例名 `{proto}__{类型签名}`、登记 `owned_structs`；`Box<int>`/`Box<string>` 共存、嵌套、`T[]` 字段、实例数组、泛型函数穿结构体；新码 `E3025`）+ 内部实例名不进用户报错（`add1__string` → `add1<string>`）+ `std/seq` 8 个函数级泛型导出 + 闭包封送形状矩阵（14 形状四档，9 条固化 / 5 条登记 / 0 静默错）+ `fmt` 认 `Box<int>{…}` 字面量；官网 v0.21.0 版块与 README/CHANGELOG/ROADMAP | 已合并并推送 |
 
-**Wave-17 收盘（下一轮先读这段）**：**3 名**程序员（`checker/codegen/interp`+`mono.rs` 系 / `fmt.rs` 系 / `std/date` 系，文件零交集）；刻薄项目经理独立复核三包全过（无 P0/P1），最严重一条是**同名普通函数与泛型函数暂不支持共存**（编译期判重复定义，不静默误绑）。
+**Wave-18 收盘（下一轮先读这段）**：**3 名**程序员（P1 `mono/checker/codegen/interp/parser` 系 = G3 泛型结构体 + 实例名报错 / P2 只有新增 `closure_shapes_matrix.rs` + 设计文档 / P3 只有 `std/seq.lm` + 文档 + 新增测试，三者文件零交集）
++ SYS/UI（总管兼）+ 刻薄项目经理 1 名。**为什么 3 名**：G3 与「实例名不进报错」同域同文件，合成一人才不会两双手改同一处命名表；P2/P3 只动新增文件，能独立验收。**为什么不 4 名**：S41 遗留要 `rt.rs`+`interp.rs`，`rt.rs` 一开就是 `sync_rt.py`+`selfhost/rt.c`+严格 gcc+三轮整链编译，与 G3 的全量 `cargo test` 在 4 核上直接对撞。
+验收：`cargo test` **303 passed / 0 failed / 8 ignored**（基线 287 + 16）、bootstrap 固定点 **195190 字节 C1==C2**、`verify.sh` **21/21 双档**、fastcmp **一致 56 / 跳过 7 / 问题 0**、`fmt-check` **68 文件 + 4 条负向自测**、九内核护栏全绿（宿主换回 Intel 6986P-C，先同机 A/B：CPU 时间 ±4.7% 内）。复核三包全过、**必修 0 条**，观察 6 条（调试打印仍出实例名 / `run` 兜底文案精度 / 泛型返回嵌套结构体后对局部取字段 E3006 / E3011 残留 `T` / P2 绕过变体未固化 / 负字面量 E3023）。
+**本轮自己撞出来的坑（明日首选）**：`mono.rs::infer_exp` 的推断缺口——`Neg(Int)` 没推断成 `int`（`sq_take(xs, -2)` 报 E3023）、泛型结构体**字面量**或未标注局部变量当泛型实参时推不出类型实参（`get(Box<int>{…})` 报 E3023，先绑带标注局部变量才通）。README/官网示例已按实跑改写，并把这条限制写进「已知限制」。
+明日首选：**G2-infer 收口** → **S3c2 第一刀（env 槽名与 helper 形参冲突，矩阵 §9）** → **S3c2 第二刀（返回结构体成员调用）** → G4。
+
+**Wave-18 发版实况**：发版提交 `435d503`，tag `v0.21.0` 打在 `435d503`（CI `52657937821` 双 job 绿：Linux 全流程 6m46s + Windows 冒烟 1m8s；Pages `52657936246` 绿）；
+release 三附件 `lumen-0.21.0-x86_64-unknown-linux-gnu.tar.gz`（2,184,270 B）+ `Lumen-v0.21.0-src.tar.gz`
+（`git archive v0.21.0` 现打，985 条目，20,275,273 B）+ `SHA256SUMS`；线上 https://ongikan.github.io/lumen/ 已出现 v0.21.0。
+本段与下面的收盘段落是在 tag 之后补的文档提交，**发布产物不含这两段记录**（与前几轮同口径）。
+
+**Wave-17 收盘（历史）**：**3 名**程序员（`checker/codegen/interp`+`mono.rs` 系 / `fmt.rs` 系 / `std/date` 系，文件零交集）；刻薄项目经理独立复核三包全过（无 P0/P1），最严重一条是**同名普通函数与泛型函数暂不支持共存**（编译期判重复定义，不静默误绑）。
 
 **Wave-16 收盘（历史）**：**2 名**程序员（`rt.rs`+`interp.rs` 系 / `parser.rs`+`ast.rs`+`checker.rs` 系，文件零交集）
 + SYS/UI（总管兼）+ 刻薄项目经理 1 名。**为什么只开 2 名**：今日能独立验收的包只有两个，`lsp.rs`/`fmt.rs`/`std/**` 没有成型的积压项，
