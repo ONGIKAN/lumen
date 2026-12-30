@@ -42,7 +42,7 @@ fn find_cc() -> Option<String> {
     None
 }
 
-/// 载入示例（展开 import、解析模块私有改名），并跑类型检查；有错直接失败。
+/// 载入示例（展开 import、解析模块私有改名），跑原型层检查 → 单态化 → 实例层补查；有错直接失败。
 fn load_checked(path: &Path) -> Result<lumen::ast::Program, String> {
     let prog = lumen::loader::load(&[path.to_string_lossy().to_string()])?;
     let errs = lumen::checker::check(&prog);
@@ -50,7 +50,20 @@ fn load_checked(path: &Path) -> Result<lumen::ast::Program, String> {
         let msgs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
         return Err(format!("类型检查失败：\n{}", msgs.join("\n")));
     }
-    Ok(prog)
+    let (mono, n_inst) = lumen::mono::monomorphize(&prog).map_err(|es| {
+        es.iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })?;
+    if n_inst > 0 {
+        let errs = lumen::checker::check(&mono);
+        if !errs.is_empty() {
+            let msgs: Vec<String> = errs.iter().map(|e| e.to_string()).collect();
+            return Err(format!("实例层类型检查失败：\n{}", msgs.join("\n")));
+        }
+    }
+    Ok(mono)
 }
 
 fn run_interp(prog: &lumen::ast::Program) -> Result<String, String> {

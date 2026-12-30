@@ -1,0 +1,36 @@
+## seq demo
+int sum	35
+int max	9
+int min	1
+int index 7	4
+int index 99	-1
+int contains 3	true
+int contains 99	false
+int orig	[5, 3, 9, 1, 7, 2, 8]
+int rev	[8, 2, 7, 1, 9, 3, 5]
+int take3	[5, 3, 9]
+int take100	[5, 3, 9, 1, 7, 2, 8]
+int take-2	[]
+int skip3	[1, 7, 2, 8]
+int skip100	[]
+int skip-2	[5, 3, 9, 1, 7, 2, 8]
+str contains beta	true
+str contains omega	false
+str index delta	3
+str index zeta	-1
+str max	gamma
+str min	alpha
+str rev	[epsilon, delta, gamma, beta, alpha]
+str take2	[alpha, beta]
+str skip2	[gamma, delta, epsilon]
+float sum	7
+empty sum	0
+empty sum err: sq_sum: 空数组
+empty min	0
+empty min err: sq_min: 空数组
+empty max	0
+empty max err: sq_max: 空数组
+empty contains	false
+empty index	-1
+empty str min	
+empty str min err: sq_min: 空数组

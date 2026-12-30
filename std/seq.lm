@@ -1,0 +1,146 @@
+-- std/seq.lm —— 泛型序列工具（函数级泛型）
+--
+-- 口径（锁死，调用方务必阅读）：
+-- 1. 本模块用 G2 函数级泛型实现，同一套工具可直接作用于 int[] / string[] / float[]
+--    等可比较、可累加的元素类型；不再像 std/list 那样按元素类型各写一份。
+-- 2. 泛型能力边界：只支持函数级泛型；泛型容器类型（如 Box<T>、List<T>）仍未支持，
+--    见 docs/std.md §4。min / max 依赖元素类型的比较与零值，T 实例化为 int / float /
+--    string 时按各自字面量零值回退（0 / 0.0 / ""）；其余元素类型未做承诺。
+-- 3. 错误约定：聚合 / 查找类函数在空表等非法路径上先写全局错误槽（`set_error`），
+--    再返回承诺零值；调用方用 `has_error()` / `last_error()` / `clear_error()` 读取。
+-- 4. `sq_take` / `sq_skip` 的 n 一律夹紧到 [0, #xs]：负值按 0 处理，超过长度按全长处理，
+--    不写错误槽。
+-- 5. 本模块不修改入参数组：`sq_reverse` / `sq_take` / `sq_skip` 均返回新数组。
+
+module seq
+  -- 元素求和：空表返回元素零值（int 0 / float 0）；string[] 不进入本函数。
+  export function sq_sum<T>(xs: T[]): T
+    local n = #xs;
+    if n == 0 then
+      set_error("sq_sum: 空数组");
+      local zero: T;
+      return zero
+    end;
+    local s = xs[0];
+    local i = 1;
+    while i < n do
+      s = s + xs[i];
+      i = i + 1
+    end;
+    return s
+  end
+
+  -- 判断 xs 中是否存在与 v 相等的元素；空表返回 false。
+  export function sq_contains<T>(xs: T[], v: T): bool
+    local n = #xs;
+    local i = 0;
+    while i < n do
+      if xs[i] == v then
+        return true
+      end;
+      i = i + 1
+    end;
+    return false
+  end
+
+  -- 查找 v 的首下标；找不到返回 -1，空表返回 -1。
+  export function sq_index_of<T>(xs: T[], v: T): int
+    local n = #xs;
+    local i = 0;
+    while i < n do
+      if xs[i] == v then
+        return i
+      end;
+      i = i + 1
+    end;
+    return -1
+  end
+
+  -- 返回 xs 的反转副本（不修改入参）；空表返回空数组。
+  export function sq_reverse<T>(xs: T[]): T[]
+    local n = #xs;
+    local out: T[] = [];
+    local i = n - 1;
+    while i >= 0 do
+      push(out, xs[i]);
+      i = i - 1
+    end;
+    return out
+  end
+
+  -- 取前 n 个元素；n 夹紧到 [0, #xs]。返回新数组，空表返回空数组。
+  export function sq_take<T>(xs: T[], n: int): T[]
+    local k = n;
+    local len = #xs;
+    if k < 0 then
+      k = 0
+    end;
+    if k > len then
+      k = len
+    end;
+    local out: T[] = [];
+    local i = 0;
+    while i < k do
+      push(out, xs[i]);
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 跳过前 n 个元素，返回剩余部分；n 夹紧到 [0, #xs]。返回新数组，空表返回空数组。
+  export function sq_skip<T>(xs: T[], n: int): T[]
+    local k = n;
+    local len = #xs;
+    if k < 0 then
+      k = 0
+    end;
+    if k > len then
+      k = len
+    end;
+    local out: T[] = [];
+    local i = k;
+    while i < len do
+      push(out, xs[i]);
+      i = i + 1
+    end;
+    return out
+  end
+
+  -- 最小值：空表写错误槽并返回元素零值（int 0 / float 0.0 / string ""）。
+  export function sq_min<T>(xs: T[]): T
+    local n = #xs;
+    if n == 0 then
+      set_error("sq_min: 空数组");
+      local zero: T;
+      return zero
+    end;
+    local m = xs[0];
+    local i = 1;
+    while i < n do
+      if xs[i] < m then
+        m = xs[i]
+      end;
+      i = i + 1
+    end;
+    return m
+  end
+
+  -- 最大值：空表写错误槽并返回元素零值（int 0 / float 0.0 / string ""）。
+  export function sq_max<T>(xs: T[]): T
+    local n = #xs;
+    if n == 0 then
+      set_error("sq_max: 空数组");
+      local zero: T;
+      return zero
+    end;
+    local m = xs[0];
+    local i = 1;
+    while i < n do
+      if xs[i] > m then
+        m = xs[i]
+      end;
+      i = i + 1
+    end;
+    return m
+  end
+end

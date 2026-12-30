@@ -39,7 +39,14 @@ fn find_cc() -> Option<String> {
 /// 成功返回单态化后的程序；失败返回错误文案（含错误码）。
 fn mono_program(src: &str) -> Result<lumen::Program, String> {
     let prog = lumen::parse_program(src).map_err(|e| e.to_string())?;
-    let _ = lumen::checker::check(&prog);
+    let first = lumen::checker::check(&prog);
+    if !first.is_empty() {
+        return Err(first
+            .iter()
+            .map(|e| e.to_string())
+            .collect::<Vec<_>>()
+            .join("; "));
+    }
     let (m, _) = lumen::mono::monomorphize(&prog).map_err(|es| {
         es.iter()
             .map(|e| e.to_string())

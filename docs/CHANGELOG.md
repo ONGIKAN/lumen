@@ -2,6 +2,60 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.21.0] - 2026-12-30（Wave-18）
+
+**泛型从「能算」走到「能装东西」：泛型结构体可用，内部实例名不再漏进报错，标准库第一次真的用上泛型。**
+
+### 新增
+
+- **泛型结构体实例化（G3，S9 第三步）**：`type Box<T> = struct value: T end` 现在可以用
+  `Box<int>{ value = 7 }` / `Box<int>` 标注构造，按实例生成独立结构体描述符并登记 `owned_structs`，
+  同一程序里 `Box<int>` 与 `Box<string>` 各有一份、互不踩踏。支持嵌套实例（`Box<Box<int>>`）、
+  带 `T[]` 字段的 `Bag<T>`（构造、`push`、`#len`、下标读写）、实例数组 `Box<int>[]`、
+  泛型函数穿过泛型结构体（`get<T>(b: Box<T>): T` / `wrap<T>(v: T): Box<T>`）。
+  解释档 / 默认原生 / `--legacy` 三档输出逐字节一致。实现在 `lumen/src/mono.rs` 的
+  `instantiate_struct` / `rewrite_inst`，复用 G2 的 σ 替换与实例命名（`Box__int`）。
+- **新错误码 `E3025`（编译期）**：类型实参个数不符、普通结构体带实参、未知泛型结构体、
+  实例名与既有类型冲突、实例化深度 / 个数超限（64）。裸用泛型结构体（`var b: Box = …`）仍报
+  `E3022`。
+- **`std/seq`：函数级泛型的序列工具（8 个导出）**：`sq_sum` / `sq_contains` / `sq_index_of` /
+  `sq_reverse` / `sq_take` / `sq_skip` / `sq_min` / `sq_max`，同一份代码对 `int[]` / `string[]`
+  成立（`sq_sum` 另支持 `float[]`）。这就是 `docs/std.md` 里「无泛型，数组工具只能按类型分函数」
+  那句过时表述的正面回答：旧 API（`sum_int` / `contains_string` …）原样保留，泛型版新增。
+
+### 修复
+
+- **内部 mangle 名漏进用户报错**：`function add1<T>(x: T): T return x + 1 end` 加 `add1("s")`
+  原来报 `函数 add1__string: 算术运算需要数值`，`add1__string` 是编译器内部实例名。现在按友好名表
+  回显 `add1<string>`（结构体实例同理 `Box<int>`），反查不到时原样保留。只改文案来源，判定逻辑未动。
+- **`lumen fmt` 认得表达式位置的泛型结构体字面量**：`Box<int>{ value = 1 }` 的 `<…>` 内侧不再被插入空格
+  （只在配对 `>` 后紧跟 `{` 时认定，`a < b > c` 一类比较表达式不受影响）。
+
+### 设计与验证留档
+
+- **闭包跨边界封送：剩余形状矩阵（S3c2）**：`lumen/tests/closure_shapes_matrix.rs` 新增 14 个形状，
+  四档（解释 / JIT / fast / `--legacy`）实跑：9 条全档一致并固化为回归用例，5 条缺陷形状以
+  `#[ignore]` 登记（4 条档间不一致：闭包经返回的结构体传到调用方后类型未推断、env 槽名与 helper
+  形参 C 标识符冲突；1 条 `spawn` 不接受闭包且两档报错口径不同）。矩阵、根因与下一轮 3 条最小修复
+  切法写在 `docs/design/closure-marshalling.md` §9。
+- 已知限制（本轮如实登记）：负字面量直传泛型函数（`sq_take(xs, -2)`）会触发 G2 单态化 `E3023`
+  （`Neg(Int)` 在 `infer_exp` 未推断为 `int`），标准库用带类型标注的局部变量规避；把泛型结构体
+  **字面量直接**当实参传给泛型函数（`get(Box<int>{ value = 5 })`）同样推不出类型实参（`E3023`），
+  先绑到带标注的局部变量即可；泛型结构体调试打印仍显示实例名；泛型函数返回嵌套泛型结构体后对
+  局部再取字段会被编译期拒绝（E3006，无静默错）。
+
+### 测试与工程
+
+- `lumen/tests/generics_struct.rs`（14 例）、`lumen/tests/closure_shapes_matrix.rs`（14 形状，
+  9 通过 + 5 ignored）、`lumen/tests/stdlib_seq.rs`（三档对拍 + 黄金输出）。
+- 护栏基线因宿主机再次换型（AMD EPYC 9Y24 → Intel Xeon 6986P-C）重录：先做同机交替 A/B
+  （wall-clock 九内核最大 +2.6%，CPU 时间最大 ±4.7%，`struct +1.6%`）证明无回归，再空载 `--update`，
+  复跑九内核全绿。
+- 验收（合并后本机实跑）：`cargo test --offline` **303 passed / 0 failed / 8 ignored**、
+  `./selfhost/bootstrap.sh` 固定点 **C1 == C2**（195190 字节）、`FAST=1 ./verify.sh` **21/21** 双档、
+  `./bench/fastcmp.sh` **一致 56 / 跳过 7 / 问题 0**、`./scripts/fmt-check.sh` **68 文件 + 4 条负向自测**、
+  `./bench/guard.sh` **九内核全部在 25% 容差内**。
+
 ## [0.20.0] - 2026-12-29（Wave-17）
 
 **泛型函数真的能用了；`lumen fmt` 不再把泛型声明打碎；标准库补上日历。**

@@ -200,3 +200,113 @@
   也无 fnobj 输出；M4 之前若有用户程序要求 lumenc2 编闭包，需单列工作包评估。
 - 原生 env 块边界回收与 S24 JIT env 回收不是同一套布局（`codegen.rs:2610-2615` 装箱 lm_val 槽 vs
   JIT 8 字节槽）；两套回收口径何时合并，本包不下结论。
+
+## 9. Wave-18 形状矩阵（2026-12-30，P2 只读探测包）
+
+> 基线 `fbe5042`（v0.20.0）；探测与回归用例：`lumen/tests/closure_shapes_matrix.rs`。
+> 本节形状与 §3 的 10 条不重复；每条 `.lm` 源与期望输出都在该测试文件内可复现。
+> 四档口径（`lumen --help` / `src/main.rs` 核实；本语言没有独立 `--interpret` 子命令）：
+>
+> | 档位 | 命令 | 说明 |
+> |---|---|---|
+> | interp | `LUMEN_NO_JIT=1 lumen run X.lm` | 树遍历解释执行，JIT 关闭 |
+> | jit | `lumen run X.lm` | 热函数进 cranelift 机器码；逃逸形状按既有口径退回解释 |
+> | fast | `lumen build X.lm -o prog && ./prog` | 默认 fast 多段 C 后端 |
+> | legacy | `lumen build --legacy X.lm -o progL && ./progL` | 旧单 TU C 后端 |
+
+### 9.1 判定矩阵
+
+| # | 形状 | interp | jit | fast | legacy | 分类 |
+|---|---|---|---|---|---|---|
+| S1 | 闭包存结构体字段，结构体作实参跨函数传入，被调函数里调字段闭包 | rc=0 `42` | rc=0 `42` | rc=0 `42` | rc=0 `42` | 全档一致通过 |
+| S2 | 闭包从函数返回：先绑名字再调用；另探立即调用 `make_adder(100)(5)`；捕获外层形参 | rc=0 `13`/`105` | 同 | 同 | 同 | 全档一致通过 |
+| S3 | 闭包作实参传给 `store`，存进结构体字段，返回后延迟调字段闭包 | rc=0 `42` | rc=0 `42` | rc=1 编译失败 | rc=1 编译失败 | 档间不一致（原生代码生成） |
+| S4 | 闭包捕获结构体字段 `p.x` | rc=0 `11` | rc=0 `11` | rc=0 `11` | rc=0 `11` | 全档一致通过 |
+| S5 | 闭包捕获数组元素 `a[0]` | rc=0 `42` | rc=0 `42` | rc=1 编译失败 | rc=1 编译失败 | 档间不一致（原生代码生成） |
+| S6 | 闭包捕获另一个闭包（外层局部 `g` 是闭包值，内层调它） | rc=0 `42` | rc=0 `42` | rc=0 `42` | rc=0 `42` | 全档一致通过 |
+| S7 | 两层闭包：外层返回中层闭包，中层返回内层闭包，两层各捕获外层变量 | rc=0 `6` | rc=0 `6` | rc=1 编译失败 | rc=1 编译失败 | 档间不一致（原生代码生成） |
+| S8 | `for` 循环内逐个建闭包存数组，循环结束后再调用 | rc=0 `1`/`2`/`3` | 同 | 同 | 同 | 全档一致通过（env 按创建当轮快照，非共享终值） |
+| S9 | 结构体在函数内构造、按值返回，回到 main 后调字段闭包 | rc=0 `42` | rc=0 `42` | rc=1 编译失败 | rc=1 编译失败 | 档间不一致（原生代码生成） |
+| S10 | 闭包体内对调用结果加 `?` 后缀（与错误传播 / 早退混用） | rc=0 `[\t\t]` | 同 | 同 | 同 | 全档一致通过（短路分支本轮未用用户层探针触发，见 §9.4） |
+| S11 | 闭包值进 `spawn`（`spawn f(1)`，`f` 是局部闭包） | rc=1 运行时错误 | rc=1 运行时错误 | rc=1 编译拒绝 E3013/E3002 | rc=1 编译拒绝 E3013/E3002 | 档间不一致（拒绝口径分档） |
+| S12 | 闭包捕获 map 元素 `m["k"]` | rc=0 `42` | rc=0 `42` | rc=0 `42` | rc=0 `42` | 全档一致通过 |
+| S13 | 数组元素是结构体，字段持闭包；取出元素结构体后调字段闭包 | rc=0 `42` | rc=0 `42` | rc=0 `42` | rc=0 `42` | 全档一致通过 |
+| S14 | 闭包作实参传给普通函数，内部被链式调用两次（标量捕获跨函数） | rc=0 `25` | rc=0 `25` | rc=0 `25` | rc=0 `25` | 全档一致通过 |
+
+### 9.2 分类统计（14 条）
+
+- **全档一致通过**：9 条（S1、S2、S4、S6、S8、S10、S12、S13、S14）。
+- **档间不一致**：4 条（S3、S5、S7、S9）——解释 / JIT 正常，fast / legacy 代码生成阶段失败。
+- **编译期拒绝**：S11 的 fast / legacy 档（检查器 E3013 + 连带 E3002）。
+- **运行时错误**：S11 的 interp / jit 档（`spawn 的目标函数 f 不存在`）。
+- **静默错误**：0 条（本轮未发现「编出可运行二进制但结果错 / 静默吞调用」的形状）。
+
+### 9.3 缺陷根因与证据（失败形状）
+
+#### S3 / S9：返回结构体的局部类型未推断，字段 Fn 调用落空
+
+- 现象：检查器通过（`lumen check` rc=0），fast / legacy 生成的 C 在 `lm_fn_main` 里落到
+  `lm_fatal("codegen: 无法识别的成员调用 f")`，C 编译报 `void value not ignored as it ought to be`。
+- 证据命令（探针源见测试文件 `s3_arg_to_field_delay_call` / `s9_struct_return_field`）：
+  - `lumen build X.lm -o prog` → rc=1，stderr 关键行：
+    `t4 = lm_fatal("codegen: 无法识别的成员调用 f"), Vvoid();`
+- 根因：`codegen.rs` 局部绑定只给「带标注的局部 / 闭包字面量 / 结构体字面量」往 `vtypes`
+  记类型（`codegen.rs:976-979`）；由函数调用返回得到的结构体局部（`local w = store(...)`、
+  `local b = make()`）类型查不到，`type_of_exp`（`codegen.rs:368-378`）返回 `None`，
+  字段 Fn 类型推断落空，调用落到方法分派兜底（`codegen.rs:2871-2905`）。
+- 绕过：局部加类型标注 `local w: Wrap = store(...)` / `local b: Box = make()`，四档即通过
+  （探针 `s3b_annot` / `s9b_annot` 实测 rc=0、`42`）。
+
+#### S5 / S7：闭包 env 槽位名与 helper 形参 C 标识符冲突
+
+- 现象：fast / legacy 生成的 helper `static lm_val lm_cl_N(void* ep, i64 argc, lm_val* a)`
+  内，env 槽直接沿用捕获变量原名；捕获局部叫 `a` 时与形参 `a` 重定义：
+  - `error: ‘a’ redeclared as different kind of symbol`
+  - `lm_val a = lm_clone(e->a);`（env 槽）撞 `lm_val* a`（helper 形参）
+  - S7 另报 `subscripted value is neither array nor pointer nor vector`（同一冲突的连带症状）。
+- 证据命令：`lumen build X.lm -o prog` → rc=1，stderr 关键行见上；interp / jit rc=0 `42`（S5）/ `6`（S7）。
+- 根因：`gen_closure`（`codegen.rs:2610-2660`）env 槽按 `lm_val <捕获名> = lm_clone(e-><捕获名>);`
+  直出，未与 helper 形参（固定名 `a`）、闭包形参名做名字隔离。
+- 绕过：捕获局部改不冲突的名字（`arr` / `va,vb,vc`），四档即通过（探针 `s5b_rename` / `s7b_rename` 实测）。
+
+#### S11：`spawn` 不接受闭包值，且两档拒绝口径不一致
+
+- 现象：
+  - interp / jit：rc=1，`lumen runtime error: spawn 的目标函数 f 不存在  [main.lm:6]`
+    （`interp.rs:1103` 只在顶层 `prog.items` 里按名查表）。
+  - fast / legacy：rc=1，`error[E3013]: 函数 main: spawn 只能作用于顶层函数，f 不是`，
+    连带 `error[E3002]: 函数 main: 未定义的名字 g`（`checker.rs:894-897` 同样只查顶层 `self.funcs`）。
+- 语言现状：`spawn` 语法只接受具名函数调用（`Exp::Spawn(name, args)`，`parser.rs:1084-1090`），
+  不接受闭包字面量 / 闭包变量；解释档在运行时才查表落空，原生档在检查期拒绝。
+- 这是能力缺口 + 口径分裂两层问题：是否让 `spawn` 接收闭包值（fnobj 入 future）属产品决策，
+  本轮只登记，不改代码。
+
+### 9.4 留待下一轮核对的点
+
+- S10 的 `?` 短路分支：本轮探针 `read_file_ok` 失败时返回空串、string 零值也是空串，
+  四档输出一致但无法区分「`?` 短路返回零值」与「函数原样返回空串」；短路分支在闭包体内的
+  一致性需要一个返回值可区分的失败探针（或内建错误值约定）再核。
+- S8 循环闭包语义：四档均为每轮快照（输出 1/2/3）；若后续语言改成共享可变绑定，需要新对拍用例。
+- 旧 §3 形状 8（future / shared 持有闭包）本轮仍未实测，结论保持「未测」。
+
+### 9.5 下一轮可派的 3 条最小修复切法（本轮不改代码）
+
+1. **补齐返回结构体局部的类型推断（修 S3 / S9）**
+   - 动文件：`lumen/src/codegen.rs`（局部绑定 vtypes 填充段 ~976 行；`type_of_exp` 368 行）。
+   - 修法：局部初始化表达式为 `Call` 且被调函数有返回类型标注时，把返回的结构体类型写入
+     `vtypes`；字段 Fn 推断失败时回退按函数返回类型表查字段。
+   - 验收：S3 / S9 探针四档 rc=0、stdout `42`、stderr 为空；既有 287 个测试与
+     `./bench/fastcmp.sh` 全绿；不改检查器判定逻辑。
+2. **闭包 env 槽位名字隔离（修 S5 / S7）**
+   - 动文件：`lumen/src/codegen.rs`（`gen_closure` env 槽生成段 2610-2660）。
+   - 修法：env 槽与局部变量统一改名 `cap_<原名>`（helper 形参已用 `a0..`），消除与固定
+     形参 `a` 及闭包形参名的重名；核对 env 槽之间、槽与形参两组名字互不冲突。
+   - 验收：S5 / S7 探针四档 rc=0、stdout 分别 `42` / `6`；改名前后既有闭包回归用例输出
+     逐字节一致。
+3. **统一 spawn 拒绝口径（收 S11 口径分裂；能力缺口另立工作包）**
+   - 动文件：`lumen/src/checker.rs`（spawn 目标校验 883-897）、`lumen/src/interp.rs`
+     （spawn 查表 1091-1104）。
+   - 修法：解释档在求值 `Spawn` 前先按静态类型 / 作用域判定目标不是顶层函数时，报与检查器
+     同码的编译期错误（E3013 口径），不再留到运行时查表落空；若下一轮决定支持 spawn 闭包，
+     再单列「fnobj 装箱进 future / future 持有闭包」工作包（对应 §3 形状 8 与 M4 前置）。
+   - 验收：S11 四档都在编译期报同一错误码；既有 `v14_spawn.lm` / chan / future 测试不回归。

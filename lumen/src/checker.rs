@@ -72,6 +72,7 @@ fn type_has_name(t: &Type, n: &str) -> bool {
         }
         Type::Map(k, v) => type_has_name(k, n) || type_has_name(v, n),
         Type::Fn(ps, r) => ps.iter().any(|p| type_has_name(p, n)) || type_has_name(r, n),
+        Type::Inst(_, args) => args.iter().any(|a| type_has_name(a, n)),
         _ => false,
     }
 }
@@ -84,7 +85,7 @@ fn err<T>(code: &'static str, msg: impl Into<String>) -> R<T> {
     })
 }
 
-pub fn ty_str(t: &Type) -> String {
+pub(crate) fn ty_str(t: &Type) -> String {
     match t {
         Type::Int => "int".into(),
         Type::Int32 => "int32".into(),
@@ -105,6 +106,7 @@ pub fn ty_str(t: &Type) -> String {
             ty_str(r)
         ),
         Type::Named(n) => n.clone(),
+        Type::Inst(n, args) => format!("{}<{}>", n, args.iter().map(ty_str).collect::<Vec<_>>().join(",")),
     }
 }
 
@@ -134,6 +136,8 @@ struct Ck<'a> {
     generic_funcs: HashSet<String>,
     /// G1 骨架：泛型结构体名集合；原型被当作类型使用即报 E3022。
     generic_structs: HashSet<String>,
+    /// G3：泛型结构体原型名 → 类型参数名表，供实例化对齐类型实参。
+    generic_typarams: HashMap<String, Vec<String>>,
     errors: Vec<CkError>,
 }
 
@@ -155,6 +159,7 @@ impl<'a> Ck<'a> {
             typarams: Vec::new(),
             generic_funcs: HashSet::new(),
             generic_structs: HashSet::new(),
+            generic_typarams: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -215,6 +220,8 @@ impl<'a> Ck<'a> {
                     }
                     if !s.typarams.is_empty() {
                         self.generic_structs.insert(s.name.clone());
+                        self.generic_typarams
+                            .insert(s.name.clone(), s.typarams.clone());
                     }
                     let fields = s.fields.iter().map(|f| (f.name.clone(), f.ty.clone())).collect();
                     self.structs.insert(s.name.clone(), fields);
@@ -318,6 +325,53 @@ impl<'a> Ck<'a> {
         }
     }
 
+    /// 实例类型 `Proto<args>` 的字段表（按 σ 把原型字段类型里的类型变量替换成实参）。
+    /// 原型不是泛型结构体 / 查不到时返回 None。
+    fn inst_fields(&self, proto: &str, args: &[Type]) -> Option<Vec<(String, Type)>> {
+        let typarams = self.generic_typarams.get(proto)?;
+        if typarams.len() != args.len() {
+            return None;
+        }
+        let sigma: HashMap<String, Type> = typarams
+            .iter()
+            .zip(args.iter())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let fields = self.structs.get(proto)?;
+        Some(
+            fields
+                .iter()
+                .map(|(n, t)| (n.clone(), crate::mono::subst_type(t, &sigma)))
+                .collect(),
+        )
+    }
+
+    /// 校验实例类型的类型实参个数；返回 σ（供字段 / 字面量比对使用）。
+    fn check_inst_args(&self, proto: &str, args: &[Type], ctx: &str) -> R<HashMap<String, Type>> {
+        let Some(typarams) = self.generic_typarams.get(proto) else {
+            return err("E3025", format!("{}: 类型 {} 不是泛型结构体，不接受类型实参", ctx, proto));
+        };
+        if args.len() != typarams.len() {
+            return err(
+                "E3025",
+                format!(
+                    "{}: 泛型结构体 {}<{}> 需要 {} 个类型实参，实际给了 {} 个",
+                    ctx,
+                    proto,
+                    typarams.join(","),
+                    typarams.len(),
+                    args.len()
+                ),
+            );
+        }
+        let sigma: HashMap<String, Type> = typarams
+            .iter()
+            .zip(args.iter())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        Ok(sigma)
+    }
+
     fn check_type(&mut self, t: &Type, names: &[String], ctx: &str) {
         // 边界宽度类型只在 extern 签名里合法
         if !self.in_extern && matches!(t, Type::Int32 | Type::Int64) {
@@ -333,6 +387,30 @@ impl<'a> Ck<'a> {
             return;
         }
         match t {
+            Type::Inst(proto, args) => {
+                if !self.structs.contains_key(proto) {
+                    self.errors.push(CkError {
+                        code: "E3008",
+                        msg: format!("{}: 未知类型 {}", ctx, proto),
+                        pos: None,
+                    });
+                    return;
+                }
+                for a in args {
+                    self.check_type(a, names, ctx);
+                }
+                if self.generic_structs.contains(proto) {
+                    if let Err(e) = self.check_inst_args(proto, args, ctx) {
+                        self.errors.push(e);
+                    }
+                } else {
+                    self.errors.push(CkError {
+                        code: "E3025",
+                        msg: format!("{}: 类型 {} 不是泛型结构体，不接受类型实参", ctx, proto),
+                        pos: None,
+                    });
+                }
+            }
             Type::Named(n) if self.generic_structs.contains(n) => {
                 // G1 骨架：泛型结构体原型不能直接当类型用，实例化在 G3。
                 self.errors.push(CkError {
@@ -684,6 +762,15 @@ impl<'a> Ck<'a> {
                                 }
                             }
                         }
+                        Type::Inst(proto, args) => {
+                            let fields = self.inst_fields(&proto, &args).unwrap_or_default();
+                            match fields.iter().find(|(f, _)| f == n) {
+                                Some((_, t)) => t.clone(),
+                                None => {
+                                    return err("E3006", format!("{} 没有字段 {}", ty_str(&Type::Inst(proto, args.clone())), n));
+                                }
+                            }
+                        }
                         other => {
                             return err(
                                 "E3006",
@@ -796,6 +883,16 @@ impl<'a> Ck<'a> {
                             None => err("E3006", format!("{} 没有字段 {}", s, n)),
                         }
                     }
+                    Type::Inst(proto, args) => {
+                        let fields = self.inst_fields(&proto, &args).unwrap_or_default();
+                        match fields.iter().find(|(f, _)| f == n) {
+                            Some((_, t)) => Ok(t.clone()),
+                            None => err(
+                                "E3006",
+                                format!("{} 没有字段 {}", ty_str(&Type::Inst(proto, args.clone())), n),
+                            ),
+                        }
+                    }
                     other => err(
                         "E3006",
                         format!("{} 没有字段 {}（只有结构体有字段）", ty_str(&other), n),
@@ -850,24 +947,61 @@ impl<'a> Ck<'a> {
                     _ => err("E3015", "空映射 {} 需要期望类型才能确定类型".to_string()),
                 }
             }
-            Exp::StructLit(name, given) => {
-                // G1 骨架：泛型结构体的字面量同样不能直接用——不然 `Box { value = 1 }` 会绕到
-                // 字段比较里，报出「字段 value 类型 T，实际 int」这种把人往错路上带的文案；
-                // 在泛型函数体内（实参也是 T）更会静默放行并编出字段类型未定的描述符。
-                if self.generic_structs.contains(name) {
+            Exp::StructLit(proto, args, given) => {
+                // 泛型结构体：带类型实参才允许构造；不带实参的裸字面量仍按 G1 口径拦 E3022，
+                // 不掉进「字段类型 T 与实际 int 不符」的错文案里。
+                if self.generic_structs.contains(proto) {
+                    if args.is_empty() {
+                        return err(
+                            "E3022",
+                            format!("泛型结构体 {} 尚未实例化（G1 只有骨架，实例化在 G3）", proto),
+                        );
+                    }
+                    let arg_names = self.type_names.clone();
+                    for a in args {
+                        self.check_type(a, &arg_names, &format!("结构体字面量 {}", proto));
+                    }
+                    let sigma = self.check_inst_args(
+                        proto,
+                        args,
+                        &format!("结构体字面量 {}", proto),
+                    )?;
+                    let fields: Vec<(String, Type)> = match self.structs.get(proto) {
+                        Some(f) => f
+                            .iter()
+                            .map(|(n, t)| (n.clone(), crate::mono::subst_type(t, &sigma)))
+                            .collect(),
+                        None => return err("E3008", format!("未知结构体 {}", proto)),
+                    };
+                    for (fname, fexp) in given {
+                        let ft = match fields.iter().find(|(f, _)| f == fname) {
+                            Some((_, t)) => t.clone(),
+                            None => return err("E3006", format!("{} 没有字段 {}", proto, fname)),
+                        };
+                        let t = self.check_exp(fexp, Some(&ft))?;
+                        if !self.assignable(&ft, &t) {
+                            return err(
+                                "E3003",
+                                format!("字段 {} 类型 {}，实际 {}", fname, ty_str(&ft), ty_str(&t)),
+                            );
+                        }
+                    }
+                    return Ok(Type::Inst(proto.clone(), args.clone()));
+                }
+                if !args.is_empty() {
                     return err(
-                        "E3022",
-                        format!("泛型结构体 {} 尚未实例化（G1 只有骨架，实例化在 G3）", name),
+                        "E3025",
+                        format!("类型 {} 不是泛型结构体，不接受类型实参", proto),
                     );
                 }
-                let fields = match self.structs.get(name) {
+                let fields = match self.structs.get(proto) {
                     Some(f) => f.clone(),
-                    None => return err("E3008", format!("未知结构体 {}", name)),
+                    None => return err("E3008", format!("未知结构体 {}", proto)),
                 };
                 for (fname, fexp) in given {
                     let ft = match fields.iter().find(|(f, _)| f == fname) {
                         Some((_, t)) => t.clone(),
-                        None => return err("E3006", format!("{} 没有字段 {}", name, fname)),
+                        None => return err("E3006", format!("{} 没有字段 {}", proto, fname)),
                     };
                     let t = self.check_exp(fexp, Some(&ft))?;
                     if !self.assignable(&ft, &t) {
@@ -877,7 +1011,7 @@ impl<'a> Ck<'a> {
                         );
                     }
                 }
-                Ok(Type::Named(name.clone()))
+                Ok(Type::Named(proto.clone()))
             }
             Exp::Spawn(name, args) => {
                 // G1 骨架：泛型函数原型不能被 spawn，实例化在 G2。
@@ -1175,6 +1309,12 @@ impl<'a> Ck<'a> {
                 .structs
                 .get(s)
                 .cloned()
+                .unwrap_or_default()
+                .iter()
+                .find(|(f, _)| f == m)
+                .map(|(_, t)| t.clone()),
+            Type::Inst(proto, args) => self
+                .inst_fields(proto, args)
                 .unwrap_or_default()
                 .iter()
                 .find(|(f, _)| f == m)

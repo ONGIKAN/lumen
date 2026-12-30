@@ -169,6 +169,7 @@ impl Value {
             Future(_) => Value::Void,
             Shared(_) => Value::Void,
             Fn(_, _) => Value::Void,
+            Inst(n, _) => Value::zero_of(&Named(n.clone()), structs),
             Named(n) => match structs.field_types(n) {
                 Some(fields) => Value::Struct(Rc::new(StructVal {
                     name: n.clone(),

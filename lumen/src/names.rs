@@ -153,7 +153,7 @@ fn rn_exp(e: &mut Exp, map: &HashMap<String, String>) {
                 rn_exp(&mut en.val, map);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 rn_exp(v, map);
             }

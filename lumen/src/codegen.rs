@@ -94,7 +94,7 @@ fn exp_may_fail(e: &Exp) -> bool {
             MapKey::Name(_) => exp_may_fail(&en.val),
             MapKey::Expr(k) => exp_may_fail(k) || exp_may_fail(&en.val),
         }),
-        Exp::StructLit(_, fields) => fields.iter().any(|(_, v)| exp_may_fail(v)),
+        Exp::StructLit(_, _, fields) => fields.iter().any(|(_, v)| exp_may_fail(v)),
         Exp::Closure { body, .. } => body.stats.iter().any(stat_may_fail),
         Exp::ChanCtor(_, e) | Exp::SharedCtor(_, e) | Exp::Question(e, _) => exp_may_fail(e),
         _ => false,
@@ -1677,6 +1677,7 @@ impl<'a> Cg<'a> {
                 format!("lm_Vmap(lm_map_new({}))", z)
             }
             Type::Chan(_) | Type::Future(_) | Type::Shared(_) | Type::Fn(_, _) => "Vvoid()".into(),
+            Type::Inst(proto, _) => self.zero_of(&Type::Named(proto.clone())),
             Type::Named(n) => {
                 let fields = self.structs.field_types(n).unwrap_or_default();
                 let t = self.tmp();
@@ -2133,7 +2134,7 @@ impl<'a> Cg<'a> {
                 }
                 t
             }
-            Exp::StructLit(name, fields) => {
+            Exp::StructLit(name, _, fields) => {
                 let fdefs = self.structs.field_types(name).unwrap_or_default();
                 let t = self.tmp();
                 self.emit(&format!("{} = lm_stv(lm_st_new(&lm_desc_{}));", t, name));
@@ -2410,7 +2411,7 @@ impl<'a> Cg<'a> {
                     self.scan_hoist_exp(&en.val, ok, bad);
                 }
             }
-            Exp::StructLit(_, v) => {
+            Exp::StructLit(_, _, v) => {
                 for (_, x) in v {
                     self.scan_hoist_exp(x, ok, bad);
                 }
@@ -2741,7 +2742,7 @@ impl<'a> Cg<'a> {
                     if self.sarrs.contains(v) {
                         let arr = self.resolve(v);
                         let sa = format!("({}).u.sa", arr);
-                        if let Exp::StructLit(sname, fields) = &args[1] {
+                        if let Exp::StructLit(sname, _, fields) = &args[1] {
                             self.nvar += 1;
                             let t = format!("sel{}", self.nvar);
                             self.emit(&format!("lm_slot* {} = lm_sarr_push_slot({});", t, sa));
@@ -3135,7 +3136,7 @@ fn walk_exp(e: &Exp, out: &mut std::collections::HashSet<String>) {
                 walk_exp(&en.val, out);
             }
         }
-        Exp::StructLit(_, fs) => {
+        Exp::StructLit(_, _, fs) => {
             for (_, v) in fs {
                 walk_exp(v, out);
             }
@@ -3258,7 +3259,7 @@ fn sarr_scan_exp(e: &Exp, cands: &std::collections::HashSet<String>, bad: &mut s
         }
         Exp::Field(a, _) => sarr_scan_exp(a, cands, bad),
         Exp::ArrayLit(items) => for it in items { sarr_scan_exp(it, cands, bad); },
-        Exp::StructLit(_, fields) => for (_, v) in fields { sarr_scan_exp(v, cands, bad); },
+        Exp::StructLit(_, _, fields) => for (_, v) in fields { sarr_scan_exp(v, cands, bad); },
         _ => {}
     }
 }
@@ -3377,7 +3378,7 @@ fn collect_mutated_exp(e: &Exp, out: &mut std::collections::HashSet<String>) {
                 collect_mutated_exp(&en.val, out);
             }
         }
-        Exp::StructLit(_, fs) => {
+        Exp::StructLit(_, _, fs) => {
             for (_, fe) in fs {
                 collect_mutated_exp(fe, out);
             }
@@ -3439,7 +3440,7 @@ fn exp_uses_name(e: &Exp, n: &str) -> bool {
         Exp::Index(a, b) => exp_uses_name(a, n) || exp_uses_name(b, n),
         Exp::Field(a, _) => exp_uses_name(a, n),
         Exp::ArrayLit(v) => v.iter().any(|a| exp_uses_name(a, n)),
-        Exp::StructLit(_, fields) => fields.iter().any(|(_, v)| exp_uses_name(v, n)),
+        Exp::StructLit(_, _, fields) => fields.iter().any(|(_, v)| exp_uses_name(v, n)),
         Exp::ChanCtor(_, a) => exp_uses_name(a, n),
         Exp::SharedCtor(_, a) => exp_uses_name(a, n),
         Exp::Spawn(_, args) => args.iter().any(|a| exp_uses_name(a, n)),
@@ -3476,7 +3477,7 @@ fn infer_exp_type(
             Type::Array(inner) => Some(*inner),
             _ => None,
         },
-        Exp::StructLit(n, _) => Some(Type::Named(n.clone())),
+        Exp::StructLit(n, _, _) => Some(Type::Named(n.clone())),
         _ => None,
     }
 }

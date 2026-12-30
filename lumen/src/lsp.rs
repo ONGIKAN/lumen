@@ -1052,6 +1052,11 @@ fn ty_name(t: &Type) -> String {
             ty_name(r)
         ),
         Type::Named(s) => s.clone(),
+        Type::Inst(s, args) => format!(
+            "{}<{}>",
+            s,
+            args.iter().map(ty_name).collect::<Vec<_>>().join(", ")
+        ),
     }
 }
 
@@ -1213,7 +1218,7 @@ fn scan_closures(e: &Exp, layers: &mut Vec<ScopeLayer>) {
                 scan_closures(&en.val, layers);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 scan_closures(v, layers);
             }
@@ -1252,7 +1257,7 @@ fn infer_exp(ws: &Workspace, layers: &[ScopeLayer], line: u32, e: &Exp) -> Optio
         Exp::Float(_) => Some(Type::Float),
         Exp::Str(_) => Some(Type::Str),
         Exp::Bool(_) => Some(Type::Bool),
-        Exp::StructLit(n, _) => Some(Type::Named(n.clone())),
+        Exp::StructLit(n, _, _) => Some(Type::Named(n.clone())),
         Exp::ArrayLit(items) => items
             .first()
             .and_then(|x| infer_exp(ws, layers, line, x))

@@ -1,7 +1,7 @@
-# Lumen v0.20.0
+# Lumen v0.21.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.20.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.21.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,68 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本让泛型第一次真的能用：`function id<T>(x: T): T` 按调用点实参类型单态化，三档输出逐字节一致；顺手修掉 `lumen fmt` 会把泛型声明打碎的缺陷，并补上标准库 `std/date`（epoch 毫秒 ↔ 日历、星期、格式化）。
+这个版本让泛型第一次能装东西：`type Box<T> = struct value: T end` 按实例生成描述符，`Box<int>` / `Box<string>` 共存、可嵌套、可带 `T[]` 字段，三档输出逐字节一致；报错里的内部实例名（`add1__string`）换成用户写法（`add1<string>`）；标准库新增 `std/seq`，一份泛型代码同时服务 `int[]` 与 `string[]`。
+
+## v0.21.0 新增了什么
+
+**泛型从「能算」到「能装东西」：泛型结构体可用，报错不再吐内部名，标准库第一次真的用上泛型。**
+
+- **泛型结构体实例化（G3）**：`type Box<T> = struct value: T end` 现在能构造、能标注、能读写字段。同一程序里 `Box<int>` 与 `Box<string>` 各有一份独立描述符，互不踩踏；支持嵌套实例 `Box<Box<int>>`、带 `T[]` 字段的 `Bag<T>`、实例数组 `Box<int>[]`，泛型函数也能穿过泛型结构体。下面是本机实跑，三档逐字节一致：
+
+```lm
+type Box<T> = struct
+  value: T,
+  tag: int
+end
+
+function wrap<T>(v: T): Box<T>
+  return Box<T>{ value = v, tag = 0 }
+end
+
+function get<T>(b: Box<T>): T
+  return b.value
+end
+
+function main(): int
+  local a: Box<int> = Box<int>{ value = 7, tag = 1 };
+  local s: Box<string> = Box<string>{ value = "hi", tag = 2 };
+  print(a.value);
+  print(s.value);
+  print(get(a));
+  print(get(s));
+  print(get(wrap(9)));
+  return 0
+end
+```
+
+```bash
+$ lumen run box.lm
+7
+hi
+7
+hi
+9
+$ lumen build box.lm -o b1 && ./b1        # 默认原生后端
+7
+hi
+7
+hi
+9
+$ lumen build box.lm -o b2 --legacy && ./b2
+7
+hi
+7
+hi
+9
+```
+
+> 已知限制（本轮如实登记）：把泛型结构体字面量**直接**当实参传给泛型函数（`get(Box<int>{ value = 5 })`）目前推不出类型实参、报 `E3023`；先绑到带标注的局部变量（如上例）即可。这类缺口记在 `dev/BACKLOG.md`。
+
+- **报错说人话**：`function add1<T>(x: T): T return x + 1 end` 加 `add1("s")` 以前报 `函数 add1__string: 算术运算需要数值`，`add1__string` 是编译器内部实例名；现在回显 `add1<string>`（结构体同理 `Box<int>`）。
+- **`std/seq`（8 个导出）**：`sq_sum` / `sq_contains` / `sq_index_of` / `sq_reverse` / `sq_take` / `sq_skip` / `sq_min` / `sq_max`——一份泛型代码同时服务 `int[]` 与 `string[]`（`sq_sum` 另支持 `float[]`）。这就是对 `docs/std.md` 里「无泛型，数组工具只能按类型分函数写」那句的正面回答：旧 API 原样保留，泛型版新增。
+- **闭包封送形状矩阵**：新增 14 个形状的四档实测矩阵（`lumen/tests/closure_shapes_matrix.rs`）：9 条全档一致并固化为回归用例，5 条缺陷形状登记根因与下一轮修复切法（`docs/design/closure-marshalling.md` §9），本轮 0 条静默错误。
+- **新错误码 `E3025`**：泛型结构体类型实参个数不符 / 普通结构体带实参 / 未知泛型结构体 / 实例名冲突 / 实例化超限（64）。裸用泛型结构体仍 `E3022`。
+- **工程**：护栏基线因宿主机再次换型（AMD EPYC 9Y24 → Intel 6986P-C）先做同机交替 A/B（wall-clock 最大 +2.6%，CPU 时间最大 ±4.7%）证明零回归后重录。
 
 ## v0.20.0 新增了什么
 

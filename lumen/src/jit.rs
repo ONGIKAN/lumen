@@ -306,7 +306,7 @@ fn bound_exp(e: &Exp, s: &mut HashSet<String>) {
                 bound_exp(&en.val, s);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 bound_exp(v, s);
             }
@@ -445,7 +445,7 @@ fn collect_outer_exp(
                 collect_outer_exp(&en.val, sid, m);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 collect_outer_exp(v, sid, m);
             }
@@ -689,7 +689,7 @@ fn walk_exp(
                 walk_exp(&en.val, top, outer, global, synth, clo_map, caps_of, seq);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 walk_exp(v, top, outer, global, synth, clo_map, caps_of, seq);
             }
@@ -820,7 +820,7 @@ fn collect_exp_refs(
                 collect_exp_refs(&en.val, clo_map, binds, handles, out);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 collect_exp_refs(v, clo_map, binds, handles, out);
             }
@@ -1132,7 +1132,7 @@ impl<'a> Scan<'a> {
                     let Exp::Name(b) = &args[0] else { return false };
                     let Some(k) = self.cont(b) else { return false };
                     return match (&args[1], k) {
-                        (Exp::StructLit(_, fields), KKind::ArrS(_)) => {
+                        (Exp::StructLit(_, _, fields), KKind::ArrS(_)) => {
                             fields.iter().all(|(_, v)| self.exp(v))
                         }
                         (v, _) => self.exp(v),
@@ -1769,7 +1769,7 @@ fn gen_exp(
                     return b.ins().iconst(I64, 0);
                 };
                 let base = b.use_var(bv.v);
-                if let (KKind::ArrS(sid), Exp::StructLit(_, fields)) = (k, &args[1]) {
+                if let (KKind::ArrS(sid), Exp::StructLit(_, _, fields)) = (k, &args[1]) {
                     let Some(sd) = cx.structs.get(sid as usize) else {
                         return b.ins().iconst(I64, 0);
                     };

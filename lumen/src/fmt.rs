@@ -299,7 +299,46 @@ fn generic_open(spans: &[(usize, usize, &Token)], k: usize) -> bool {
     if matches!(kw(prev2), Some(Kw::Function | Kw::Type)) {
         return true;
     }
-    matches!(sym(prev2), Some(Sym::Colon | Sym::Arrow))
+    if matches!(sym(prev2), Some(Sym::Colon | Sym::Arrow)) {
+        return true;
+    }
+    // 表达式位置的泛型结构体字面量：`Name <类型列> {`，配对 `>` 紧跟 `{` 才认定，
+    // 避免把 `a < b > c` 这类比较式误贴。
+    if matches!(
+        sym(prev2),
+        Some(Sym::Assign | Sym::LParen | Sym::Comma | Sym::LBracket | Sym::LBrace)
+    ) || matches!(kw(prev2), Some(Kw::Return))
+    {
+        if let Some(gt) = match_angle_close(spans, k) {
+            if matches!(
+                spans.get(gt + 1).map(|t| sym(t.2)),
+                Some(Some(Sym::LBrace))
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 从 `<` 开括号位置做深度配对，返回对应 `>` 的下标；配不平返回 None。
+fn match_angle_close(spans: &[(usize, usize, &Token)], open: usize) -> Option<usize> {
+    let mut depth: i32 = 1;
+    let mut i = open + 1;
+    while i < spans.len() {
+        match sym(spans[i].2) {
+            Some(Sym::Lt) => depth += 1,
+            Some(Sym::Gt) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// 能否作为一个表达式的结尾（用于区分一元 `-` 与二元 `-`）

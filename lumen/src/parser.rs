@@ -456,7 +456,14 @@ impl Parser {
                 match n.as_str() {
                     "int32" => Ok(Type::Int32),
                     "int64" => Ok(Type::Int64),
-                    _ => Ok(Type::Named(n)),
+                    _ => {
+                        if self.is_sym(Sym::Lt) {
+                            let args = self.type_args()?;
+                            Ok(Type::Inst(n, args))
+                        } else {
+                            Ok(Type::Named(n))
+                        }
+                    }
                 }
             }
             _ => {
@@ -471,6 +478,75 @@ impl Parser {
         let t = self.parse_type()?;
         self.expect_sym(Sym::RBracket)?;
         Ok(t)
+    }
+
+    /// 类型实参列 `<类型, 类型>`；调用前已确认当前 token 是 `<`。
+    /// 与 [`typarams`] 同口径：空表 / 末尾逗号 / 未闭合都报 E2001。
+    fn type_args(&mut self) -> PResult<Vec<Type>> {
+        self.bump(); // `<`
+        let mut v = Vec::new();
+        if self.is_sym(Sym::Gt) {
+            return self.err("E2001", "类型实参表不能为空：`<>` 里至少需要一个类型");
+        }
+        loop {
+            v.push(self.parse_type()?);
+            if self.eat_sym(Sym::Comma) {
+                if self.is_sym(Sym::Gt) {
+                    return self.err("E2001", "类型实参表末尾多余的逗号");
+                }
+            } else {
+                break;
+            }
+        }
+        self.expect_sym(Sym::Gt)?;
+        Ok(v)
+    }
+
+    /// 试探当前位置是否为 `Name < 类型列 > {`（泛型结构体字面量）。
+    /// 只做 token 级平衡配对，不消费任何 token；匹配不到就交回比较表达式解析。
+    fn is_inst_lit_ahead(&self) -> bool {
+        if !self.is_sym_at(1, Sym::Lt) {
+            return false;
+        }
+        let mut i = self.i + 2;
+        let mut depth: i32 = 1;
+        let mut saw_ty = false;
+        while i < self.toks.len() {
+            match &self.toks[i].tok {
+                Tok::Sym(Sym::Gt) => {
+                    depth -= 1;
+                    i += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                Tok::Sym(Sym::Lt) => {
+                    depth += 1;
+                    i += 1;
+                }
+                Tok::Sym(Sym::LParen) | Tok::Sym(Sym::LBracket) => {
+                    depth += 1;
+                    i += 1;
+                }
+                Tok::Sym(Sym::RParen) | Tok::Sym(Sym::RBracket) => {
+                    depth -= 1;
+                    i += 1;
+                }
+                Tok::Name(_) => {
+                    saw_ty = true;
+                    i += 1;
+                }
+                Tok::Kw(k) if Self::is_type_kw(*k) => {
+                    saw_ty = true;
+                    i += 1;
+                }
+                Tok::Sym(Sym::Star) | Tok::Sym(Sym::Comma) | Tok::Sym(Sym::Arrow) => i += 1,
+                _ => return false,
+            }
+        }
+        depth == 0
+            && saw_ty
+            && matches!(self.toks.get(i).map(|t| &t.tok), Some(Tok::Sym(Sym::LBrace)))
     }
 
     fn fn_type(&mut self) -> PResult<Type> {
@@ -953,10 +1029,14 @@ impl Parser {
                 Ok(Exp::Str(s))
             }
             Tok::Name(n) => {
-                // 2-token lookahead：NAME { → 结构体字面量
+                // 2-token lookahead：NAME { → 结构体字面量；NAME <类型列> { → 泛型结构体字面量
                 if self.is_sym_at(1, Sym::LBrace) {
                     self.bump();
-                    self.structlit(n)
+                    self.structlit(n, Vec::new())
+                } else if self.is_sym_at(1, Sym::Lt) && self.is_inst_lit_ahead() {
+                    self.bump();
+                    let args = self.type_args()?;
+                    self.structlit(n, args)
                 } else {
                     self.bump();
                     Ok(Exp::Name(n))
@@ -1059,7 +1139,7 @@ impl Parser {
         Ok(Exp::MapLit(entries))
     }
 
-    fn structlit(&mut self, tyname: String) -> PResult<Exp> {
+    fn structlit(&mut self, tyname: String, args: Vec<Type>) -> PResult<Exp> {
         self.expect_sym(Sym::LBrace)?;
         let mut fields = Vec::new();
         if !self.is_sym(Sym::RBrace) {
@@ -1078,7 +1158,7 @@ impl Parser {
             }
         }
         self.expect_sym(Sym::RBrace)?;
-        Ok(Exp::StructLit(tyname, fields))
+        Ok(Exp::StructLit(tyname, args, fields))
     }
 
     fn spawncall(&mut self) -> PResult<Exp> {

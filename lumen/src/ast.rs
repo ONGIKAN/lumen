@@ -185,6 +185,9 @@ pub enum Type {
     Shared(Box<Type>),
     Fn(Vec<Type>, Box<Type>),
     Named(String),
+    /// G3：泛型结构体实例，如 `Box<int>`。第一个字段是原型名，第二个是类型实参。
+    /// 单态化后由 mono pass 改写成普通 `Named(实例 mangle 名)`，后端不直接认识本变体。
+    Inst(String, Vec<Type>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +305,8 @@ pub enum Exp {
     Field(Box<Exp>, String),
     ArrayLit(Vec<Exp>),
     MapLit(Vec<MapEntry>),
-    StructLit(String, Vec<(String, Exp)>),
+    /// 结构体字面量：原型名、显式类型实参（非泛型结构体为空）、字段列表。
+    StructLit(String, Vec<Type>, Vec<(String, Exp)>),
     Spawn(String, Vec<Exp>),
     /// 闭包字面量：`function (a: int): int ... end` 出现在表达式位置。
     /// 捕获按值进行（自由变量在创建时快照），与 C 后端的 env 结构体语义一致。
@@ -462,7 +466,7 @@ fn exp_names(
                 exp_names(&en.val, locals, out, seen);
             }
         }
-        Exp::StructLit(_, fields) => {
+        Exp::StructLit(_, _, fields) => {
             for (_, v) in fields {
                 exp_names(v, locals, out, seen);
             }

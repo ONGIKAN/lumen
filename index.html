@@ -629,12 +629,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.20.0</span>
+      <span class="nav-ver">v0.21.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0200">v0.20.0</a>
+      <a href="#v0210">v0.21.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -656,7 +656,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.20.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.21.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1250,6 +1250,83 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.21.0 新增 ===== -->
+<section class="sec release" id="v0210">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.21.0</span>
+      <h2>泛型能装东西了：结构体按实例生成，报错不再吐内部名</h2>
+      <p>上一轮泛型只会算（泛型函数单态化），这一轮让泛型能装东西：<code>type Box&lt;T&gt; = struct value: T end</code> 按实例生成独立描述符，<code>Box&lt;int&gt;</code> 与 <code>Box&lt;string&gt;</code> 在同一程序里各有一份。顺手把 <code>add1__string</code> 这种编译器内部名从用户报错里清出去，标准库第一次真的用上泛型（<code>std/seq</code>）。</p>
+    </div>
+
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>泛型结构体：按实例生成描述符</h3>
+        <p>单态化 pass 复用 G2 的 σ 替换与实例命名（<code>Box__int</code> / <code>Box__string</code>），克隆原型描述符、按实例替换字段类型、登记进 <code>owned_structs</code>；后端只做解构适配，没有为泛型新开执行路径，所以三档不可能"各有各的答案"。</p>
+        <ul>
+          <li>支持嵌套实例 <code>Box&lt;Box&lt;int&gt;&gt;</code>、带 <code>T[]</code> 字段的 <code>Bag&lt;T&gt;</code>、实例数组 <code>Box&lt;int&gt;[]</code>、泛型函数穿过泛型结构体。</li>
+          <li>新错误码 <code>E3025</code>：实参个数不符 / 普通结构体带实参 / 未知泛型结构体 / 实例名冲突 / 实例化超限 64；裸用泛型结构体仍 <code>E3022</code>。</li>
+          <li>报错回显用户写法：<code>add1__string</code> → <code>add1&lt;string&gt;</code>，<code>Box__int</code> → <code>Box&lt;int&gt;</code>。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">box.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">type</span> <span class="f">Box</span>&lt;T&gt; = <span class="k">struct</span>
+  value: <span class="t">T</span>,
+  tag: <span class="t">int</span>
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">wrap</span>&lt;T&gt;(v: <span class="t">T</span>): <span class="t">Box&lt;T&gt;</span>
+  <span class="k">return</span> <span class="f">Box</span>&lt;T&gt;{ value = v, tag = <span class="n">0</span> }
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">get</span>&lt;T&gt;(b: <span class="t">Box&lt;T&gt;</span>): <span class="t">T</span>
+  <span class="k">return</span> b.value
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> a: <span class="t">Box&lt;int&gt;</span> = <span class="f">Box</span>&lt;int&gt;{ value = <span class="n">7</span>, tag = <span class="n">1</span> };
+  <span class="k">local</span> s: <span class="t">Box&lt;string&gt;</span> = <span class="f">Box</span>&lt;string&gt;{ value = <span class="s">"hi"</span>, tag = <span class="n">2</span> };
+  <span class="f">print</span>(a.value);
+  <span class="f">print</span>(s.value);
+  <span class="f">print</span>(<span class="f">get</span>(a));
+  <span class="f">print</span>(<span class="f">get</span>(s));
+  <span class="f">print</span>(<span class="f">get</span>(<span class="f">wrap</span>(<span class="n">9</span>)));
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">三档实跑（v0.21.0）</span></div>
+      <pre><span class="c">$</span> lumen run box.lm
+7
+hi
+7
+hi
+9
+<span class="c">$</span> lumen build box.lm -o b1 &amp;&amp; ./b1
+7
+hi
+7
+hi
+9
+<span class="c">$</span> lumen build box.lm -o b2 --legacy &amp;&amp; ./b2
+7
+hi
+7
+hi
+9</pre>
+    </div>
+
+    <div class="mock-note" style="margin-top:18px">
+      <h3>标准库第一次用上泛型：<code>std/seq</code></h3>
+      <p>8 个导出：<code>sq_sum</code> / <code>sq_contains</code> / <code>sq_index_of</code> / <code>sq_reverse</code> / <code>sq_take</code> / <code>sq_skip</code> / <code>sq_min</code> / <code>sq_max</code>——一份代码同时服务 <code>int[]</code> 与 <code>string[]</code>（<code>sq_sum</code> 另支持 <code>float[]</code>）。文档里"无泛型，数组工具只能按类型分函数"那句，从今天起是过去式；旧 API（<code>sum_int</code> / <code>contains_string</code> …）原样保留。</p>
+      <p>同一轮还把闭包跨边界封送的剩余形状切成了矩阵：14 个形状四档实测，9 条全档一致并固化为回归用例，5 条缺陷形状登记根因与下一轮修复切法，0 条静默错误。</p>
     </div>
   </div>
 </section>
@@ -2098,7 +2175,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.20.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.21.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>

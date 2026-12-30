@@ -874,7 +874,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Map(Rc::new(RefCell::new(mv))))
             }
-            (Exp::StructLit(name, fields), _) => {
+            (Exp::StructLit(name, _, fields), _) => {
                 let decl = match self.structs.get(name) {
                     Some(d) => d,
                     None => rterr!("未定义的结构体 {}", name),
@@ -1044,7 +1044,7 @@ impl<'a> Interp<'a> {
                 }
                 Ok(Value::Map(Rc::new(RefCell::new(mv))))
             }
-            Exp::StructLit(name, fields) => {
+            Exp::StructLit(name, _, fields) => {
                 let decl = match self.structs.get(name) {
                     Some(d) => d,
                     None => rterr!("未定义的结构体 {}", name),

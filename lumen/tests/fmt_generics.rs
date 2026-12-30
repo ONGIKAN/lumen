@@ -33,18 +33,23 @@ fn generic_struct_declaration_kept() {
     assert!(out.contains("Box<T> = struct"), "类型名与 `<` 之间被插空格：\n{out}");
 }
 
-// ③ 类型位置的实例化标注 `Box<int>`：当前语法骨架尚未打开实例化，解析失败时
-// formatter 必须逐字节原样返回，不许顺手改坏；严格入口仍按报错上交。
+// ③ 类型位置的实例化标注 `Box<int>`（G3 已打开实例化）：`<…>` 紧贴名字、内侧不留空格；
+// 解析通过，严格入口不再报错；写乱的 `Box < int >` 归一为 `Box<int>`。
 #[test]
-fn type_annotation_box_int_verbatim() {
+fn type_annotation_box_int_kept() {
     let src = wrap("  local b: Box<int> = 0;");
     let out = lumen::fmt::format_src(&src);
-    assert_eq!(out, src, "解析失败的类型标注被 formatter 改写：\n{out}");
+    assert_eq!(out, src, "规范实例标注被 formatter 改写：\n{out}");
+    assert!(out.contains("Box<int>"), "类型名与 `<` 之间被插空格：\n{out}");
     assert!(
-        lumen::fmt::format_src_strict(&src, "case.lm").is_err(),
-        "解析失败的文件在严格入口下应当报错上交"
+        lumen::fmt::format_src_strict(&src, "case.lm").is_ok(),
+        "可解析的实例标注在严格入口下应当通过"
     );
-    assert_eq!(lumen::fmt::diff_lines(&src), 0, "解析失败样本被判为需要改动");
+    assert_eq!(lumen::fmt::diff_lines(&src), 0, "规范样本被判为需要改动");
+
+    let lit = wrap("  local b = Box<int>{ value = 1 };");
+    let out_lit = lumen::fmt::format_src(&lit);
+    assert!(out_lit.contains("Box<int>{"), "结构体字面量 `<…>` 被插空格：\n{out_lit}");
 }
 
 // ④ 数组后缀 `T[]`：内侧不留空格；写乱的 `T []` 归一为 `T[]`。

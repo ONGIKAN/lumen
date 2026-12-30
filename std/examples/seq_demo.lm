@@ -1,0 +1,75 @@
+-- std/examples/seq_demo.lm —— std/seq.lm 泛型序列工具演示
+-- 说明：全部入参为固定数组 / 固定值，不读取运行环境，
+-- 解释档 / 编译档（含 --legacy）输出逐字节一致。
+import "../seq.lm"
+
+function main(): int
+  print("## seq demo");
+
+  -- int[]：聚合 / 查找 / 反转 / 切片 / 最值
+  local ai: int[] = [5, 3, 9, 1, 7, 2, 8];
+  -- 负下标先落到局部变量（G2 单态化对负字面量的静态类型推断为未知，直传会报 E3023）。
+  local neg: int = -2;
+  print("int sum", to_string(sq_sum(ai)));
+  print("int max", to_string(sq_max(ai)));
+  print("int min", to_string(sq_min(ai)));
+  print("int index 7", to_string(sq_index_of(ai, 7)));
+  print("int index 99", to_string(sq_index_of(ai, 99)));
+  print("int contains 3", to_string(sq_contains(ai, 3)));
+  print("int contains 99", to_string(sq_contains(ai, 99)));
+  local ri = sq_reverse(ai);
+  print("int orig", ai);
+  print("int rev", ri);
+  print("int take3", sq_take(ai, 3));
+  print("int take100", sq_take(ai, 100));
+  print("int take-2", sq_take(ai, neg));
+  print("int skip3", sq_skip(ai, 3));
+  print("int skip100", sq_skip(ai, 100));
+  print("int skip-2", sq_skip(ai, neg));
+
+  -- string[]：查找 / 最值 / 切片 / 反转（字节序比较）
+  local as: string[] = ["alpha", "beta", "gamma", "delta", "epsilon"];
+  print("str contains beta", to_string(sq_contains(as, "beta")));
+  print("str contains omega", to_string(sq_contains(as, "omega")));
+  print("str index delta", to_string(sq_index_of(as, "delta")));
+  print("str index zeta", to_string(sq_index_of(as, "zeta")));
+  print("str max", sq_max(as));
+  print("str min", sq_min(as));
+  local rs = sq_reverse(as);
+  print("str rev", rs);
+  print("str take2", sq_take(as, 2));
+  print("str skip2", sq_skip(as, 2));
+
+  -- float[]：仅聚合求和
+  local af: float[] = [1.5, 2.5, 3.0];
+  print("float sum", to_string(sq_sum(af)));
+
+  -- 空 int[]：聚合 / 最值写错误槽返回零值；查找返回 false / -1
+  local ei: int[] = [];
+  print("empty sum", to_string(sq_sum(ei)));
+  if has_error() == 1 then
+    print("empty sum err: " .. last_error());
+    clear_error()
+  end;
+  print("empty min", to_string(sq_min(ei)));
+  if has_error() == 1 then
+    print("empty min err: " .. last_error());
+    clear_error()
+  end;
+  print("empty max", to_string(sq_max(ei)));
+  if has_error() == 1 then
+    print("empty max err: " .. last_error());
+    clear_error()
+  end;
+  print("empty contains", to_string(sq_contains(ei, 1)));
+  print("empty index", to_string(sq_index_of(ei, 1)));
+
+  -- 空 string[]：最值写错误槽返回空串
+  local es: string[] = [];
+  print("empty str min", sq_min(es));
+  if has_error() == 1 then
+    print("empty str min err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

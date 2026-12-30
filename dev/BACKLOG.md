@@ -37,7 +37,40 @@
 | S43 | **已合并**。`.notdef` 断言改相对口径：方框宽高比 + 填充率 + 高度与字号同量级 + 宽度与同轮真字宽度同量级；绝对像素只打印作诊断 | `lumen/tests/gui_xft_fallback.rs` 实测：`fg=229`、`bbox=[22,37,43,62]`、真字「中」宽 22px、比例 1.00 |
 | 新：`std/date` | **已合并**。16 个导出（闰年/月天数/civil↔days/7 个取值/星期/中英名/ISO 格式化/自定义格式/解析），UTC、纯整数、自写 `floor_div` 处理负毫秒 | `lumen/tests/stdlib_date.rs`（33 条期望行）；`std/examples/expected/date_demo.out` 双档一致 |
 
-## 排队（Wave 17 收盘重排，2026-12-29 → 下一轮开工先看这里）
+## 已结案（Wave 18 收盘，2026-12-30，v0.21.0）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| S9 G3 | **已合并**。泛型结构体实例化：`Type::Inst` + `StructLit` 三元组；`mono.rs` 的 `instantiate_struct`（克隆描述符、按 σ 替换字段类型、实例名 `{proto}__{类型签名}`、登记 `owned_structs`）与 `rewrite_inst`（递归嵌套实例并改写成普通 `Named`）；`Box<int>`/`Box<string>` 共存、`Box<Box<int>>`、`Bag<T>{items: T[]}`、`Box<int>[]`、泛型函数穿结构体全部三档逐字节一致 | `lumen/tests/generics_struct.rs`（14 例，含 6 条负向）；`docs/design/generics.md` G3 落地记录；复核 11 组自写探针四档一致 |
+| E3024-msg | **已合并**。友好名表 + `friendly_errs()`：报错里 `add1__string` → `add1<string>`、`Box__int` → `Box<int>`，只改文案来源不改判定 | `generics_struct.rs` 用例 14 |
+| E3025 | **新增**（编译期）：类型实参个数不符 / 普通结构体带实参 / 未知泛型结构体 / 实例名冲突 / 深度与个数超限 64；裸用泛型结构体仍 E3022，未知实参 E3008、未知字段 E3006、字段不符 E3003（既有文案未改） | 同上级 |
+| S3c2 清单 | **已合并（只读探测）**。14 个新形状四档矩阵：9 条全档一致并固化回归，4 条档间不一致（返回结构体的局部类型未推断 → `lm_fatal("无法识别的成员调用")`；env 槽名与 helper 形参 `a` 的 C 标识符冲突，命中 2 条），1 条 `spawn` 接受不了闭包且两档报错口径分裂；**0 条静默错误** | `lumen/tests/closure_shapes_matrix.rs`（9 通过 + 5 `#[ignore]` 带实测基线）；`docs/design/closure-marshalling.md` §9（含下一轮 3 条修复切法） |
+| 新：`std/seq` | **已合并**。8 个泛型导出 `sq_sum/contains/index_of/reverse/take/skip/min/max`，`int[]`/`string[]` 全通（`sq_sum` 另支持 `float[]`）；空表写错误槽、take/skip 夹紧、`index_of` 未命中 `-1` | `lumen/tests/stdlib_seq.rs`（三档对拍 + 黄金输出）；`std/examples/expected/seq_demo.out` |
+| 新（缺陷） | **G2 推断缺口**（复核 P3-D1）：`Neg(Int)` 在 `infer_exp` 未推断为 `int`，导致 `sq_take(xs, -2)` 报 E3023；另：泛型函数实参为结构体**字面量**或未标注局部变量时推不出类型实参（`get(Box<int>{…})` 报 E3023，`local a: Box<int> = …` 后可通） | 见 `std/examples/seq_demo.lm` 写法与 README「已知限制」；下一轮首选 #1 |
+
+## 排队（Wave 18 收盘重排，2026-12-30 → 下一轮开工先看这里）
+
+| # | 工作包 | 阻塞/风险 | 状态 |
+|---|---|---|---|
+| G2-infer | **推断缺口收口**：① `infer_exp` 给 `Neg(Int)` 补 `int`（消掉 `sq_take(xs, -2)` 的 E3023）；② 泛型函数实参为泛型结构体字面量 / 未标注局部变量时推不出类型实参（`get(Box<int>{…})`、`local a = Box<int>{…}; get(a)`）——两处同在 `mono.rs::infer_exp`，一次修、带用例 | 单文件为主（`mono.rs`，可能 `checker.rs` 取局部标注），与 G4 抢同域；改动面小、用户可见 | 排队（**次日首选 #1**） |
+| S3c2-fix1 | **闭包 env 槽名与 helper 形参冲突**（矩阵 §9 第一条切法）：闭包捕获变量名 `a` 与 codegen helper 形参同名 → 生成 C 代码里 shadow，4 条档间不一致里的 2 条（S5/S7）由此而来。修法：env 槽命名加不可冲突前缀或按序号命名 | 动 `codegen.rs`（可能 `interp.rs`），验收用矩阵里那 2 条形状 + `--legacy` 对拍 | 排队（**次日首选 #2**） |
+| S3c2-fix2 | **返回结构体局部类型未推断**（矩阵 §9 第二条）：闭包经函数返回的结构体传到调用方后成员调用未识别，原生档走 `lm_fatal("无法识别的成员调用 f")`，解释档能跑 | 与 G2-infer 同域（都是静态类型推断缺口），可能合并成一个包 | 排队（**次日首选 #3**） |
+| G4 | 泛型第四步：类型擦除 / 共享实体、`spawn` 泛型原型、同名普通/泛型函数共存、嵌套实参深层形状 | 改动面大，需先出设计增量 | 排队（中） |
+| P1-D1/D2/D3 | 调试打印仍出实例名（`Box__int {value = 5}`）；`run` 兜底路径「不是泛型结构体」文案精度不如 check/build；泛型函数返回嵌套泛型结构体后对局部再取字段被拒 E3006（无静默错） | 小口径，随 G4 或 G2-infer 同人带 | 排队（低） |
+| S41 遗留 | 三处口径：`rt.rs` 被调闭包仍说「不是函数的值」；`fetch_add` 原生/解释两侧文案形状不一致；解释档 `Value::Func` 词表仍留「函数」 | 动 `rt.rs` + `interp.rs`，`rt.rs` 一开就要 `sync_rt.py` + `selfhost/rt.c` + 严格 gcc + 三轮整链编译 | 排队（低） |
+| S18b | 跨平台发行清单仍只有静态口径 | 无 macOS/Windows 机器 | 排队（低） |
+| S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器 | 排队（低） |
+
+### Wave-18 次日首选（下一轮开工直接照这个排）
+
+1. **G2 推断缺口收口**——这是本轮自己撞出来的坑，而且用户**直接踩得到**：`sq_take(xs, -2)` 报 E3023、
+   `get(Box<int>{…})` 报 E3023。两处都在 `mono.rs::infer_exp`，一次修完带用例，顺便把 README 里
+   那条「已知限制」删掉。
+2. **S3c2 第一刀：env 槽名冲突**——矩阵 14 条里 2 条档间不一致由它引起，改 C 标识符命名即可，
+   验收判据现成（矩阵里 S5/S7 两条形状 + 四档对拍）。
+3. **S3c2 第二刀：返回结构体的成员调用**——与第 1 条同域，可以合成一个包或紧接其后做。
+
+## 排队（Wave 17 收盘重排，2026-12-29；历史，已被上方 Wave-18 重排取代）
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|

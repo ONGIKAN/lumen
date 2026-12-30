@@ -27,6 +27,26 @@ fn usage() {
     eprintln!("  lumen build                       读 [build] entry/sources，产物名取 [build] out");
 }
 
+/// 把实例层报错里的内部 mangle 名（如 `add1__string`）替换回用户可见写法（`add1<string>`）。
+/// 只动报错文案，不改判定逻辑；反查不到的 mangle 名原样保留。
+fn friendly_errs(
+    errs: Vec<lumen::checker::CkError>,
+    friendly: &std::collections::HashMap<String, String>,
+) -> Vec<lumen::checker::CkError> {
+    let mut names: Vec<(&String, &String)> = friendly.iter().collect();
+    names.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    errs.into_iter()
+        .map(|mut e| {
+            for (mangled, disp) in &names {
+                if e.msg.contains(mangled.as_str()) {
+                    e.msg = e.msg.replace(mangled.as_str(), disp.as_str());
+                }
+            }
+            e
+        })
+        .collect()
+}
+
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.is_empty() {
@@ -216,9 +236,9 @@ fn main() -> ExitCode {
                         return ExitCode::from(1);
                     }
                 }
-                // G2 单态化：按调用点实参类型克隆泛型函数；实例化出的函数体按具体类型补查。
-                let mono = match lumen::mono::monomorphize(&prog) {
-                    Ok((p, _)) => p,
+                // G2/G3 单态化：按调用点实参类型克隆泛型函数体 / 结构体描述符；实例层补查。
+                let (mono, _, friendly) = match lumen::mono::monomorphize_with_map(&prog) {
+                    Ok(p) => p,
                     Err(errs) => {
                         for e in &errs {
                             eprintln!("{}: {}", path, e);
@@ -228,7 +248,7 @@ fn main() -> ExitCode {
                     }
                 };
                 if std::env::var("LUMEN_NO_CHECK").is_err() {
-                    let errs = lumen::checker::check(&mono);
+                    let errs = friendly_errs(lumen::checker::check(&mono), &friendly);
                     if !errs.is_empty() {
                         for e in &errs {
                             eprintln!("{}: {}", path, e);
@@ -274,8 +294,11 @@ fn main() -> ExitCode {
                     }
                 }
                 _ => {
-                let mono = match lumen::mono::monomorphize(&prog) {
-                    Ok((p, n)) => (p, n),
+                // 解释执行兜底路径沿用 G2 口径：原型层检查不在解释前强制中止
+                // （内建类型不符文案三档回归网依赖解释档走到运行时再报错）；
+                // 类型错误口径以 `lumen check` / `lumen build` 为准。
+                let mono = match lumen::mono::monomorphize_with_map(&prog) {
+                    Ok((p, n, friendly)) => (p, n, friendly),
                     Err(errs) => {
                         for e in &errs {
                             eprintln!("{}: {}", path, e);
@@ -285,7 +308,7 @@ fn main() -> ExitCode {
                     }
                 };
                 if mono.1 > 0 {
-                    let errs = lumen::checker::check(&mono.0);
+                    let errs = friendly_errs(lumen::checker::check(&mono.0), &mono.2);
                     if !errs.is_empty() {
                         for e in &errs {
                             eprintln!("{}: {}", path, e);
@@ -867,6 +890,11 @@ fn ty_name(t: &lumen::ast::Type) -> String {
             ty_name(ret)
         ),
         Named(n) => n.clone(),
+        Inst(n, args) => format!(
+            "{}<{}>",
+            n,
+            args.iter().map(ty_name).collect::<Vec<_>>().join(",")
+        ),
     }
 }
 
