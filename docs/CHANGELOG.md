@@ -2,6 +2,49 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.22.0] - 2026-12-31（Wave-19）
+
+**推断不再闹脾气，标准库有了第一个泛型容器。**
+
+### 新增
+
+- **`std/stack.lm`（module `stack`）：标准库第一个泛型容器**：`type Stack<T> = struct items: T[], top: int end`，
+  导出 `st_new` / `st_push` / `st_pop` / `st_peek` / `st_len` / `st_empty`。同一程序里 `Stack<int>` 与
+  `Stack<string>` 各自独立；写操作返回更新后的栈（结构体按值拷贝、数组字段共享缓冲，标量 `top` 不回写），
+  调用方必须 `s = st_push(s, v)` 接回。空栈 `st_pop` / `st_peek` 写全局错误槽。示例
+  `std/examples/stack_demo.lm` 三档输出与 `std/examples/expected/stack_demo.out` 逐字节一致，
+  回归 `lumen/tests/stdlib_stack.rs`。`docs/std.md` §4 里「泛型容器类型仍未支持」那句就此改成事实（§2.14）。
+
+### 修复
+
+- **负字面量推断（`mono.rs::infer_exp`）**：`Exp::Unary` 只处理 `Len`，`Neg` 落到 `unknown()`，导致同一泛型函数
+  先传 `3`、再传 `-2` 推出两个实例键却 mangle 出同一名字，报 `E3023 实例化名 take__int 与既有函数冲突`。
+  现在 `Unary(Neg)` 按内层数值类型推断（`Int` 族 / `Float` 透传、`unknown` 保持未知）。
+- **已实例化结构体字面量被当泛型原型查（`mono.rs::infer_exp`）**：`Box<int>{…}` 被改写为
+  `StructLit("Box__int", [])` 后，空类型实参的 `Inst` 被 `rewrite_inst` 当原型查表，报
+  `E3025 未知泛型结构体 Box__int`。现在空实参 `Inst` 一律视为 `Named`（它已是实例）。
+- **检查器回填泛型函数返回类型（`checker.rs::check_call`）**：原型层只回 `sig.return_type`，`T` 原样漏到下游，
+  使 `local x = get(Box<int>{…}); x.value` 报 `E3006 函数 main: T 没有字段 value`、`local si: Stack<int> = st_new(0)`
+  报 `E3003`。现在按实参静态类型做一次尽力而为的 σ 推断（新增 `unify_typaram_best_effort`，冲突 / 未知一律跳过、
+  不报错）只用于回填返回类型；真正的推断失败仍由 mono 报 `E3023`，口径不变。
+- **闭包 env 槽名与 helper 形参冲突（`codegen.rs`）**：env 字段 / helper 局部 / env 填值三处统一 `cap_<原名>`
+  前缀，与 helper 固定形参 `ep/argc/a` 及闭包形参局部隔离；原先 fast / legacy 报
+  `'a' redeclared as different kind of symbol`（矩阵 S5 / S7）。
+- **返回结构体落到未标注局部后字段闭包调用（`codegen.rs`）**：新增 `fn_ret` 表，`Local` 初值为具名函数调用时
+  把返回类型登记进 `vtypes`，字段闭包调用不再落到 `lm_fatal("codegen: 无法识别的成员调用 f")`（矩阵 S3 / S9）。
+  未改检查器，认不出的成员调用仍运行期明确报错。
+- **`spawn` 拒绝口径四档统一（`checker.rs` + `main.rs`）**：从检查器抽出窄检查 `check_spawn_targets`，`run` 兜底
+  分支在执行前只调它；`check` / `build` 路径一字未动。原先 `run` / `jit` 运行时才报 `spawn 的目标函数 f 不存在`、
+  `build` 编译期报 `E3013`，现在四档同为编译期 `E3013`，stderr 逐字节一致（矩阵 S11）。
+
+### 设计与验证留档
+
+- **闭包封送矩阵 14 条形状全部四档一致**：13 条全档一致通过（S3/S5/S7/S9 由本轮修复），1 条全档一致编译期拒绝
+  （S11），0 条静默错误。落地记录写在 `docs/design/closure-marshalling.md` §9.6。
+- **泛型推断收口记录**：`docs/design/generics.md` §9（含两条「拿掉守卫必挂」的突变自证）。
+- **仍然不做**：零参泛型构造器（`T` 只在返回位置，`E3023`）、嵌套容器 `Stack<Stack<int>>` 成员调用、
+  字段 / 下标表达式直接当泛型实参。三项进 `dev/BACKLOG.md`。
+
 ## [0.21.0] - 2026-12-30（Wave-18）
 
 **泛型从「能算」走到「能装东西」：泛型结构体可用，内部实例名不再漏进报错，标准库第一次真的用上泛型。**

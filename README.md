@@ -1,7 +1,7 @@
-# Lumen v0.21.0
+# Lumen v0.22.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.21.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.22.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,9 +9,78 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本让泛型第一次能装东西：`type Box<T> = struct value: T end` 按实例生成描述符，`Box<int>` / `Box<string>` 共存、可嵌套、可带 `T[]` 字段，三档输出逐字节一致；报错里的内部实例名（`add1__string`）换成用户写法（`add1<string>`）；标准库新增 `std/seq`，一份泛型代码同时服务 `int[]` 与 `string[]`。
+这个版本把上一版自己撞出来的推断缺口收干净，并把泛型容器第一次放进标准库：同一泛型函数传正数与负数不再撞实例名、泛型结构体字面量可以直接当实参、闭包跨边界的两处原生档硬伤（env 槽名冲突、返回结构体局部没类型）全部修掉、`spawn` 拒绝口径四档统一；`std/stack` 成为第一个 `Stack<T>` 泛型容器。
 
-## v0.21.0 新增了什么
+## v0.22.0 新增了什么
+
+**推断不再闹脾气，标准库有了第一个泛型容器。**
+
+- **`std/stack`：标准库第一个泛型容器（新）**：`type Stack<T> = struct items: T[], top: int end`，导出 `st_new` / `st_push` / `st_pop` / `st_peek` / `st_len` / `st_empty`。同一程序里 `Stack<int>` 与 `Stack<string>` 各一份、互不踩；写操作返回更新后的栈（值语义，必须 `s = st_push(s, v)` 接回）。示例 `std/examples/stack_demo.lm` 三档输出与 `std/examples/expected/stack_demo.out` 逐字节一致。
+- **负字面量有静态类型了**：`-2` 以前推断不出来，导致同一泛型函数先传 `3`、再传 `-2` 会推出两个实例键、mangle 出同一个名字，报 `E3023 实例化名 take__int 与既有函数冲突`。现在 `Unary(Neg)` 按内层数值类型推断，两次调用共用同一实例。
+- **泛型结构体字面量可以直传泛型函数**：`get(Box<int>{ value = 5 })` 以前报 `E3025 未知泛型结构体 Box__int`（已实例化的字面量被当泛型原型查表）；修好之后检查器还会把泛型函数的返回类型按实参回填（`Stack<T>` → `Stack<int>`），所以 `local x = get(Box<int>{…}); x.value` 和 `local si: Stack<int> = st_new(0)` 都不再误报 `E3006` / `E3003`。
+- **闭包跨边界两处原生档硬伤（矩阵 S3/S5/S7/S9）**：闭包 env 槽名以前直接用捕获变量原名，撞上 helper 的固定形参 `a` 就 C 编译失败（`'a' redeclared as different kind of symbol`）；现在统一 `cap_<原名>` 前缀。函数返回的结构体落到未标注局部后，字段闭包调用以前落到 `lm_fatal("codegen: 无法识别的成员调用 f")`；现在按被调函数返回类型登记局部类型。矩阵 14 个形状**全部四档一致**。
+- **`spawn` 拒绝口径四档统一**：`spawn` 目标是局部闭包而不是顶层函数时，以前 `run` / `jit` 走到运行时才报 `spawn 的目标函数 f 不存在`，`build` 却在编译期报 `E3013`。现在四档都是同一条编译期 `E3013`，stderr 逐字节一致。
+
+下面是本机实跑（`README` 示例，四档逐字节一致）：
+
+```lm
+type Box<T> = struct value: T end
+
+function get<T>(b: T): T
+  return b
+end
+
+function take<T>(xs: T[], n: int): T[]
+  local k = n;
+  if k < 0 then
+    k = 0
+  end;
+  local out: T[] = [];
+  local i = 0;
+  while i < k do
+    if i < #xs then
+      push(out, xs[i])
+    end;
+    i = i + 1
+  end;
+  return out
+end
+
+function main(): int
+  local xs: int[] = [5, 3, 9];
+  print(to_string(#take(xs, 3)), to_string(#take(xs, -2)));
+
+  local b = get(Box<int> { value = 7 });
+  print(to_string(b.value));
+  return 0
+end
+```
+
+```bash
+$ lumen check r.lm && lumen run r.lm
+r.lm: ok（类型检查通过）
+3	0
+7
+$ lumen build r.lm -o r1 && ./r1        # 默认原生后端
+3	0
+7
+$ lumen build --legacy r.lm -o r2 && ./r2
+3	0
+7
+```
+
+`std/stack` 的用法（摘自上例同仓的 `std/examples/stack_demo.lm`，导入路径相对源文件）：
+
+```lm
+local s = st_new(0);       -- sample 只用来把 T 传给单态化，不会被读取
+s = st_push(s, 10);        -- 写操作返回新栈，必须接回
+s = st_push(s, 20);
+print(to_string(st_peek(s)), to_string(st_len(s)));   -- 20	2
+```
+
+> 已知限制（本轮如实登记）：① 零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只出现在返回位置、实参侧无从推断，仍报 `E3023`——标准库用「只承载类型推断、函数体不读」的 `sample: T` 形参绕过；② 字段 / 下标表达式直接当泛型实参（`get(b.value)`）仍报 `E3023`（守卫拦下，不猜）；③ 嵌套容器 `Stack<Stack<int>>` 三档实测可用，但还没进回归用例。三项都记在 `dev/BACKLOG.md`。
+
+## v0.21.0 新增了什么（历史）
 
 **泛型从「能算」到「能装东西」：泛型结构体可用，报错不再吐内部名，标准库第一次真的用上泛型。**
 
@@ -62,6 +131,15 @@ hi
 7
 hi
 9
+```
+
+`std/stack` 的用法（摘自上例同仓的 `std/examples/stack_demo.lm`，导入路径相对源文件）：
+
+```lm
+local s = st_new(0);       -- sample 只用来把 T 传给单态化，不会被读取
+s = st_push(s, 10);        -- 写操作返回新栈，必须接回
+s = st_push(s, 20);
+print(to_string(st_peek(s)), to_string(st_len(s)));   -- 20	2
 ```
 
 > 已知限制（本轮如实登记）：把泛型结构体字面量**直接**当实参传给泛型函数（`get(Box<int>{ value = 5 })`）目前推不出类型实参、报 `E3023`；先绑到带标注的局部变量（如上例）即可。这类缺口记在 `dev/BACKLOG.md`。

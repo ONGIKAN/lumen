@@ -1,0 +1,66 @@
+-- std/examples/stack_demo.lm —— std/stack.lm 泛型容器演示
+-- 说明：全部入参为固定值，不读取运行环境；解释档 / 编译档（含 --legacy）输出逐字节一致。
+import "../stack.lm"
+
+function main(): int
+  print("## stack demo");
+
+  -- int 栈：压入与后进先出
+  local si = st_new(0);
+  si = st_push(si, 10);
+  si = st_push(si, 20);
+  si = st_push(si, 30);
+  print("int peek", to_string(st_peek(si)));
+  print("int len", to_string(st_len(si)));
+  si = st_pop(si);
+  print("int pop peek", to_string(st_peek(si)));
+  print("int len after pop", to_string(st_len(si)));
+  si = st_pop(si);
+  print("int pop peek", to_string(st_peek(si)));
+  print("int len after pop", to_string(st_len(si)));
+  si = st_pop(si);
+  print("int empty", to_string(st_empty(si)));
+  print("int len after all pop", to_string(st_len(si)));
+
+  -- 空 int 栈：peek / pop 写错误槽
+  local ei = st_new(0);
+  print("empty int peek", to_string(st_peek(ei)));
+  if has_error() == 1 then
+    print("empty int peek err: " .. last_error());
+    clear_error()
+  end;
+  ei = st_pop(ei);
+  print("empty int pop len", to_string(st_len(ei)));
+  if has_error() == 1 then
+    print("empty int pop err: " .. last_error());
+    clear_error()
+  end;
+
+  -- string 栈：中文与空串
+  local ss = st_new("");
+  ss = st_push(ss, "中文");
+  ss = st_push(ss, "");
+  ss = st_push(ss, "alpha");
+  print("str peek", st_peek(ss));
+  print("str len", to_string(st_len(ss)));
+  ss = st_pop(ss);
+  print("str pop peek", st_peek(ss));
+  print("str len after pop", to_string(st_len(ss)));
+  ss = st_pop(ss);
+  print("str pop peek", st_peek(ss));
+  print("str len after pop", to_string(st_len(ss)));
+
+  -- 两栈共存：int 已空，string 栈不受影响
+  print("coexist int len", to_string(st_len(si)));
+  print("coexist str len", to_string(st_len(ss)));
+  print("str empty", to_string(st_empty(ss)));
+
+  -- 空 string 栈：peek 写错误槽返回空串
+  local es = st_new("");
+  print("empty str peek", st_peek(es));
+  if has_error() == 1 then
+    print("empty str peek err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

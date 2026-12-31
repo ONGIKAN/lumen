@@ -833,7 +833,16 @@ fn infer_exp(e: &Exp, env: &HashMap<String, Type>, ret_of: &dyn Fn(&str) -> Opti
             Exp::Name(n) => ret_of(n).unwrap_or_else(unknown),
             _ => unknown(),
         },
-        Exp::StructLit(n, args, _) => Type::Inst(n.clone(), args.clone()),
+        Exp::StructLit(n, args, _) => {
+            // 类型实参为空说明字面量已经被 `process_exp` 改写成具体实例（mangle 名，
+            // 如 `Box__int`），名字不再是泛型原型；按普通具名类型返回，避免把它当
+            // 泛型原型再查一次而误报 E3025。仍带实参的才是未实例化的泛型字面量。
+            if args.is_empty() {
+                Type::Named(n.clone())
+            } else {
+                Type::Inst(n.clone(), args.clone())
+            }
+        }
         Exp::Field(_, _) => unknown(),
         Exp::Binary(op, _, _) => match op {
             crate::ast::BinOp::Eq | crate::ast::BinOp::Ne | crate::ast::BinOp::Lt | crate::ast::BinOp::Le
@@ -841,6 +850,16 @@ fn infer_exp(e: &Exp, env: &HashMap<String, Type>, ret_of: &dyn Fn(&str) -> Opti
             _ => unknown(),
         },
         Exp::Unary(UnOp::Len, _) => Type::Int,
+        Exp::Unary(UnOp::Neg, x) => {
+            // 负字面量 / 负表达式：按被取负值的数值类型推断；内层推不出静态类型时
+            // 保留 unknown，让 match_typarams 的守卫照常报 E3023，不许默认成 int 蒙混。
+            let t = infer_exp(x, env, ret_of);
+            match t {
+                Type::Float | Type::Int | Type::Int32 | Type::Int64 => t,
+                other if is_unknown(&other) => other,
+                _ => Type::Int,
+            }
+        }
         Exp::Closure { params, ret, .. } => Type::Fn(
             params.iter().map(|p| p.ty.clone()).collect(),
             Box::new((*ret).clone()),

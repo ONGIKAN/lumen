@@ -1,4 +1,4 @@
-//! Wave-18 P2 · S3c2 闭包跨边界封送：剩余形状矩阵（只读探测包，基线 fbe5042 / v0.20.0）。
+//! Wave-19 P2 · 闭包跨边界封送：形状矩阵（S3 / S5 / S7 / S9 已修，四档实测一致）。
 //!
 //! 四档口径（`lumen --help` 与 `src/main.rs` 核实；本语言没有独立的 `--interpret`
 //! 子命令，解释档就是 `run` 关 JIT，JIT 档是 `run` 默认开 cranelift）：
@@ -8,12 +8,11 @@
 //! - `fast`：`lumen build`（默认 fast 多段 C 后端）
 //! - `legacy`：`lumen build --legacy`（旧单 TU C 后端）
 //!
-//! 本包红线：不改 `lumen/src/**`、`selfhost/**`、`std/**`，只探测建档。
 //! 全档一致的形状固化为回归用例（`closure_shapes_matrix_four_modes_agree`）；
 //! 档间不一致 / 被拒形状写成 `#[ignore]`，源码与实测结论都留在本文件里可复现，
 //! 不参与默认全量测试的红绿判定。
 //!
-//! 已有 10 个形状的结论见 `docs/design/closure-marshalling.md` §3，本文件不重复。
+//! 已有形状的结论见 `docs/design/closure-marshalling.md` §3，本文件不重复。
 
 use std::fs;
 use std::path::PathBuf;
@@ -259,6 +258,75 @@ function main(): int
 end
 "#;
 
+/// S3：闭包作实参传给 `store`，被存进结构体字段，返回后再调字段闭包。
+/// Wave-19 已修 + 四档实测：未标注局部由调用返回类型补推（codegen 登记被调函数返回类型）。
+const S3_ARG_TO_FIELD: &str = r#"
+type Wrap = struct f: fn(int) -> int end
+
+function store(f: fn(int) -> int): Wrap
+  return Wrap { f = f };
+end
+
+function main(): int
+  local w = store(function (x: int): int
+    return x * 2;
+  end);
+  print(w.f(21));
+  return 0
+end
+"#;
+
+/// S5：闭包捕获数组元素。Wave-19 已修 + 四档实测：env 槽统一加 `cap_` 前缀，
+/// 与 helper 形参（`ep` / `argc` / `a`）、闭包形参局部（`a0` / …）隔离。
+const S5_CAPTURE_ARRAY_ELEM: &str = r#"
+function main(): int
+  local a: int[] = [40];
+  local f = function (): int
+    return a[0] + 2;
+  end;
+  print(f());
+  return 0
+end
+"#;
+
+/// S7：两层闭包，外层返回中层闭包，中层再返回内层闭包，两层各捕获外层变量。
+/// Wave-19 已修 + 四档实测：两层 env 槽同样走 `cap_` 前缀隔离。
+const S7_TWO_LEVEL: &str = r#"
+function outer(a: int): fn(int) -> fn(int) -> int
+  return function (b: int): fn(int) -> int
+    return function (c: int): int
+      return a + b + c;
+    end;
+  end;
+end
+
+function main(): int
+  local h = outer(1);
+  local k = h(2);
+  print(k(3));
+  return 0
+end
+"#;
+
+/// S9：结构体在函数内构造、按值返回，回到 main 后调字段闭包。
+/// Wave-19 已修 + 四档实测：与 S3 同一根因（返回结构体局部类型未推断）。
+const S9_STRUCT_RETURN: &str = r#"
+type Box = struct f: fn(int) -> int end
+
+function make(): Box
+  local b = Box { f = function (x: int): int
+    return x + 5;
+  end };
+  return b;
+end
+
+function main(): int
+  local b = make();
+  print(b.f(37));
+  return 0
+end
+"#;
+
 const AGREED: &[Case] = &[
     Case { name: "s1_cross_fn_field", src: S1_CROSS_FN_FIELD, want: "42\n" },
     Case { name: "s2_return_bound", src: S2_RETURN_BOUND, want: "13\n105\n" },
@@ -269,6 +337,10 @@ const AGREED: &[Case] = &[
     Case { name: "s12_capture_map_elem", src: S12_CAPTURE_MAP_ELEM, want: "42\n" },
     Case { name: "s13_array_struct_closure", src: S13_ARRAY_STRUCT_CLOSURE, want: "42\n" },
     Case { name: "s14_arg_called_twice", src: S14_ARG_CALLED_TWICE, want: "25\n" },
+    Case { name: "s3_arg_to_field_delay_call", src: S3_ARG_TO_FIELD, want: "42\n" },
+    Case { name: "s5_capture_array_elem", src: S5_CAPTURE_ARRAY_ELEM, want: "42\n" },
+    Case { name: "s7_two_level_closure", src: S7_TWO_LEVEL, want: "6\n" },
+    Case { name: "s9_struct_return_field", src: S9_STRUCT_RETURN, want: "42\n" },
 ];
 
 #[test]
@@ -327,158 +399,9 @@ fn closure_shapes_matrix_four_modes_agree() {
 // ---------- 档间不一致 / 被拒形状（#[ignore]，仅留档，不参与默认红绿判定） ----------
 //
 // 为什么用 #[ignore]：这些形状在解释 / JIT 档可跑，原生两档在代码生成或检查期失败，
-// 属于待修缺陷；写成普通用例会让 `cargo test` 整批变红，挡住既有 287 个绿色用例。
-// 实测基线（worktree fbe5042）记录在各用例注释里；修好后把对应形状挪回 AGREED 即可。
-
-/// S3：闭包作实参传给 `store`，被存进结构体字段，返回后再调字段闭包。
-///
-/// Wave-18 实测基线：
-/// - interp / jit：rc=0，stdout `42`；
-/// - fast / legacy：rc=1，C 编译失败，`lm_fn_main` 里
-///   `lm_fatal("codegen: 无法识别的成员调用 f")`。
-/// 根因：代码生成只为「带标注的局部 / 闭包字面量 / 结构体字面量」往 `vtypes` 记类型，
-/// 由函数调用返回得到的结构体局部（`local w = store(...)`）类型查不到，字段 Fn 类型
-/// 推断落空，调用落到方法分派兜底。给局部加标注 `local w: Wrap = store(...)` 可绕过。
-#[test]
-#[ignore = "Wave-18 实测：fast/legacy 代码生成失败（本地结构体类型未推断），见 docs/design/closure-marshalling.md Wave-18 形状矩阵"]
-fn s3_arg_to_field_delay_call() {
-    let src = r#"
-type Wrap = struct f: fn(int) -> int end
-
-function store(f: fn(int) -> int): Wrap
-  return Wrap { f = f };
-end
-
-function main(): int
-  local w = store(function (x: int): int
-    return x * 2;
-  end);
-  print(w.f(21));
-  return 0
-end
-"#;
-    let proj = std::env::temp_dir().join(format!("lumen-csm-s3-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&proj);
-    fs::create_dir_all(&proj).unwrap();
-    let file = proj.join("main.lm");
-    fs::write(&file, src).unwrap();
-
-    for (label, o) in four_tiers(&proj, &file) {
-        eprintln!("[s3 / {}] rc={} stdout={:?} stderr={:?}", label, o.code, o.stdout, o.stderr);
-    }
-    let _ = fs::remove_dir_all(&proj);
-}
-
-/// S5：闭包捕获数组元素。
-///
-/// Wave-18 实测基线：
-/// - interp / jit：rc=0，stdout `42`；
-/// - fast / legacy：rc=1，C 编译失败，helper 形参固定名为 `lm_val* a`，
-///   捕获局部也叫 `a` 时 env 槽 `lm_val a = lm_clone(e->a);` 重定义
-///   （`‘a’ redeclared as different kind of symbol`）。
-/// 根因：env 槽位直接用捕获变量原名，未与 helper 形参 / 其他槽位做名字隔离。
-/// 把捕获局部改名为 `arr` 可绕过。
-#[test]
-#[ignore = "Wave-18 实测：fast/legacy 代码生成失败（env 槽名与 helper 形参 C 标识符冲突），见矩阵表"]
-fn s5_capture_array_elem() {
-    let src = r#"
-function main(): int
-  local a: int[] = [40];
-  local f = function (): int
-    return a[0] + 2;
-  end;
-  print(f());
-  return 0
-end
-"#;
-    let proj = std::env::temp_dir().join(format!("lumen-csm-s5-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&proj);
-    fs::create_dir_all(&proj).unwrap();
-    let file = proj.join("main.lm");
-    fs::write(&file, src).unwrap();
-
-    for (label, o) in four_tiers(&proj, &file) {
-        eprintln!("[s5 / {}] rc={} stdout={:?} stderr={:?}", label, o.code, o.stdout, o.stderr);
-    }
-    let _ = fs::remove_dir_all(&proj);
-}
-
-/// S7：两层闭包，外层返回中层闭包，中层再返回内层闭包，两层各捕获外层变量。
-///
-/// Wave-18 实测基线：
-/// - interp / jit：rc=0，stdout `6`；
-/// - fast / legacy：rc=1，C 编译失败，与 S5 同一类 env 槽名冲突
-///   （捕获名 `a`/`b`/`c` 撞上 helper 形参 `a`），另报 `subscripted value is neither
-///   array nor pointer nor vector`。
-/// 把捕获局部改名为 `va`/`vb`/`vc` 可绕过。
-#[test]
-#[ignore = "Wave-18 实测：fast/legacy 代码生成失败（两层闭包 env 槽名冲突），见矩阵表"]
-fn s7_two_level_closure() {
-    let src = r#"
-function outer(a: int): fn(int) -> fn(int) -> int
-  return function (b: int): fn(int) -> int
-    return function (c: int): int
-      return a + b + c;
-    end;
-  end;
-end
-
-function main(): int
-  local h = outer(1);
-  local k = h(2);
-  print(k(3));
-  return 0
-end
-"#;
-    let proj = std::env::temp_dir().join(format!("lumen-csm-s7-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&proj);
-    fs::create_dir_all(&proj).unwrap();
-    let file = proj.join("main.lm");
-    fs::write(&file, src).unwrap();
-
-    for (label, o) in four_tiers(&proj, &file) {
-        eprintln!("[s7 / {}] rc={} stdout={:?} stderr={:?}", label, o.code, o.stdout, o.stderr);
-    }
-    let _ = fs::remove_dir_all(&proj);
-}
-
-/// S9：结构体在函数内构造、按值返回，回到 main 后调字段闭包。
-///
-/// Wave-18 实测基线：
-/// - interp / jit：rc=0，stdout `42`；
-/// - fast / legacy：rc=1，与 S3 同一根因：返回结构体局部类型未推断，
-///   `lm_fatal("codegen: 无法识别的成员调用 f")`。
-/// 给局部加标注 `local b: Box = make()` 可绕过。
-#[test]
-#[ignore = "Wave-18 实测：fast/legacy 代码生成失败（返回结构体局部类型未推断），见矩阵表"]
-fn s9_struct_return_field() {
-    let src = r#"
-type Box = struct f: fn(int) -> int end
-
-function make(): Box
-  local b = Box { f = function (x: int): int
-    return x + 5;
-  end };
-  return b;
-end
-
-function main(): int
-  local b = make();
-  print(b.f(37));
-  return 0
-end
-"#;
-    let proj = std::env::temp_dir().join(format!("lumen-csm-s9-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&proj);
-    fs::create_dir_all(&proj).unwrap();
-    let file = proj.join("main.lm");
-    fs::write(&file, src).unwrap();
-
-    for (label, o) in four_tiers(&proj, &file) {
-        eprintln!("[s9 / {}] rc={} stdout={:?} stderr={:?}", label, o.code, o.stdout, o.stderr);
-    }
-    let _ = fs::remove_dir_all(&proj);
-}
+// 属于待修缺陷；写成普通用例会让 `cargo test` 整批变红，挡住既有绿色用例。
+// S3 / S5 / S7 / S9 已于 Wave-19 修复，四档实测一致，已挪回上面的 AGREED 集合；
+// 本段落前的 Wave-18 实测记录保留在 Git 历史里。
 
 /// S11：闭包值进 `spawn`。
 ///

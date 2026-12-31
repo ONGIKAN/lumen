@@ -48,7 +48,40 @@
 | 新：`std/seq` | **已合并**。8 个泛型导出 `sq_sum/contains/index_of/reverse/take/skip/min/max`，`int[]`/`string[]` 全通（`sq_sum` 另支持 `float[]`）；空表写错误槽、take/skip 夹紧、`index_of` 未命中 `-1` | `lumen/tests/stdlib_seq.rs`（三档对拍 + 黄金输出）；`std/examples/expected/seq_demo.out` |
 | 新（缺陷） | **G2 推断缺口**（复核 P3-D1）：`Neg(Int)` 在 `infer_exp` 未推断为 `int`，导致 `sq_take(xs, -2)` 报 E3023；另：泛型函数实参为结构体**字面量**或未标注局部变量时推不出类型实参（`get(Box<int>{…})` 报 E3023，`local a: Box<int> = …` 后可通） | 见 `std/examples/seq_demo.lm` 写法与 README「已知限制」；下一轮首选 #1 |
 
-## 排队（Wave 18 收盘重排，2026-12-30 → 下一轮开工先看这里）
+## 已结案（Wave 19 收盘，2026-12-31，v0.22.0）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| G2-infer | **已合并**。① `infer_exp` 给 `Unary(Neg)` 按内层数值类型推断（`-2` 不再落到 unknown），同一泛型函数正负实参共用同一实例、`take(xs,3)`+`take(xs,-2)` 四档 `3 0`；② 空类型实参的结构体字面量推断为 `Named(mangle)`，`get(Box<int>{…})` 不再报 `E3025 未知泛型结构体 Box__int`；③ **追加**：`checker.rs::check_call` 泛型分支按实参静态类型做尽力而为 σ 推断回填返回类型（新增 `unify_typaram_best_effort`），`local x = get(...); x.value` 不再 `E3006`、`local si: Stack<int> = st_new(0)` 不再 `E3003`。两条主修复做过「拿掉守卫必挂」突变自证 | `lumen/tests/generics_infer.rs`（9 例：6 正向四档对拍 + 3 负向）；`docs/design/generics.md` §9 |
+| S3c2-fix1 | **已合并**。`gen_closure` 的 env 字段 / helper 局部 / env 填值三处统一 `cap_<原名>` 前缀，与 helper 形参 `ep/argc/a` 和闭包形参局部 `a0/a1/…` 隔离；矩阵 S5 `42`、S7 `6` 四档逐字节一致 | `lumen/src/codegen.rs`；`lumen/tests/closure_shapes_matrix.rs`（S5/S7 进 AGREED）；`docs/design/closure-marshalling.md` §9.6 |
+| S3c2-fix2 | **已合并**。新增 `fn_ret` 表；`Local` 初值为具名函数调用时把返回类型登记进 `vtypes`，字段闭包调用不再落到 `lm_fatal("无法识别的成员调用 f")`；认不出的成员调用仍运行期明确报错（未回退静默） | 同上（S3 `42`、S9 `42` 四档一致） |
+| S11 spawn 口径 | **已合并**。抽出窄检查 `check_spawn_targets`，`run` 兜底分支执行前只调它；`check`/`build` 路径未改。四档同为 `error[E3013] 函数 main: spawn 只能作用于顶层函数，f 不是`，stderr 逐字节一致 | `lumen/tests/spawn_reject.rs`（2 负向四档 + 1 正向）；`docs/design/closure-marshalling.md` §9.6 |
+| 新：`std/stack` | **已合并**。标准库第一个泛型容器 `Stack<T>`：`st_new/push/pop/peek/len/empty`，`Stack<int>` 与 `Stack<string>` 同程序共存，三档与黄金输出逐字节一致；空栈写错误槽 | `lumen/tests/stdlib_stack.rs`；`std/examples/expected/stack_demo.out`；`docs/std.md` §2.14 |
+| 新（发现） | **泛型实参仍是「字面量才行」**：字段 / 下标表达式直传泛型函数（`get(b.value)`）报 `E3023`；零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只在返回位置、无从推断（`E3023`）；嵌套容器 `Stack<Stack<int>>` 三档实测可用但**未进回归** | 复核实测（见 `dev/reviews/2026-12-31-wave19.md`）；三条都进下方排队 |
+
+## 排队（Wave 19 收盘重排，2026-12-31 → 下一轮开工先看这里）
+
+| # | 工作包 | 阻塞/风险 | 状态 |
+|---|---|---|---|
+| G2-infer-2 | **泛型实参推断二期**：把 `infer_exp` 的实参推断从「字面量 / 变量」扩到**字段访问与下标表达式**（`get(b.value)`、`get(fs[0])`），并把零参泛型构造器改成**预期类型驱动**（`local s: Stack<int> = st_new()` 用注解反推 T，mono 侧接一个 expected 通道） | 动 `mono.rs` + `checker.rs`（返回类型回填已在那里，改动面可控）；注意别把「真推不出」变成猜 | 排队（**次日首选 #1**） |
+| std-geo | **第二个泛型容器 + 嵌套固化**：`std/queue.lm`（`Queue<T>`，head/tail 双下标环形，值语义同 stack），并把 `Stack<Stack<int>>` 的实测固化成回归用例 | 只新增 `.lm` 与测试，不碰 `lumen/src`；必须先确认环形复用的边界（pop 后 head 推进）在值拷贝下不回写 | 排队（**次日首选 #2**） |
+| G4-a | **G4 第一步：同名普通函数与泛型函数共存**（或先做类型擦除设计增量） | 动 `mono.rs`+`checker.rs` 名字解析；需先出设计增量，不能边写边改口径 | 排队（中） |
+| S41 遗留 | 三处口径：`rt.rs` 被调闭包仍说「不是函数的值」；`fetch_add` 原生/解释文案形状不一致；解释档 `Value::Func` 词表仍留「函数」 | `rt.rs` 一开就要 `sync_rt.py` + `selfhost/rt.c` + 严格 gcc + 三轮整链编译，单开一个包 | 排队（低） |
+| P1-D1 | 调试打印仍出实例名（`Box__int {value = 5}`）；`run` 兜底路径「不是泛型结构体」文案精度不如 check/build | 小口径，随 G2-infer-2 同人带 | 排队（低） |
+| S18b / S10 | 跨平台发行清单、Windows FFI | 无 macOS / Windows 机器 | 排队（低） |
+
+### Wave-19 次日首选（下一轮开工直接照这个排）
+
+1. **G2-infer-2：泛型实参推断二期**——今天把「字面量 / 变量」通了，字段与下标表达式还是
+   `E3023`（`get(b.value)` 实测仍挂），零参构造器还在靠 `sample: T` 形参绕。这两条是**今天新量出来的**
+   用户可见缺口，且都在已经改顺手的那两个文件里，明天首选。
+2. **std/queue + 嵌套回归固化**——`std/stack` 已经把「泛型容器怎么写」的口径立起来了（值语义、
+   错误槽、黄金输出、三档对拍），照抄一遍就是第二个容器；顺手把今天实测可用但没进回归的
+   `Stack<Stack<int>>` 固化成用例，别让能力在文档里裸奔。
+3. **G4 第一步（设计增量优先）**——泛型的最后一块硬骨头（同名普通/泛型共存、类型擦除）。明天
+   先交设计增量与判定口径，不直接写码，免得又出现「改完发现档间不一致」。
+
+## 排队（Wave 18 收盘重排，2026-12-30 ；历史，已被上方 Wave-19 重排取代）
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|
@@ -61,7 +94,7 @@
 | S18b | 跨平台发行清单仍只有静态口径 | 无 macOS/Windows 机器 | 排队（低） |
 | S10 | Windows FFI（`extern` 到 `kernel32`） | 无 Windows 机器 | 排队（低） |
 
-### Wave-18 次日首选（下一轮开工直接照这个排）
+### Wave-18 次日首选（历史，已于 Wave-19 全部执行）
 
 1. **G2 推断缺口收口**——这是本轮自己撞出来的坑，而且用户**直接踩得到**：`sq_take(xs, -2)` 报 E3023、
    `get(Box<int>{…})` 报 E3023。两处都在 `mono.rs::infer_exp`，一次修完带用例，顺便把 README 里

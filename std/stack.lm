@@ -1,0 +1,72 @@
+-- std/stack.lm —— 标准库第一个泛型容器：后进先出栈（G3 泛型结构体）
+--
+-- 口径（锁死，调用方务必阅读）：
+-- 1. 容器类型：`Stack<T>` 为 G3 泛型结构体，字段顺序即 ABI，后续加字段只能追加在末尾；
+--    目前元素类型实测可实例化为 `int` 与 `string`，同一程序里两个实例共存、互不踩。
+-- 2. 值语义（务必注意）：结构体按值拷贝，数组字段共享底层缓冲，标量字段（top）在被调函数
+--    里的修改**不会**回写调用方。因此所有写操作（`st_push` / `st_pop`）都返回更新后的
+--    栈，调用方必须重新接回：`s = st_push(s, v)`；丢弃返回值等于本次写操作丢失。
+-- 3. 错误约定：本模块无异常、无 Result；空栈上 `st_pop` / `st_peek` 先写全局错误槽
+--    （`set_error`），再按契约返回（`st_pop` 原样返回空栈，`st_peek` 返回元素零值）；
+--    调用方用 `has_error()` / `last_error()` / `clear_error()` 读取并清除。
+-- 4. 边界与不支持的形状（基线 v0.21.0 实测，未硬凑）：
+--    - 嵌套 `Stack<Stack<int>>`：v0.22.0 起三档（解释 / fast / legacy）实测可用
+--      （`st_peek(st_peek(outer))` 取回元素，与预期一致）；尚未进回归用例，按"实测可用、
+--      未固化"对待。
+--    - 零参构造器 `st_new<T>(): Stack<T>`：类型参数只出现在返回位置，原型层与单态化层
+--      均报 E3023 无法从实参推断；故 `st_new` 用一个仅承载类型推断的形参 `sample: T`，
+--      函数体不读取它，返回的仍是空栈。
+--    - 局部变量可以写 `local si: Stack<int> = st_new(0)`：v0.22.0 起检查层会把泛型函数的
+--      返回类型按实参回填（`Stack<T>` → `Stack<int>`），注解与返回值口径一致。
+
+module stack
+  -- 字段顺序即 ABI：items 为元素缓冲（与栈体共享底层数组），top 为栈顶元素个数。
+  type Stack<T> = struct items: T[], top: int end
+
+  -- 新建空栈。`sample` 仅用于把 T 传给单态化（基线不支持零参泛型构造器，见模块头注释），
+  -- 函数体不读取它；返回的栈长度为 0。
+  export function st_new<T>(sample: T): Stack<T>
+    local items: T[] = [];
+    return Stack<T>{items = items, top = 0}
+  end
+
+  -- 压入元素 v，返回压入后的新栈；调用方必须重新接回 `s = st_push(s, v)`。
+  export function st_push<T>(s: Stack<T>, v: T): Stack<T>
+    push(s.items, v);
+    s.top = s.top + 1;
+    return s
+  end
+
+  -- 弹出栈顶元素：先把被弹槽位写成元素零值，再回传减长后的栈。
+  -- 空栈时写错误槽并原样返回。
+  export function st_pop<T>(s: Stack<T>): Stack<T>
+    if s.top == 0 then
+      set_error("st_pop: 空栈");
+      return s
+    end;
+    local zero: T;
+    s.items[s.top - 1] = zero;
+    s.top = s.top - 1;
+    return s
+  end
+
+  -- 读取栈顶元素（不弹出）。空栈写错误槽并返回元素零值（int 0 / string ""）。
+  export function st_peek<T>(s: Stack<T>): T
+    if s.top == 0 then
+      set_error("st_peek: 空栈");
+      local zero: T;
+      return zero
+    end;
+    return s.items[s.top - 1]
+  end
+
+  -- 栈内元素个数。
+  export function st_len<T>(s: Stack<T>): int
+    return s.top
+  end
+
+  -- 是否为空栈。
+  export function st_empty<T>(s: Stack<T>): bool
+    return s.top == 0
+  end
+end

@@ -176,6 +176,8 @@ pub struct Cg<'a> {
     sig: HashMap<String, FnSig>,
     /// 每个函数的形参静态类型：调用点据此把类型传给实参生成（数组字面量需要它选表示）
     fn_params: HashMap<String, Vec<Type>>,
+    /// 每个函数 / extern 的声明返回类型：调用返回的局部据此补推静态类型（结构体字段寻址）
+    fn_ret: HashMap<String, Type>,
     /// 本模块拥有（需要生成定义）的结构体描述符；None = 全部拥有（单文件编译）
     owned_structs: Option<std::collections::HashSet<String>>,
     /// 本模块是否生成 extern 包装定义（分单元编译时只有第一个模块为 true，避免重复符号）
@@ -222,9 +224,20 @@ impl<'a> Cg<'a> {
         }
         let mut sig = HashMap::new();
         let mut fn_params: HashMap<String, Vec<Type>> = HashMap::new();
+        let mut fn_ret: HashMap<String, Type> = HashMap::new();
         for item in &prog.items {
-            if let Item::Func(f) = item {
-                fn_params.insert(f.name.clone(), f.params.iter().map(|p| p.ty.clone()).collect());
+            match item {
+                Item::Func(f) => {
+                    fn_params.insert(
+                        f.name.clone(),
+                        f.params.iter().map(|p| p.ty.clone()).collect(),
+                    );
+                    fn_ret.insert(f.name.clone(), f.ret.clone());
+                }
+                Item::Extern(e) => {
+                    fn_ret.insert(e.name.clone(), e.ret.clone());
+                }
+                Item::Struct(_) => {}
             }
         }
         // 函数名 → 源文件 basename：致命错误报位置时只用文件名，不带绝对路径。
@@ -281,6 +294,7 @@ impl<'a> Cg<'a> {
             vtypes: HashMap::new(),
             sig,
             fn_params,
+            fn_ret,
             owned_structs: None,
             own_wrappers: true,
             cur_ret: K::Box,
@@ -977,6 +991,17 @@ impl<'a> Cg<'a> {
                                 .insert(b.name.clone(), Type::Fn(ptys, Box::new(ret.clone())));
                         } else if let Some(Type::Fn(..)) = &b.ty {
                             self.vtypes.insert(b.name.clone(), b.ty.clone().unwrap());
+                        } else if let Exp::Call(callee, _) = e {
+                            // 调用返回的局部：补推被调函数的声明返回类型。
+                            // 否则结构体局部查不到类型，字段 Fn 推断落空，字段闭包调用
+                            // 会掉到方法分派兜底（S3 / S9）。Void 返回不登记。
+                            if let Exp::Name(n) = callee.as_ref() {
+                                if let Some(t) = self.fn_ret.get(n).cloned() {
+                                    if !matches!(t, Type::Void) {
+                                        self.vtypes.insert(b.name.clone(), t);
+                                    }
+                                }
+                            }
                         }
                         // 结构体数组：P[] 且全标量、用法安全 → 内联布局，描述符只存一份
                         if self.fast && self.sarrs.contains(&b.name) {
@@ -2610,7 +2635,9 @@ impl<'a> Cg<'a> {
 
         let mut hdr = String::from("typedef struct {");
         for c in &caps {
-            hdr.push_str(&format!(" lm_val {};", c));
+            // env 槽统一加 cap_ 前缀：避免捕获名撞上 helper 形参（ep / argc / a）、
+            // 闭包形参局部（a0 / a1 / …）或其他槽位（S5 / S7 的 C 重定义冲突）。
+            hdr.push_str(&format!(" lm_val cap_{};", c));
         }
         hdr.push_str(if caps.is_empty() { " char _unused; }" } else { " }" });
         hdr.push_str(&format!(" lm_cl_{}_env;\n", id));
@@ -2629,8 +2656,9 @@ impl<'a> Cg<'a> {
             self.emit("(void)ep;");
         }
         for c in &caps {
-            self.emit(&format!("lm_val {} = lm_clone(e->{});", c, c));
-            sc.insert(c.clone(), c.clone());
+            let slot = format!("cap_{}", c);
+            self.emit(&format!("lm_val {} = lm_clone(e->{});", slot, slot));
+            sc.insert(c.clone(), slot);
             ksc.insert(c.clone(), K::Box);
         }
         for (i, p) in params.iter().enumerate() {
@@ -2674,7 +2702,7 @@ impl<'a> Cg<'a> {
             id, id, id, id
         ));
         for (c, v) in &cap_vals {
-            self.emit(&format!("env{}->{} = lm_clone({});", id, c, v));
+            self.emit(&format!("env{}->cap_{} = lm_clone({});", id, c, v));
         }
         format!("lm_mkfn(lm_cl_{}, env{})", id, id)
     }

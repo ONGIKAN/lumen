@@ -294,10 +294,25 @@ fn main() -> ExitCode {
                     }
                 }
                 _ => {
-                // 解释执行兜底路径沿用 G2 口径：原型层检查不在解释前强制中止
-                // （内建类型不符文案三档回归网依赖解释档走到运行时再报错）；
-                // 类型错误口径以 `lumen check` / `lumen build` 为准。
-                let mono = match lumen::mono::monomorphize_with_map(&prog) {
+                    // 解释执行兜底路径沿用 G2 口径：原型层检查不在解释前强制中止
+                    // （内建类型不符文案三档回归网依赖解释档走到运行时再报错）；
+                    // 类型错误口径以 `lumen check` / `lumen build` 为准。
+                    // 唯一例外：`spawn` 目标必须是顶层函数——这一条在解释档 / JIT 档
+                    // 也要执行前拦下，与 check / build 同一条 E3013；窄检查只过这一项，
+                    // 不把整条类型检查器塞进 run 路径。
+                    let spawn_errs = lumen::checker::check_spawn_targets(&prog);
+                    if !spawn_errs.is_empty() {
+                        for e in &spawn_errs {
+                            eprintln!("{}: {}", path, e);
+                        }
+                        eprintln!(
+                            "{}: {} 个类型错误，编译中止（LUMEN_NO_CHECK=1 可跳过）",
+                            path,
+                            spawn_errs.len()
+                        );
+                        return ExitCode::from(1);
+                    }
+                    let mono = match lumen::mono::monomorphize_with_map(&prog) {
                     Ok((p, n, friendly)) => (p, n, friendly),
                     Err(errs) => {
                         for e in &errs {

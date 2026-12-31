@@ -110,10 +110,224 @@ pub(crate) fn ty_str(t: &Type) -> String {
     }
 }
 
+/// 尽力而为地把形参类型 `p`（可能含类型变量）与实参静态类型 `a` 对齐，收集 σ。
+///
+/// 与 `mono::match_typarams` 的分工：那边是**判定**（冲突就报 E3023），这边只是
+/// **回填返回类型**用的近似推断——冲突 / 未知一律跳过，不报错。调用方拿到的 σ
+/// 只用来替换泛型函数的返回类型，让 `local x = get(Box<int>{…}); x.value`
+/// 这类下游写法能查到字段（否则会误报 E3006）。
+fn unify_typaram_best_effort(
+    p: &Type,
+    a: &Type,
+    tps: &[String],
+    sigma: &mut HashMap<String, Type>,
+) {
+    match (p, a) {
+        (Type::Named(n), got) if tps.contains(n) => {
+            if matches!(got, Type::Void) {
+                return;
+            }
+            if let Some(prev) = sigma.get(n) {
+                if prev != got {
+                    return; // 冲突交给 mono 判定，这里不覆盖
+                }
+            }
+            sigma.insert(n.clone(), got.clone());
+        }
+        (Type::Array(x), Type::Array(y))
+        | (Type::Ptr(x), Type::Ptr(y))
+        | (Type::Chan(x), Type::Chan(y))
+        | (Type::Future(x), Type::Future(y))
+        | (Type::Shared(x), Type::Shared(y)) => unify_typaram_best_effort(x, y, tps, sigma),
+        (Type::Map(k1, v1), Type::Map(k2, v2)) => {
+            unify_typaram_best_effort(k1, k2, tps, sigma);
+            unify_typaram_best_effort(v1, v2, tps, sigma);
+        }
+        (Type::Fn(ps1, r1), Type::Fn(ps2, r2)) => {
+            for (x, y) in ps1.iter().zip(ps2.iter()) {
+                unify_typaram_best_effort(x, y, tps, sigma);
+            }
+            unify_typaram_best_effort(r1, r2, tps, sigma);
+        }
+        (Type::Inst(p1, ps1), Type::Inst(p2, ps2)) if p1 == p2 => {
+            for (x, y) in ps1.iter().zip(ps2.iter()) {
+                unify_typaram_best_effort(x, y, tps, sigma);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn check(prog: &Program) -> Vec<CkError> {
     let mut ck = Ck::new(prog);
     ck.run();
     ck.errors
+}
+
+/// 窄检查：只校验每个 `spawn` 的目标是否为顶层函数。
+///
+/// 完整类型检查由 [`check`] 承担；`run` 兜底路径按 G2 口径不在解释前强制中止
+/// 整条类型检查（内建类型不符等回归网依赖解释档走到运行时再报错），但
+/// `spawn` 目标不是顶层函数这一条，解释档 / JIT 档必须在执行前拦下，
+/// 与 `lumen check` / `lumen build` 给出同一条 E3013。
+///
+/// 本函数只做「目标名是否在顶层函数表 / 泛型原型表」这一项判定：
+/// 不查类型标注、不查实参签名、不收集其它类型错误，避免把 run 路径既有的
+/// 运行时报错口径污染掉。判定分支与 [`check`] 里 `Exp::Spawn` 那条一致。
+pub fn check_spawn_targets(prog: &Program) -> Vec<CkError> {
+    let mut top: HashSet<String> = HashSet::new();
+    let mut generic: HashSet<String> = HashSet::new();
+    for item in &prog.items {
+        if let Item::Func(f) = item {
+            if !f.typarams.is_empty() {
+                generic.insert(f.name.clone());
+            }
+            top.insert(f.name.clone());
+        }
+    }
+    let mut errs: Vec<CkError> = Vec::new();
+    for item in &prog.items {
+        if let Item::Func(f) = item {
+            spawn_check_block(&f.body, &f.name, &top, &generic, &mut errs);
+        }
+    }
+    errs
+}
+
+fn spawn_err(fname: &str, code: &'static str, msg: String, pos: Option<crate::token::Pos>) -> CkError {
+    let msg = if fname.is_empty() {
+        msg
+    } else {
+        format!("函数 {}: {}", fname, msg)
+    };
+    CkError { code, msg, pos }
+}
+
+fn spawn_check_block(
+    b: &Block,
+    fname: &str,
+    top: &HashSet<String>,
+    generic: &HashSet<String>,
+    errs: &mut Vec<CkError>,
+) {
+    for (i, s) in b.stats.iter().enumerate() {
+        let pos = b.poss.get(i).copied();
+        spawn_check_stat(s, fname, pos, top, generic, errs);
+    }
+}
+
+fn spawn_check_stat(
+    s: &Stat,
+    fname: &str,
+    pos: Option<crate::token::Pos>,
+    top: &HashSet<String>,
+    generic: &HashSet<String>,
+    errs: &mut Vec<CkError>,
+) {
+    match s {
+        Stat::Local { init, .. } => {
+            for e in init {
+                spawn_check_exp(e, fname, pos, top, generic, errs);
+            }
+        }
+        Stat::Assign { value, .. } => spawn_check_exp(value, fname, pos, top, generic, errs),
+        Stat::Call(e) => spawn_check_exp(e, fname, pos, top, generic, errs),
+        Stat::If { arms, els } => {
+            for (c, blk) in arms {
+                spawn_check_exp(c, fname, pos, top, generic, errs);
+                spawn_check_block(blk, fname, top, generic, errs);
+            }
+            if let Some(e) = els {
+                spawn_check_block(e, fname, top, generic, errs);
+            }
+        }
+        Stat::While { cond, body } => {
+            spawn_check_exp(cond, fname, pos, top, generic, errs);
+            spawn_check_block(body, fname, top, generic, errs);
+        }
+        Stat::ForNum { lo, hi, step, body, .. } => {
+            spawn_check_exp(lo, fname, pos, top, generic, errs);
+            spawn_check_exp(hi, fname, pos, top, generic, errs);
+            if let Some(st) = step {
+                spawn_check_exp(st, fname, pos, top, generic, errs);
+            }
+            spawn_check_block(body, fname, top, generic, errs);
+        }
+        Stat::ForIn { iter, body, .. } => {
+            spawn_check_exp(iter, fname, pos, top, generic, errs);
+            spawn_check_block(body, fname, top, generic, errs);
+        }
+        Stat::Return(Some(e)) => spawn_check_exp(e, fname, pos, top, generic, errs),
+        Stat::Return(None) | Stat::Break | Stat::Continue => {}
+    }
+}
+
+fn spawn_check_exp(
+    e: &Exp,
+    fname: &str,
+    pos: Option<crate::token::Pos>,
+    top: &HashSet<String>,
+    generic: &HashSet<String>,
+    errs: &mut Vec<CkError>,
+) {
+    match e {
+        Exp::Spawn(name, args) => {
+            if generic.contains(name) {
+                errs.push(spawn_err(
+                    fname,
+                    "E3022",
+                    format!("泛型函数 {} 尚未实例化（G1 只有骨架，实例化在 G2）", name),
+                    pos,
+                ));
+            } else if !top.contains(name) {
+                errs.push(spawn_err(
+                    fname,
+                    "E3013",
+                    format!("spawn 只能作用于顶层函数，{} 不是", name),
+                    pos,
+                ));
+            }
+            for a in args {
+                spawn_check_exp(a, fname, pos, top, generic, errs);
+            }
+        }
+        Exp::Closure { body, .. } => spawn_check_block(body, fname, top, generic, errs),
+        Exp::Unary(_, a) | Exp::SharedCtor(_, a) => {
+            spawn_check_exp(a, fname, pos, top, generic, errs)
+        }
+        Exp::Binary(_, a, b) | Exp::Index(a, b) => {
+            spawn_check_exp(a, fname, pos, top, generic, errs);
+            spawn_check_exp(b, fname, pos, top, generic, errs);
+        }
+        Exp::Call(c, args) => {
+            spawn_check_exp(c, fname, pos, top, generic, errs);
+            for a in args {
+                spawn_check_exp(a, fname, pos, top, generic, errs);
+            }
+        }
+        Exp::Field(a, _) => spawn_check_exp(a, fname, pos, top, generic, errs),
+        Exp::ArrayLit(items) => {
+            for a in items {
+                spawn_check_exp(a, fname, pos, top, generic, errs);
+            }
+        }
+        Exp::MapLit(entries) => {
+            for en in entries {
+                if let MapKey::Expr(k) = &en.key {
+                    spawn_check_exp(k, fname, pos, top, generic, errs);
+                }
+                spawn_check_exp(&en.val, fname, pos, top, generic, errs);
+            }
+        }
+        Exp::StructLit(_, _, fields) => {
+            for (_, v) in fields {
+                spawn_check_exp(v, fname, pos, top, generic, errs);
+            }
+        }
+        Exp::ChanCtor(_, cap) => spawn_check_exp(cap, fname, pos, top, generic, errs),
+        Exp::Question(x, _) => spawn_check_exp(x, fname, pos, top, generic, errs),
+        Exp::Int(_) | Exp::Float(_) | Exp::Str(_) | Exp::Bool(_) | Exp::Name(_) => {}
+    }
 }
 
 struct Ck<'a> {
@@ -138,6 +352,8 @@ struct Ck<'a> {
     generic_structs: HashSet<String>,
     /// G3：泛型结构体原型名 → 类型参数名表，供实例化对齐类型实参。
     generic_typarams: HashMap<String, Vec<String>>,
+    /// Wave-19：泛型函数名 → 类型参数名表，供 `check_call` 回填返回类型（只做尽力推断）。
+    generic_fn_typarams: HashMap<String, Vec<String>>,
     errors: Vec<CkError>,
 }
 
@@ -160,6 +376,7 @@ impl<'a> Ck<'a> {
             generic_funcs: HashSet::new(),
             generic_structs: HashSet::new(),
             generic_typarams: HashMap::new(),
+            generic_fn_typarams: HashMap::new(),
             errors: Vec::new(),
         }
     }
@@ -237,6 +454,8 @@ impl<'a> Ck<'a> {
                     }
                     if !f.typarams.is_empty() {
                         self.generic_funcs.insert(f.name.clone());
+                        self.generic_fn_typarams
+                            .insert(f.name.clone(), f.typarams.clone());
                     }
                     self.funcs.insert(
                         f.name.clone(),
@@ -1238,12 +1457,31 @@ impl<'a> Ck<'a> {
         if let Exp::Name(n) = callee {
             // G2：泛型原型在 mono 阶段按实参类型单态化；这里只宽松检查实参表达式
             // 本身，不做形参可赋值判定（形参类型里还有类型变量占位）。
+            //
+            // 但**返回类型**不能把类型变量原样交出去：`local x = get(Box<int>{…})` 之后
+            // 再写 `x.value`，若把 `T` 当返回类型，字段访问会被判成「T 没有字段 value」
+            // （E3006，Wave-19 实测）。这里按实参静态类型做一次**尽力而为**的 σ 推断，
+            // 只用于回填返回类型；判不出来就原样返回，不因此报错（真正的推断失败仍由
+            // mono 阶段报 E3023，口径不变）。
             if self.generic_funcs.contains(n) {
+                let mut argts = Vec::with_capacity(args.len());
                 for a in args {
-                    self.check_exp(a, None)?;
+                    argts.push(self.check_exp(a, None)?);
                 }
                 let sig = self.funcs.get(n).cloned();
-                return Ok(sig.map(|s| s.1).unwrap_or(Type::Void));
+                if let Some((params, ret)) = sig {
+                    let mut sigma: HashMap<String, Type> = HashMap::new();
+                    if let Some(tps) = self.generic_fn_typarams.get(n).cloned() {
+                        for (p, a) in params.iter().zip(argts.iter()) {
+                            unify_typaram_best_effort(p, a, &tps, &mut sigma);
+                        }
+                        if !sigma.is_empty() {
+                            return Ok(crate::mono::subst_type(&ret, &sigma));
+                        }
+                    }
+                    return Ok(ret);
+                }
+                return Ok(Type::Void);
             }
             // 用户函数 / 外部声明优先于内建：用户定义可遮蔽内建，与解释档、C 后端口径一致。
             if let Some(sig) = self.funcs.get(n).cloned() {

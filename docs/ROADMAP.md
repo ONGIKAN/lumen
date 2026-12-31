@@ -988,3 +988,80 @@ Wave-15 验收时 `gui_xft_size` 挂死 12 分钟。三重脆弱点：固定 `sl
   泛型函数返回嵌套泛型结构体后对局部再取字段被拒（E3006，无静默错）。
 - **S3c2 修复**：按矩阵 §9 的三条切法派活（先修 env 槽名冲突，改动面最小、命中 2 条形状）。
 - **G2 负字面量推断**：`infer_exp` 为 `Neg(Int)` 补 `int`，消掉 `sq_take(xs, -2)` 的 E3023。
+
+## 实施记录（v0.22.0）：推断收口，标准库有了第一个泛型容器
+
+Wave-18 收盘时把「次日首选」切成三处不同文件域，Wave-19 按这三处派活，另加一个只动新增 `.lm` 的包。
+这一轮没有引入新的执行路径，改的全是**推断与代码生成的既有口径**——所以验收的重点不是"新功能能跑"，
+而是"同一份程序四条路给出同一个结果"。
+
+### 1. G2 推断缺口收口（`mono.rs` + `checker.rs`）
+
+**做了什么**：三处。
+
+- `infer_exp` 的 `Exp::Unary` 原本只处理 `Len`，`Neg` 落到 `unknown()`。后果比"推不出"严重：
+  同一泛型函数先传 `3`、再传 `-2`，两次推出的实例键不同、mangle 出的名字却相同，单态化报
+  `E3023 实例化名 take__int 与既有函数冲突`。现在 `Unary(Neg, e)` 按 `e` 的数值类型推断。
+- `process_exp` 会把 `StructLit("Box", [Int])` 改写成 `StructLit("Box__int", [])`，而 `infer_exp` 无条件回
+  `Type::Inst(n, args)`，空实参时得到 `Inst("Box__int", [])`，`rewrite_inst` 当泛型原型查表，报
+  `E3025 未知泛型结构体 Box__int`。现在空类型实参的 `Inst` 一律视为 `Named`。
+- **第三处是这一轮自己补的**：修完前两处后 `get(Box<int>{…})` 在 `run` 能跑、在 `check` / `build` 仍报
+  `E3006 函数 main: T 没有字段 value`——检查器对泛型调用只回 `sig.return_type`，`T` 原样漏到下游。
+  `check_call` 的泛型分支新增 `unify_typaram_best_effort`，按实参静态类型做尽力而为的 σ 推断回填返回类型
+  （冲突 / 未知一律跳过、不报错），真正的推断失败仍由 mono 报 `E3023`。副作用：`local si: Stack<int> = st_new(0)`
+  这类"注解 = 泛型函数返回值"的写法也不再误报 `E3003`。
+
+**自证**：两条主修复都做过"拿掉守卫必挂"的突变——回退 Neg 推断复现 `E3023`、回退空实参 `Inst` 复现 `E3025`。
+记录在 `docs/design/generics.md` §9，用例 `lumen/tests/generics_infer.rs`（9 例：6 正向四档对拍 + 3 负向）。
+
+### 2. 闭包跨边界两刀（`codegen.rs`，矩阵 S3/S5/S7/S9）
+
+- **env 槽名隔离**：`gen_closure` 的 env 字段 / helper 局部 / env 填值三处统一 `cap_<原名>` 前缀，
+  与 helper 固定形参 `ep / argc / a` 和闭包形参局部 `a0 / a1 / …` 隔离。原先捕获 `a` 会生成
+  `lm_val a = …` 与 `static lm_val lm_cl_1(void* ep, i64 argc, lm_val* a)` 的形参重名，C 编译直接失败。
+- **返回结构体局部类型**：新增 `fn_ret` 表（Func / Extern 声明的返回类型），`Local` 初值为具名函数调用时
+  把返回类型登记进 `vtypes`。原先 `local w = store(f)` 之后 `w.f(21)` 落 `lm_fatal("codegen: 无法识别的成员调用 f")`。
+  未改检查器，认不出的成员调用仍运行期明确报错（没有回退成静默 `Vvoid()`）。
+
+矩阵 14 形状至此**全部四档一致**：13 条全档一致通过、1 条全档一致编译期拒绝。
+
+### 3. `spawn` 拒绝口径四档统一（`checker.rs` + `main.rs`）
+
+`spawn` 目标是局部闭包而不是顶层函数时，原先 `run` / `jit` 走到运行时才报 `spawn 的目标函数 f 不存在`，
+`build` 却在编译期报 `E3013`。改法：从检查器抽出窄检查 `check_spawn_targets`，`run` 兜底分支在执行前
+**只调它**；`check` / `build` 路径一字未动。理由是 `main.rs` 那条既有注释——原型层检查不在解释前强制中止，
+`builtin_type_msg.rs` 等回归网依赖解释档走到运行时才报错，把整条检查器塞进 `run` 会把这些口径一起改掉。
+
+### 4. `std/stack`：标准库第一个泛型容器
+
+`type Stack<T> = struct items: T[], top: int end`，导出 `st_new` / `st_push` / `st_pop` / `st_peek` /
+`st_len` / `st_empty`。值语义照 `std/map` 的老口径：结构体按值拷贝、数组字段共享缓冲、标量 `top` 不回写，
+所以写操作都返回新栈。空栈 `st_pop` / `st_peek` 写全局错误槽。`Stack<int>` 与 `Stack<string>` 同程序共存，
+三档输出与 `std/examples/expected/stack_demo.out` 逐字节一致。
+
+**一条语言限制被暴露出来**：零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只出现在返回位置，实参侧无从推断，
+仍报 `E3023`，所以 `st_new` 保留一个仅承载类型推断、函数体不读取的 `sample: T` 形参。这是语言限制，
+不是 API 偏好，已进积压（G2-infer-2：预期类型驱动）。
+
+### 验收（2026-12-31 合并后实跑）
+
+| 项目 | 结果 |
+|---|---|
+| `cd lumen && cargo test --offline` | **316 passed / 0 failed / 4 ignored**（基线 303/0/8；+9 `generics_infer`、+3 `spawn_reject`、+1 `stdlib_stack`；ignored 从 8 降到 4——矩阵 S3/S5/S7/S9 挪进 AGREED） |
+| `./selfhost/bootstrap.sh` | 固定点 **C1 == C2**（C 产物 **195190 字节**，lumenc1 174920 / lumenc2 177392），21 示例黄金输出 + 框架冒烟 OK |
+| `FAST=1 ./verify.sh` | **21/21**（解释档）/ **21/21**（编译档） |
+| `./bench/fastcmp.sh` | **一致 56 / 跳过 7 / 问题 0** |
+| `./scripts/fmt-check.sh` | **70 文件**全绿 + 4 条负向自测（新增 `std/stack.lm`、`std/examples/stack_demo.lm`） |
+| `./bench/guard.sh`（25% 容差） | 九内核全绿。**宿主机再次换型**（6986P-C → Platinum 8457C），`guard.sh` 自己报「机器状态与基线不可比」；按纪律先同机 A/B：干净基线树（`87ce3e8`）与合并树在同一台机上 fib `4.575` vs `4.575`、loop `65.990` vs `65.962`、sieve `6.250` vs `6.206`、sort `8.524` vs `8.492`——零回归，再 `--update` 重录基线，复跑全绿（最大偏差 `arr -9.2%`） |
+| 四档探针（README 示例 + 复核 7 条对抗探针） | 解释 / JIT / fast / legacy stdout+stderr+rc 逐字节一致 |
+
+
+### 遗留（下一轮入口）
+
+- **G2-infer-2**：泛型实参推断扩到字段 / 下标表达式（`get(b.value)` 今日实测仍 `E3023`）；零参构造器改
+  预期类型驱动。两条今天新量出来的用户可见缺口，明日首选。
+- **std/queue**：把 `std/stack` 的口径照抄一遍就是第二个泛型容器；顺手把 `Stack<Stack<int>>` 的三档实测
+  固化成回归（今天实测可用，但没进用例）。
+- **G4 第一步**：同名普通/泛型函数共存、类型擦除——先交设计增量，不直接写码。
+- **P1-D1**：调试打印仍出实例名（`Box__int {value = 5}`）；`run` 兜底文案精度不如 check / build。
+- **S41 遗留三处**：`rt.rs` 被调闭包文案、`fetch_add` 两档形状、解释档 `Value::Func` 词表。

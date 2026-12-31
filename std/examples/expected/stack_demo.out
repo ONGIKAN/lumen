@@ -1,0 +1,24 @@
+## stack demo
+int peek	30
+int len	3
+int pop peek	20
+int len after pop	2
+int pop peek	10
+int len after pop	1
+int empty	true
+int len after all pop	0
+empty int peek	0
+empty int peek err: st_peek: 空栈
+empty int pop len	0
+empty int pop err: st_pop: 空栈
+str peek	alpha
+str len	3
+str pop peek	
+str len after pop	2
+str pop peek	中文
+str len after pop	1
+coexist int len	0
+coexist str len	1
+str empty	false
+empty str peek	
+empty str peek err: st_peek: 空栈
