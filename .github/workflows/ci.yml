@@ -151,6 +151,9 @@ jobs:
       - name: node 直连 ABI 冒烟（示例输出逐字节比对）
         run: node scripts/wasm-smoke.mjs
 
+      - name: 兜底示例与 examples.json 一致（examples.json 拉不到时的内联副本）
+        run: node scripts/check-fallback-examples.mjs
+
       - name: 站点资源在位（index.html 里的在线试用块与产物互相对得上）
         run: |
           test -f assets/wasm/lumen-web.wasm

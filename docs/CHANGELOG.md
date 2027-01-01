@@ -58,6 +58,11 @@
 - 浏览器内：5 条示例 stdout 与 CLI 逐字节一致、exit 0；改代码后新句子出现（证明真编译执行）；
   坏语法回 `main.lm:1:16: error[E2001]` 且 exit 1。
 
+#### 收尾（复核之后自查补的）
+
+- 页面内联兜底示例改为由 `assets/wasm/examples.json` 直接生成，并加 `scripts/check-fallback-examples.mjs`（CI 里跑）保证两边逐字段一致——原来那 4 条是早期手写的，与线上 5 条不同，`examples.json` 拉取失败时会显示出来。
+- `scripts/wasm-browser-check.sh` 的截图逻辑修正：滚动改为 `scrollTo` + 回读 `scrollY`（`scroll-behavior:smooth` 下 `scrollIntoView` 在无头模式不生效），截图改为按视口直接截（`clip` 用文档坐标，离屏区域会拍成白图）；移动端视口固定 `mobile:false` + dsf 2，避开 Chrome 对超宽内容的 shrink-to-fit 假象。
+
 ### 已知限制（如实登记）
 
 - 浏览器内文件名固定 `main.lm`（CLI 用真实路径），这是唯一约定差异。

@@ -190,6 +190,14 @@ await new Promise((res) => {
   // loadEventFired 事件在本客户端未挂监听，这里兜底轮询 ready 标志
 });
 
+async function waitReady(label) {
+  for (let i = 0; i < 60; i++) {
+    if ((await evalExpr("window.lumenWasmReady === true")) === true) return true;
+    await sleep(500);
+  }
+  return false;
+}
+
 // 等就绪标志
 let ready = false;
 for (let i = 0; i < 60; i++) {
@@ -326,38 +334,63 @@ if (!HARNESS) {
 }
 
 // ---------- 断言 5：截图 ----------
-async function shot(name, w, h, mobile) {
-  if (mobile) {
-    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true });
-  } else {
-    await send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 1, mobile: false });
+// 换视口（桌面 ↔ 移动）后必须 reload：CDP 的 Emulation.setDeviceMetricsOverride 在中途改值不会重新排版，
+// 页面会继续按旧视口渲染，截出来就像「内容只占左边半屏」。每次截图都重新加载一遍，视口才是真的。
+async function shot(name, w, h, mobile, prepare) {
+  // 注意 mobile 标志固定 false：mobile:true 会让 Chrome 对超宽内容做 shrink-to-fit（整页缩到 0.46 倍），
+  // 截图会变成「内容只占左边半屏」的假象——那是模拟器行为，真机在 width=device-width 下是横向溢出可滑动。
+  // 这里用「窄视口 + dsf 2」表达移动端：媒体查询按 CSS 宽度生效，布局与真机一致。
+  await send("Emulation.setDeviceMetricsOverride", {
+    width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile: false,
+  });
+  await send("Page.reload", { ignoreCache: true });
+  if (!(await waitReady(name))) {
+    failAssert(`截图就绪: ${name}`, "重新加载后 30s 内 lumenWasmReady 未置 true");
+    return;
   }
-  await sleep(200);
-  // 把试用区滚进视口：截图必须看得见示例 chip + 编辑器 + 输出区，而不是页面 hero。
-  await evalExpr("(() => { const el = document.querySelector('.play-card'); if (el) el.scrollIntoView({block:'center', behavior:'instant'}); window.scrollBy(0,-60); })()");
-  await sleep(350);
+  if (prepare) await prepare();
+  await sleep(250);
+  // 把试用区滚到视口顶部下方 ~96px：同时看得见标题、示例 chip、编辑器、输出区与运行按钮。
+  // 注意 html 带 scroll-behavior:smooth，`scrollIntoView` 在无头模式下可能只排队不生效，
+  // 这里强制 auto 后直接 scrollTo 并回读 scrollY 确认。
+  // 卡片能整块放下（视口高 - 96 - 32 的余量）就顶部对齐；放不下就对齐到卡片底部，保证运行按钮可见。
+  const scrolled = await evalExpr(`(() => {
+    const el = document.querySelector('.play-card');
+    if (!el) return -1;
+    document.documentElement.style.scrollBehavior = 'auto';
+    const r = el.getBoundingClientRect();
+    const fits = r.height <= window.innerHeight - 128;
+    const want = fits
+      ? window.scrollY + r.top - 96
+      : window.scrollY + r.bottom - (window.innerHeight - 32);
+    window.scrollTo(0, Math.max(0, want));
+    return Math.round(window.scrollY);
+  })()`);
+  await sleep(400);
+  if (typeof scrolled !== "number" || scrolled <= 0) log(`  ! 滚动到试用区失败（scrollY=${scrolled}）`);
+  // 直接截视口：clip 是文档坐标，浏览器只画视口附近，离屏区域会拍成纯白。
   const r = await send("Page.captureScreenshot", { format: "png" });
   fs.writeFileSync(`${ART_DIR}/${name}`, Buffer.from(r.data, "base64"));
   log(`  · 截图: ${ART_DIR}/${name}（${w}×${h}）`);
 }
 
-// 回到第一个示例的正常态，拍桌面截图
-if (examples.length) {
-  await clickChip(examples[0].id);
+const firstExampleId = examples.length ? examples[0].id : null;
+const runFirst = async () => {
+  if (!firstExampleId) return;
+  await clickChip(firstExampleId);
   await sleep(120);
   await clickRun();
   await waitRunSettle();
-}
-await shot(`desktop-1440x900-${MODE}.png`, 1440, 900, false);
-await shot(`mobile-390x844-${MODE}.png`, 390, 844, true);
+};
 
-// 报错态截图（真实模式：坏语法；桩模式：截当前桩态）
-if (!HARNESS) {
+// 三张截图：桌面 / 移动 / 报错态。每张都先 reload 保证视口生效。
+await shot(`desktop-1440x900-${MODE}.png`, 1440, 900, false, runFirst);
+await shot(`mobile-390x844-${MODE}.png`, 390, 844, true, runFirst);
+await shot(`error-state-${MODE}.png`, 1440, 900, false, async () => {
   await setEditor("function main( end\n");
   await clickRun();
   await waitRunSettle();
-}
-await shot(`error-state-${MODE}.png`, 1440, 900, false);
+});
 
 log(`\n汇总: ${report.filter(r => r.ok).length}/${report.length} 通过（mode=${MODE}）`);
 process.exit(fail);

@@ -1214,6 +1214,11 @@ CI 的 node 冒烟（走 `wasmBuffer`）也全过；但线上 Pages 的页面在
 **教训：本地 server 的根路径恰好等于站点根，会掩盖子路径部署的一切相对路径问题；
 验收脚本必须支持 `--url` 打线上。**
 
+### 收尾自查补的两处（复核之后）
+
+- **兜底示例与 `examples.json` 逐字对齐**：页面里有一份内联兜底示例，供 `examples.json` 拉取失败时用。原先那 4 条是早期手写的（`你好世界` / `递归斐波那契` / …），与线上 5 条不同——网络一抖，页面就显示「能打开、但跑出来的输出与会话里说的对不上」的假象。现改为由 `examples.json` 直接生成，并加 `scripts/check-fallback-examples.mjs`（已进 CI）逐字段比对。
+- **截图脚本修正**：`shot()` 原来靠 `scrollIntoView` + `Page.captureScreenshot.clip` 定位，在无头 Chromium 下两处失真：① `html { scroll-behavior: smooth }` 让滚动只排队不生效（截到页面顶部）；② `clip` 是**文档坐标**，浏览器只画视口附近，离屏区域拍出来是纯白（截到空白图）。现改为「设视口 → `Page.reload` 让视口生效 → `scrollTo` 并回读 `scrollY` → 直接截视口」。移动端另把 `Emulation` 的 `mobile` 固定 `false`：`mobile:true` 时 Chrome 会对超宽内容做 shrink-to-fit（整页缩到约 0.46 倍），截出来像「内容只占左半屏」，那是模拟器行为，真机在 `width=device-width` 下是横向溢出可滑动。
+
 ### 已知限制（下一轮入口）
 
 - **浏览器内文件名固定 `main.lm`**：CLI 用真实路径，这是唯一约定差异，写进 loader 契约。
