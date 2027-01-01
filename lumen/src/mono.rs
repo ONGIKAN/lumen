@@ -113,6 +113,10 @@ struct Mono<'a> {
     struct_seen: HashMap<String, String>,
     /// G3：实例 mangle 名 → (原型名, 具体类型实参)，供形参类型反查对齐。
     struct_args: HashMap<String, (String, Vec<Type>)>,
+    /// 普通（非泛型）结构体名 → 字段表，供字段访问表达式的静态类型推断查表。
+    struct_fields: HashMap<String, Vec<Field>>,
+    /// 当前正在处理的函数的返回类型（已按 σ 改写），供 `return` 表达式当期望类型用。
+    cur_ret: Option<Type>,
     /// mangle 实例名 → 用户可见写法（`add1<string>` / `Box<int>`），供报错文案替换。
     friendly: HashMap<String, String>,
     errors: Vec<CkError>,
@@ -123,6 +127,7 @@ impl<'a> Mono<'a> {
         let mut prototypes = HashMap::new();
         let mut ordinary = HashSet::new();
         let mut struct_prototypes = HashMap::new();
+        let mut struct_fields = HashMap::new();
         for it in &prog.items {
             match it {
                 Item::Func(f) => {
@@ -138,6 +143,7 @@ impl<'a> Mono<'a> {
                 Item::Struct(s) => {
                     if s.typarams.is_empty() {
                         ordinary.insert(s.name.clone());
+                        struct_fields.insert(s.name.clone(), s.fields.clone());
                     } else {
                         struct_prototypes.insert(s.name.clone(), s);
                     }
@@ -153,6 +159,8 @@ impl<'a> Mono<'a> {
             struct_instances: HashMap::new(),
             struct_seen: HashMap::new(),
             struct_args: HashMap::new(),
+            struct_fields,
+            cur_ret: None,
             friendly: HashMap::new(),
             errors: Vec::new(),
         }
@@ -213,7 +221,12 @@ impl<'a> Mono<'a> {
         for p in &params {
             env.insert(p.name.clone(), p.ty.clone());
         }
-        let body = self.process_block(&f.body, sigma, &mut env, depth)?;
+        // `return` 表达式的期望类型 = 本函数返回类型（已按 σ 改写）。实例化会递归进入
+        // 另一个函数，这里保存 / 恢复，避免内层函数把外层的返回类型带出去。
+        let saved_ret = self.cur_ret.replace(ret.clone());
+        let body = self.process_block(&f.body, sigma, &mut env, depth, None);
+        self.cur_ret = saved_ret;
+        let body = body?;
         Ok(FuncDef {
             name: f.name.clone(),
             module: f.module.clone(),
@@ -231,10 +244,11 @@ impl<'a> Mono<'a> {
         sigma: &HashMap<String, Type>,
         env: &mut HashMap<String, Type>,
         depth: usize,
+        want: Option<&Type>,
     ) -> Result<Block, Vec<CkError>> {
         let mut stats = Vec::new();
         for s in &b.stats {
-            stats.push(self.process_stat(s, sigma, env, depth)?);
+            stats.push(self.process_stat(s, sigma, env, depth, want)?);
         }
         Ok(Block { stats, poss: b.poss.clone() })
     }
@@ -245,7 +259,9 @@ impl<'a> Mono<'a> {
         sigma: &HashMap<String, Type>,
         env: &mut HashMap<String, Type>,
         depth: usize,
+        want: Option<&Type>,
     ) -> Result<Stat, Vec<CkError>> {
+        let _ = want; // 仅 Local 分支消费期望类型（见 init_want）；其余语句不向下传递
         match s {
             Stat::Local { binds, init } => {
                 let mut nbinds = Vec::new();
@@ -255,7 +271,12 @@ impl<'a> Mono<'a> {
                         Some(t) => Some(self.rewrite_type(t, sigma, depth)?),
                         None => None,
                     };
-                    let e = init.get(i).map(|e| self.process_exp(e, sigma, env, depth));
+                    // 标注局部的初始值带期望类型：零参泛型构造器这类「类型参数只出现在
+                    // 返回位置」的形状，靠期望类型回填 σ（见 instantiate 的 want 分支）。
+                    let init_want = ty.as_ref();
+                    let e = init
+                        .get(i)
+                        .map(|e| self.process_exp(e, sigma, env, depth, init_want));
                     let e = match e {
                         Some(Ok(e)) => {
                             ninit.push(e.clone());
@@ -274,66 +295,71 @@ impl<'a> Mono<'a> {
                 Ok(Stat::Local { binds: nbinds, init: ninit })
             }
             Stat::Assign { target, value } => {
-                let nvalue = self.process_exp(value, sigma, env, depth)?;
+                let nvalue = self.process_exp(value, sigma, env, depth, None)?;
                 let mut npath = Vec::new();
                 for seg in &target.path {
                     match seg {
                         PathSeg::Index(e) => {
-                            npath.push(PathSeg::Index(self.process_exp(e, sigma, env, depth)?));
+                            npath.push(PathSeg::Index(self.process_exp(e, sigma, env, depth, None)?));
                         }
                         PathSeg::Field(n) => npath.push(PathSeg::Field(n.clone())),
                     }
                 }
                 Ok(Stat::Assign { target: LValue { base: target.base.clone(), path: npath }, value: nvalue })
             }
-            Stat::Call(e) => Ok(Stat::Call(self.process_exp(e, sigma, env, depth)?)),
+            Stat::Call(e) => Ok(Stat::Call(self.process_exp(e, sigma, env, depth, None)?)),
             Stat::If { arms, els } => {
                 let mut narms = Vec::new();
                 for (c, b) in arms {
-                    let nc = self.process_exp(c, sigma, env, depth)?;
-                    let nb = self.process_block(b, sigma, env, depth)?;
+                    let nc = self.process_exp(c, sigma, env, depth, None)?;
+                    let nb = self.process_block(b, sigma, env, depth, None)?;
                     narms.push((nc, nb));
                 }
                 let nels = match els {
-                    Some(b) => Some(self.process_block(b, sigma, env, depth)?),
+                    Some(b) => Some(self.process_block(b, sigma, env, depth, None)?),
                     None => None,
                 };
                 Ok(Stat::If { arms: narms, els: nels })
             }
             Stat::While { cond, body } => {
-                let nc = self.process_exp(cond, sigma, env, depth)?;
-                let nb = self.process_block(body, sigma, env, depth)?;
+                let nc = self.process_exp(cond, sigma, env, depth, None)?;
+                let nb = self.process_block(body, sigma, env, depth, None)?;
                 Ok(Stat::While { cond: nc, body: nb })
             }
             Stat::ForNum { var, lo, hi, step, body, parallel } => {
-                let nlo = self.process_exp(lo, sigma, env, depth)?;
-                let nhi = self.process_exp(hi, sigma, env, depth)?;
+                let nlo = self.process_exp(lo, sigma, env, depth, None)?;
+                let nhi = self.process_exp(hi, sigma, env, depth, None)?;
                 let nstep = match step {
-                    Some(e) => Some(self.process_exp(e, sigma, env, depth)?),
+                    Some(e) => Some(self.process_exp(e, sigma, env, depth, None)?),
                     None => None,
                 };
-                let nb = self.process_block(body, sigma, env, depth)?;
+                let nb = self.process_block(body, sigma, env, depth, None)?;
                 env.insert(var.clone(), Type::Int);
                 Ok(Stat::ForNum { var: var.clone(), lo: nlo, hi: nhi, step: nstep, body: nb, parallel: *parallel })
             }
             Stat::ForIn { vars, iter, body } => {
-                let niter = self.process_exp(iter, sigma, env, depth)?;
+                let niter = self.process_exp(iter, sigma, env, depth, None)?;
                 let it_ty = self.infer(&niter, env, sigma);
                 let elem = match &it_ty {
                     Type::Array(x) => (**x).clone(),
                     Type::Str => Type::Str,
                     other => other.clone(),
                 };
-                let nb = self.process_block(body, sigma, env, depth)?;
+                let nb = self.process_block(body, sigma, env, depth, None)?;
                 for v in vars {
                     env.insert(v.clone(), elem.clone());
                 }
                 Ok(Stat::ForIn { vars: vars.clone(), iter: niter, body: nb })
             }
-            Stat::Return(e) => Ok(Stat::Return(match e {
-                Some(e) => Some(self.process_exp(e, sigma, env, depth)?),
-                None => None,
-            })),
+            Stat::Return(e) => {
+                // 返回位置也带期望类型：`function f(): Stack<int> return st_new() end`
+                // 这类「类型参数只在原型返回位置」的形状，靠本函数返回类型回填 σ。
+                let ret_want = self.cur_ret.clone();
+                Ok(Stat::Return(match e {
+                    Some(e) => Some(self.process_exp(e, sigma, env, depth, ret_want.as_ref())?),
+                    None => None,
+                }))
+            }
             Stat::Break => Ok(Stat::Break),
             Stat::Continue => Ok(Stat::Continue),
         }
@@ -345,28 +371,29 @@ impl<'a> Mono<'a> {
         sigma: &HashMap<String, Type>,
         env: &mut HashMap<String, Type>,
         depth: usize,
+        want: Option<&Type>,
     ) -> Result<Exp, Vec<CkError>> {
         match e {
             Exp::Int(_) | Exp::Float(_) | Exp::Str(_) | Exp::Bool(_) | Exp::Name(_) => Ok(e.clone()),
             Exp::Unary(op, x) => {
-                let nx = self.process_exp(x, sigma, env, depth)?;
+                let nx = self.process_exp(x, sigma, env, depth, None)?;
                 Ok(Exp::Unary(*op, Box::new(nx)))
             }
             Exp::Binary(op, a, b) => {
-                let na = self.process_exp(a, sigma, env, depth)?;
-                let nb = self.process_exp(b, sigma, env, depth)?;
+                let na = self.process_exp(a, sigma, env, depth, None)?;
+                let nb = self.process_exp(b, sigma, env, depth, None)?;
                 Ok(Exp::Binary(*op, Box::new(na), Box::new(nb)))
             }
             Exp::Call(callee, args) => {
-                let ncallee = self.process_exp(callee, sigma, env, depth)?;
+                let ncallee = self.process_exp(callee, sigma, env, depth, None)?;
                 let mut nargs = Vec::new();
                 for a in args {
-                    nargs.push(self.process_exp(a, sigma, env, depth)?);
+                    nargs.push(self.process_exp(a, sigma, env, depth, None)?);
                 }
                 // 调用泛型原型：按实参类型实例化，改写调用点到实例名。
                 if let Exp::Name(n) = &ncallee {
                     if let Some(proto) = self.prototypes.get(n.as_str()).copied() {
-                        match self.instantiate(proto, &nargs, env, depth + 1) {
+                        match self.instantiate(proto, &nargs, env, depth + 1, want) {
                             Ok(mangled) => {
                                 return Ok(Exp::Call(Box::new(Exp::Name(mangled)), nargs));
                             }
@@ -381,18 +408,18 @@ impl<'a> Mono<'a> {
                 Ok(Exp::Call(Box::new(ncallee), nargs))
             }
             Exp::Index(a, i) => {
-                let na = self.process_exp(a, sigma, env, depth)?;
-                let ni = self.process_exp(i, sigma, env, depth)?;
+                let na = self.process_exp(a, sigma, env, depth, None)?;
+                let ni = self.process_exp(i, sigma, env, depth, None)?;
                 Ok(Exp::Index(Box::new(na), Box::new(ni)))
             }
             Exp::Field(a, n) => {
-                let na = self.process_exp(a, sigma, env, depth)?;
+                let na = self.process_exp(a, sigma, env, depth, None)?;
                 Ok(Exp::Field(Box::new(na), n.clone()))
             }
             Exp::ArrayLit(items) => {
                 let mut v = Vec::new();
                 for x in items {
-                    v.push(self.process_exp(x, sigma, env, depth)?);
+                    v.push(self.process_exp(x, sigma, env, depth, None)?);
                 }
                 Ok(Exp::ArrayLit(v))
             }
@@ -401,9 +428,9 @@ impl<'a> Mono<'a> {
                 for en in entries {
                     let k = match &en.key {
                         MapKey::Name(n) => MapKey::Name(n.clone()),
-                        MapKey::Expr(x) => MapKey::Expr(self.process_exp(x, sigma, env, depth)?),
+                        MapKey::Expr(x) => MapKey::Expr(self.process_exp(x, sigma, env, depth, None)?),
                     };
-                    let val = self.process_exp(&en.val, sigma, env, depth)?;
+                    let val = self.process_exp(&en.val, sigma, env, depth, None)?;
                     v.push(MapEntry { key: k, val });
                 }
                 Ok(Exp::MapLit(v))
@@ -411,7 +438,7 @@ impl<'a> Mono<'a> {
             Exp::StructLit(proto, args, fields) => {
                 let mut v = Vec::new();
                 for (fn_, fe) in fields {
-                    v.push((fn_.clone(), self.process_exp(fe, sigma, env, depth)?));
+                    v.push((fn_.clone(), self.process_exp(fe, sigma, env, depth, None)?));
                 }
                 if args.is_empty() {
                     Ok(Exp::StructLit(proto.clone(), Vec::new(), v))
@@ -440,7 +467,7 @@ impl<'a> Mono<'a> {
                 // 不在此静默实例化。
                 let mut v = Vec::new();
                 for a in args {
-                    v.push(self.process_exp(a, sigma, env, depth)?);
+                    v.push(self.process_exp(a, sigma, env, depth, None)?);
                 }
                 Ok(Exp::Spawn(name.clone(), v))
             }
@@ -459,25 +486,25 @@ impl<'a> Mono<'a> {
                 for p in &nparams {
                     cenv.insert(p.name.clone(), p.ty.clone());
                 }
-                let nbody = self.process_block(body, sigma, &mut cenv, depth)?;
+                let nbody = self.process_block(body, sigma, &mut cenv, depth, None)?;
                 Ok(Exp::Closure { params: nparams, ret: nret, body: nbody })
             }
             Exp::ChanCtor(elem, cap) => {
-                let ncap = self.process_exp(cap, sigma, env, depth)?;
+                let ncap = self.process_exp(cap, sigma, env, depth, None)?;
                 Ok(Exp::ChanCtor(
                     self.rewrite_type(elem, sigma, depth)?,
                     Box::new(ncap),
                 ))
             }
             Exp::SharedCtor(elem, init) => {
-                let ninit = self.process_exp(init, sigma, env, depth)?;
+                let ninit = self.process_exp(init, sigma, env, depth, None)?;
                 Ok(Exp::SharedCtor(
                     self.rewrite_type(elem, sigma, depth)?,
                     Box::new(ninit),
                 ))
             }
             Exp::Question(inner, pos) => {
-                let ni = self.process_exp(inner, sigma, env, depth)?;
+                let ni = self.process_exp(inner, sigma, env, depth, None)?;
                 Ok(Exp::Question(Box::new(ni), *pos))
             }
         }
@@ -490,6 +517,7 @@ impl<'a> Mono<'a> {
         args: &[Exp],
         env: &HashMap<String, Type>,
         depth: usize,
+        want: Option<&Type>,
     ) -> Result<String, Vec<CkError>> {
         if depth >= MAX_DEPTH {
             return Err(vec![err("E3023", format!("泛型实例化深度超过上限 {MAX_DEPTH}（原型 {}）", proto.name))]);
@@ -507,16 +535,23 @@ impl<'a> Mono<'a> {
                 Err(e) => return Err(vec![e]),
             }
         }
-        // 形参位置没覆盖到的类型参数（只出现在返回位置等）：推断不出来。
+        // 形参位置没覆盖到的类型参数（只出现在返回位置等）：先尝试用调用点期望类型
+        // （标注局部的注解类型）对齐返回类型回填 σ；仍然推不出才报 E3023。
         for tp in &proto.typarams {
             if !sigma.contains_key(tp) {
-                return Err(vec![err(
-                    "E3023",
-                    format!(
-                        "泛型函数 {} 的类型参数 {} 无法从实参推断（它只出现在返回位置或未确定的类型上）",
-                        proto.name, tp
-                    ),
-                )]);
+                let filled = match want {
+                    Some(w) => self.fill_from_expected(&proto.ret, w, &proto.typarams, &mut sigma),
+                    None => false,
+                };
+                if !filled || !sigma.contains_key(tp) {
+                    return Err(vec![err(
+                        "E3023",
+                        format!(
+                            "泛型函数 {} 的类型参数 {} 无法从实参推断（它只出现在返回位置或未确定的类型上）",
+                            proto.name, tp
+                        ),
+                    )]);
+                }
             }
         }
         let key = format!(
@@ -685,8 +720,137 @@ impl<'a> Mono<'a> {
     }
 
     fn infer(&self, e: &Exp, env: &HashMap<String, Type>, sigma: &HashMap<String, Type>) -> Type {
-        let r = |n: &str| self.ret_of(n, sigma);
-        infer_exp(e, env, &r)
+        match e {
+            Exp::Field(a, n) => {
+                let base = self.infer(a, env, sigma);
+                self.field_type(&base, n).unwrap_or_else(unknown)
+            }
+            Exp::Index(a, _) => match self.infer(a, env, sigma) {
+                Type::Array(x) => *x,
+                other => other,
+            },
+            _ => {
+                let r = |n: &str| self.ret_of(n, sigma);
+                infer_exp(e, env, &r)
+            }
+        }
+    }
+
+    /// 结构体类型 `base` 上名为 `name` 的字段静态类型；查不到返回 None。
+    fn field_type(&self, base: &Type, name: &str) -> Option<Type> {
+        match base {
+            Type::Named(n) => {
+                if let Some(def) = self.struct_instances.get(n) {
+                    return def.fields.iter().find(|f| f.name == name).map(|f| f.ty.clone());
+                }
+                self.struct_fields
+                    .get(n)
+                    .and_then(|fs| fs.iter().find(|f| f.name == name).map(|f| f.ty.clone()))
+            }
+            Type::Inst(proto, args) => {
+                let def = self.struct_prototypes.get(proto)?;
+                let sigma: HashMap<String, Type> = def
+                    .typarams
+                    .iter()
+                    .zip(args.iter())
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                def.fields
+                    .iter()
+                    .find(|f| f.name == name)
+                    .map(|f| subst_type(&f.ty, &sigma))
+            }
+            _ => None,
+        }
+    }
+
+    /// 用期望类型 `want` 对齐原型返回类型 `ret`，把仍缺的类型参数回填进 σ；
+    /// 返回是否补到了至少一个类型参数。推不出（want 是 unknown / 仍含类型变量 /
+    /// 结构对不上）时不写 σ，交给上层报 E3023，不许猜成具体类型。
+    fn fill_from_expected(
+        &self,
+        ret: &Type,
+        want: &Type,
+        tps: &[String],
+        sigma: &mut HashMap<String, Type>,
+    ) -> bool {
+        let mut filled = false;
+        self.unify_ret_want(ret, want, tps, sigma, &mut filled);
+        filled
+    }
+
+    fn unify_ret_want(
+        &self,
+        p: &Type,
+        w: &Type,
+        tps: &[String],
+        sigma: &mut HashMap<String, Type>,
+        filled: &mut bool,
+    ) {
+        match p {
+            Type::Named(tp) if tps.contains(tp) => {
+                if sigma.contains_key(tp) || is_unknown(w) || references_typaram(w, tps) {
+                    return;
+                }
+                sigma.insert(tp.clone(), w.clone());
+                *filled = true;
+            }
+            Type::Inst(proto, args) => {
+                if let Some((wp, wargs)) = self.resolve_inst(w) {
+                    if wp == *proto {
+                        for (a, b) in args.iter().zip(wargs.iter()) {
+                            self.unify_ret_want(a, b, tps, sigma, filled);
+                        }
+                    }
+                }
+            }
+            Type::Array(x) => match w {
+                Type::Array(y) => self.unify_ret_want(x, y, tps, sigma, filled),
+                _ => {}
+            },
+            Type::Map(k1, v1) => match w {
+                Type::Map(k2, v2) => {
+                    self.unify_ret_want(k1, k2, tps, sigma, filled);
+                    self.unify_ret_want(v1, v2, tps, sigma, filled);
+                }
+                _ => {}
+            },
+            Type::Ptr(x) => match w {
+                Type::Ptr(y) => self.unify_ret_want(x, y, tps, sigma, filled),
+                _ => {}
+            },
+            Type::Chan(x) => match w {
+                Type::Chan(y) => self.unify_ret_want(x, y, tps, sigma, filled),
+                _ => {}
+            },
+            Type::Future(x) => match w {
+                Type::Future(y) => self.unify_ret_want(x, y, tps, sigma, filled),
+                _ => {}
+            },
+            Type::Shared(x) => match w {
+                Type::Shared(y) => self.unify_ret_want(x, y, tps, sigma, filled),
+                _ => {}
+            },
+            Type::Fn(ps1, r1) => match w {
+                Type::Fn(ps2, r2) => {
+                    for (a, b) in ps1.iter().zip(ps2.iter()) {
+                        self.unify_ret_want(a, b, tps, sigma, filled);
+                    }
+                    self.unify_ret_want(r1, r2, tps, sigma, filled);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// 期望类型若是结构体实例（`Proto<args>` 或已 mangle 的实例名），取回原型名与实参。
+    fn resolve_inst(&self, w: &Type) -> Option<(String, Vec<Type>)> {
+        match w {
+            Type::Inst(p, a) => Some((p.clone(), a.clone())),
+            Type::Named(n) => self.struct_args.get(n).map(|(p, a)| (p.clone(), a.clone())),
+            _ => None,
+        }
     }
 
     /// 把形参类型结构与实参类型对齐，收集类型参数实参到 σ。

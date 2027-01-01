@@ -21,6 +21,7 @@
 
 | 日期 | 版本 | Rust 程序员 | 依据（当日真实包数） |
 |---|---|---|---|
+| 2027-01-01 | v0.23.0 | **4** | 现场数包：P1（`mono.rs`+`checker.rs`+改 1 条老用例 + 新增 `generics_infer2.rs`，G2-infer-2 字段/下标实参推断 + 期望类型通道）、P2（只新增 `std/queue.lm`+示例+黄金输出+`stdlib_queue.rs`，并在 `stdlib_stack.rs` 追加嵌套用例，连 `lumen/src/**` 都不碰）、P3（只追加 `docs/design/generics.md` §10，零代码零编译）、P4（`rt.rs`+`interp.rs`+`selfhost/rt.c`+新增 `msg_parity_s41.rs`，S41 三处文案跨档统一）四个包文件零交集、各自能独立验收，故开 4 名。为什么是 4 名（前一天是 4，但**不是沿用**）：Wave-19 收盘的「次日首选 #1/#2/#3」恰好切在 `mono.rs`+`checker.rs` / 新增 `.lm` / 设计文档三处，而 S41 遗留三处（`rt.rs` 一开就要 `sync_rt.py`+`selfhost/rt.c`+严格 gcc+三轮整链编译）**不碰**上面三处任何文件，是数得出来的第 4 个独立包。为什么不是 5 名：剩下的候选全抢文件——`fmt.rs`/`lsp.rs` 今日无成型积压项、`E3026` 要先出设计增量（P3 占着设计文档）、S18b/S10 无 macOS/Windows 机器。总管兼 SYS/UI（版本、官网、文档、验收链）+ 刻薄项目经理 1 名（独立基线复核，报告 `dev/reviews/2027-01-01-wave20.md`） |
 | 2026-12-18 | v0.6.0 | **5** | S1/S2/S5/S8/S3 五个包文件互不重叠 |
 | 2026-12-19 | v0.7.0 | **3** | S11 一次占住 `rt.rs`/`interp.rs`/`checker.rs`/`codegen.rs`/`builtins.rs`/`selfhost`，把 S4/S12/S14/S15 全挡住；真正互不重叠的只剩 S11（运行时+编译器）、S7（`lsp.rs`）、S3b（`jit.rs`/`jit_rt.rs`）三个包 |
 | 2026-12-19（第二轮） | v0.8.0 | **3** | S15 与 S3c 都必须动 `builtins.rs`/`jit.rs`，与排第一的 S12 抢同一批文件；文件互不重叠的只剩 S12（`builtins.rs`/`codegen.rs`/`jit.rs`）、S19（`lsp.rs`）、S14+S16（`interp.rs`）三个包。硬拆第 4 个只能拆出抢文件的活，故仍开 3 名——理由与第一轮不同，不是沿用 |
@@ -97,6 +98,10 @@ FAST=1 ./verify.sh                      # 21 个示例双档比对
   Wave-15 验收时本机与复核方同时跑全量 `cargo test`，该项真的挂了 12 分钟，`kill` 掉 `import` 才结束；单独跑
   `cargo test --offline --test gui_xft_size` 则 6/6 通过（30 s）。纪律：全量验收前先看 `ps aux | grep import` 清残留，
   `gui_xft_size` 报红时**先单跑该 test 文件复验**，别把环境竞态记到补丁账上；要根治得给它加重试或让被测程序活过截图。
+
+- **本机 `lumen/target` 的工件会「陈旧 / 复活」，验收一律走独立 `CARGO_TARGET_DIR`**（2027-01-01 增补）：Wave-20 合并态验收时遇到——`cargo build` 报 `Finished` 只要 2.1 s，但生成的 `target/debug/lumen` 仍打印**旧文案**；`cargo clean` / `rm -rf target` 反复报 `Device or resource busy`（空目录都删不掉）；把 target 移走后新建，又出现同样的陈旧二进制。由此产生过两次「假红」（`stdlib_queue`、`msg_parity_s41` 全量里红，单跑也红，其实是陈旧工件）。规矩：① 验收构建与 `cargo test` 用独立目录 `CARGO_TARGET_DIR=.work/<名字>`；② 需要 `lumen/target/debug/lumen` 的脚本（`selfhost/bootstrap.sh` 第 11 行、`verify.sh` FAST 档、`bench/fastcmp.sh`）先 `cp -f` 正确工件覆盖过去再跑；③ 二进制行为与源码不符时**先怀疑工件**，别把假红记到补丁账上；④ 报告里的验收数字必须注明用的是哪个 target 目录。
+
+- **期望类型通道的改动必须带负向守卫**（2027-01-01 增补）：任何"用注解/期望类型把类型参数填出来"的改动，都要同时证明「没有期望类型时仍报 `E3023`」——否则就是把"真推不出"变成猜。Wave-20 的 P1 首交就漏了这一条（`local s = st_new()` 的 `check` 仍 ok、`run`/`build` 报 `E3023`，等于把 check/build 分裂换个方向留着），当场打回补完三情形口径才合并。
 
 - **宿主机可能每天在两台机器之间来回换，护栏基线只看 fingerprint 别看日期**（2026-12-26 增补）：
   12-24 是 `Xeon 6759P-C`、12-25 是 `Platinum 8457C`、12-26 又回到 `6986P-C`（steal 6011）。

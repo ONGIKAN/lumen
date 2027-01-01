@@ -629,12 +629,12 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.22.0</span>
+      <span class="nav-ver">v0.23.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0220">v0.22.0</a>
+      <a href="#v0230">v0.23.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
@@ -656,7 +656,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.22.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.23.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1250,6 +1250,78 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.23.0 新增 ===== -->
+<section class="sec release" id="v0230">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.23.0</span>
+      <h2>推断二期：字段和下标能当实参，<code>check</code> 不再和 <code>build</code> 打架</h2>
+      <p>上一轮把推断缺口收了一轮，这一轮收的是「表达式当泛型实参」这一层：字段访问、结构体字段里的数组下标都能填出类型实参，零参泛型构造器在标注局部按注解回填类型参数；更重要的是 <code>lumen check</code> 与 <code>run</code> / <code>build</code> 不再一个绿一个红。标准库收下第二个泛型容器 <code>std/queue</code>，三处运行时文案在解释档与两个原生档统一成逐字节相同。</p>
+    </div>
+
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>字段 / 下标当实参：从 unknown 到确定的 T</h3>
+        <p>基线里 <code>get(b.value)</code> 这类形状，单态化把表达式推断成 unknown、报 <code>E3023 实参类型无法确定</code>，而 <code>lumen check</code> 同时说 ok——裂缝就在这。现在单态化按普通结构体字段表取回静态类型再参与推断，「字段 → 字段」「字段 → 数组下标」混合形状照样填得出。</p>
+        <ul>
+          <li>零参泛型构造器：<code>local s: Stack&lt;int&gt; = st_new()</code> 由注解回填 <code>T = int</code>，<code>return</code> 位置同样带期望类型（<code>function f(): Stack&lt;int&gt; return st_new() end</code>）；删掉标注仍必须报 <code>E3023</code>，不猜、不默认成 <code>int</code>。</li>
+          <li>三情形口径：原型未被调用 → 声明层 <code>E3023</code>；有期望类型 → 放行；被调用但推不出 → <code>check</code> / <code>run</code> / <code>build</code> 同句 <code>E3023</code>。</li>
+          <li>两条修复都做了「拿掉守卫必挂」的突变自证，记录在 <code>docs/design/generics.md</code> §10 与 <code>dev/reviews/2027-01-01-wave20.md</code>。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">infer2.lm</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="k">type</span> <span class="f">Box</span>&lt;T&gt; = <span class="k">struct</span> value: <span class="t">T</span> <span class="k">end</span>
+<span class="k">type</span> <span class="f">Stack</span>&lt;T&gt; = <span class="k">struct</span> items: <span class="t">T[]</span>, top: <span class="t">int</span> <span class="k">end</span>
+
+<span class="k">function</span> <span class="f">st_new</span>&lt;T&gt;(): <span class="f">Stack</span>&lt;T&gt;
+  <span class="k">local</span> items: <span class="t">T[]</span> = [];
+  <span class="k">return</span> <span class="f">Stack</span>&lt;T&gt;{items = items, top = <span class="n">0</span>}
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">get</span>&lt;T&gt;(x: <span class="t">T</span>): <span class="t">T</span>
+  <span class="k">return</span> x
+<span class="k">end</span>
+
+<span class="k">function</span> <span class="f">main</span>(): int
+  <span class="k">local</span> b = <span class="f">Box</span>&lt;int&gt;{ value = <span class="n">5</span> };
+  <span class="f">print</span>(<span class="f">to_string</span>(<span class="f">get</span>(b.value)));
+
+  <span class="k">local</span> bag = <span class="f">Box</span>&lt;<span class="f">Box</span>&lt;int&gt;&gt;{ value = <span class="f">Box</span>&lt;int&gt;{ value = <span class="n">9</span> } };
+  <span class="f">print</span>(<span class="f">to_string</span>(<span class="f">get</span>(bag.value.value)));
+
+  <span class="k">local</span> s: <span class="f">Stack</span>&lt;int&gt; = <span class="f">st_new</span>();
+  <span class="f">print</span>(<span class="f">to_string</span>(s.top));
+  <span class="k">return</span> <span class="n">0</span>
+<span class="k">end</span></pre>
+      </div>
+    </div>
+
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">四档实跑（v0.23.0）</span></div>
+      <pre><span class="c">$</span> lumen check infer2.lm &amp;&amp; lumen run infer2.lm
+infer2.lm: ok（类型检查通过）
+5
+9
+0
+<span class="c">$</span> lumen build infer2.lm -o i1 &amp;&amp; ./i1
+5
+9
+0
+<span class="c">$</span> lumen build infer2.lm -o i2 --legacy &amp;&amp; ./i2
+5
+9
+0</pre>
+    </div>
+
+    <div class="mock-note" style="margin-top:18px">
+      <h3>第二个泛型容器：<code>std/queue</code>；三处文案统一</h3>
+      <p><code>Queue&lt;T&gt; = struct items: T[], head: int, tail: int end</code>，导出 <code>qn_new</code> / <code>qn_push</code> / <code>qn_pop</code> / <code>qn_peek</code> / <code>qn_len</code> / <code>qn_empty</code>；<code>int</code> 与 <code>string</code> 两个实例同程序共存。实现是<b>非环形</b>：弹出只把槽位写零值、不回收，缓冲长度等于生命周期内累计压入数——代价写在模块头注释里，不硬凑环形。</p>
+      <p>运行时文案同步收口：<code>fetch_add 需要 int，实际 string</code>（原先解释档打印值）、<code>不可调用：int</code>（原先解释档 <code>不可调用：1</code>、原生档「调用了一个不是函数的值」）、解释档类型名「函数」统一为「闭包」。三档 stderr 逐字节一致，回归用例 <code>lumen/tests/msg_parity_s41.rs</code>。</p>
     </div>
   </div>
 </section>
@@ -2190,7 +2262,8 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       <li>结构体字段顺序就是 ABI：加字段只能追加在末尾，插在中间会让所有引用该类型的模块重编。</li>
       <li>导出函数名全局唯一，命名空间只隔离私有实现。</li>
       <li>错误处理是错误槽 + <code>?</code> 短路传播：出错即按返回类型零值提前返回，错误槽不清空，调用方仍可读；无异常机制。</li>
-      <li>泛型支持到 G3（泛型函数 + 泛型结构体 + <code>std/stack</code> 一个泛型容器）；没有类型擦除，同名普通函数与泛型函数还不能共存，零参泛型构造器的类型参数无法从返回位置推断（<code>E3023</code>）。没有数据竞争检测。</li>
+      <li>泛型支持到 G3 + G2 推断二期（泛型函数 + 泛型结构体 + <code>std/stack</code> / <code>std/queue</code> 两个泛型容器；字段与下标表达式可当泛型实参，零参泛型构造器在标注局部与 <code>return</code> 位置可用）；赋值右侧的期望类型还没贯通，无标注的零参构造器调用仍是 <code>E3023</code>；没有类型擦除，同名普通函数与泛型函数还不能共存（<code>E3026</code> 只是已定的设计结论，未实现）。没有数据竞争检测。</li>
+      <li>标准库的 <code>std/stack</code> / <code>std/queue</code> 都是非环形实现：弹出只写零值、不回收槽位，缓冲长度等于生命周期内累计压入数；长时间持续 push / pop 的场景缓冲只增不减。</li>
       <li><code>lumen fmt</code> 对 token 覆盖不全的行整行跳过，不做行内改写；不重排注释内容；语法 / 词法坏掉的文件报错退出 1，不写回原文件。</li>
       <li><code>lumen lsp</code> 提供补全、跳转定义、重命名、范围格式化、大纲（<code>documentSymbol</code>）、折叠（<code>foldingRange</code>）与诊断，已支持增量文档同步（<code>textDocumentSync = 2</code>，按 UTF-16 码元换算）；跨文件重命名只覆盖已 import 的导出函数。</li>
       <li>基准里 matmul 1.01× 仍慢于 C：gcc 对两份代码的向量化选择不同，尚未消除。</li>
@@ -2251,7 +2324,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.22.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.23.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>

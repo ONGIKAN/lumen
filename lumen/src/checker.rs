@@ -158,6 +158,182 @@ fn unify_typaram_best_effort(
     }
 }
 
+/// 用期望类型 `want` 对齐泛型返回类型 `ret`，把仍缺的类型参数尽力回填进 σ。
+/// 与 [`unify_typaram_best_effort`] 一样只做回填、不报错；结构对不上 / 期望是
+/// void 时跳过，真正的推断失败仍由 mono 阶段判 E3023。
+fn unify_expected_ret(
+    ret: &Type,
+    want: &Type,
+    tps: &[String],
+    sigma: &mut HashMap<String, Type>,
+) {
+    match ret {
+        Type::Named(tp) if tps.contains(tp) => {
+            if !sigma.contains_key(tp) && !matches!(want, Type::Void) {
+                sigma.insert(tp.clone(), want.clone());
+            }
+        }
+        Type::Inst(proto, args) => match want {
+            Type::Inst(wproto, wargs) if wproto == proto => {
+                for (a, b) in args.iter().zip(wargs.iter()) {
+                    unify_expected_ret(a, b, tps, sigma);
+                }
+            }
+            _ => {}
+        },
+        Type::Array(x) => match want {
+            Type::Array(y) => unify_expected_ret(x, y, tps, sigma),
+            _ => {}
+        },
+        Type::Map(k1, v1) => match want {
+            Type::Map(k2, v2) => {
+                unify_expected_ret(k1, k2, tps, sigma);
+                unify_expected_ret(v1, v2, tps, sigma);
+            }
+            _ => {}
+        },
+        Type::Ptr(x) => match want {
+            Type::Ptr(y) => unify_expected_ret(x, y, tps, sigma),
+            _ => {}
+        },
+        Type::Chan(x) => match want {
+            Type::Chan(y) => unify_expected_ret(x, y, tps, sigma),
+            _ => {}
+        },
+        Type::Future(x) => match want {
+            Type::Future(y) => unify_expected_ret(x, y, tps, sigma),
+            _ => {}
+        },
+        Type::Shared(x) => match want {
+            Type::Shared(y) => unify_expected_ret(x, y, tps, sigma),
+            _ => {}
+        },
+        Type::Fn(ps1, r1) => match want {
+            Type::Fn(ps2, r2) => {
+                for (a, b) in ps1.iter().zip(ps2.iter()) {
+                    unify_expected_ret(a, b, tps, sigma);
+                }
+                unify_expected_ret(r1, r2, tps, sigma);
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// 扫描整个程序，收集所有出现过调用点的函数名（`Exp::Call(Name(n), …)`）。
+/// 只用于区分「死原型」与「有调用点的原型」，不做类型判定。
+fn collect_called_names(prog: &Program) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for it in &prog.items {
+        if let Item::Func(f) = it {
+            scan_block_calls(&f.body, &mut out);
+        }
+    }
+    out
+}
+
+fn scan_block_calls(b: &Block, out: &mut HashSet<String>) {
+    for s in &b.stats {
+        scan_stat_calls(s, out);
+    }
+}
+
+fn scan_stat_calls(s: &Stat, out: &mut HashSet<String>) {
+    match s {
+        Stat::Local { init, .. } => {
+            for e in init {
+                scan_exp_calls(e, out);
+            }
+        }
+        Stat::Assign { value, .. } => scan_exp_calls(value, out),
+        Stat::Call(e) => scan_exp_calls(e, out),
+        Stat::If { arms, els } => {
+            for (c, b) in arms {
+                scan_exp_calls(c, out);
+                scan_block_calls(b, out);
+            }
+            if let Some(b) = els {
+                scan_block_calls(b, out);
+            }
+        }
+        Stat::While { cond, body } => {
+            scan_exp_calls(cond, out);
+            scan_block_calls(body, out);
+        }
+        Stat::ForNum { lo, hi, step, body, .. } => {
+            scan_exp_calls(lo, out);
+            scan_exp_calls(hi, out);
+            if let Some(e) = step {
+                scan_exp_calls(e, out);
+            }
+            scan_block_calls(body, out);
+        }
+        Stat::ForIn { iter, body, .. } => {
+            scan_exp_calls(iter, out);
+            scan_block_calls(body, out);
+        }
+        Stat::Return(e) => {
+            if let Some(e) = e {
+                scan_exp_calls(e, out);
+            }
+        }
+        Stat::Break | Stat::Continue => {}
+    }
+}
+
+fn scan_exp_calls(e: &Exp, out: &mut HashSet<String>) {
+    match e {
+        Exp::Call(callee, args) => {
+            if let Exp::Name(n) = &**callee {
+                out.insert(n.clone());
+            }
+            scan_exp_calls(callee, out);
+            for a in args {
+                scan_exp_calls(a, out);
+            }
+        }
+        Exp::Unary(_, x) => scan_exp_calls(x, out),
+        Exp::Binary(_, a, b) => {
+            scan_exp_calls(a, out);
+            scan_exp_calls(b, out);
+        }
+        Exp::Index(a, i) => {
+            scan_exp_calls(a, out);
+            scan_exp_calls(i, out);
+        }
+        Exp::Field(a, _) => scan_exp_calls(a, out),
+        Exp::ArrayLit(items) => {
+            for x in items {
+                scan_exp_calls(x, out);
+            }
+        }
+        Exp::MapLit(entries) => {
+            for en in entries {
+                if let MapKey::Expr(k) = &en.key {
+                    scan_exp_calls(k, out);
+                }
+                scan_exp_calls(&en.val, out);
+            }
+        }
+        Exp::StructLit(_, _, fields) => {
+            for (_, v) in fields {
+                scan_exp_calls(v, out);
+            }
+        }
+        Exp::Spawn(_, args) => {
+            for a in args {
+                scan_exp_calls(a, out);
+            }
+        }
+        Exp::Closure { body, .. } => scan_block_calls(body, out),
+        Exp::ChanCtor(_, cap) => scan_exp_calls(cap, out),
+        Exp::SharedCtor(_, init) => scan_exp_calls(init, out),
+        Exp::Question(x, _) => scan_exp_calls(x, out),
+        Exp::Int(_) | Exp::Float(_) | Exp::Str(_) | Exp::Bool(_) | Exp::Name(_) => {}
+    }
+}
+
 pub fn check(prog: &Program) -> Vec<CkError> {
     let mut ck = Ck::new(prog);
     ck.run();
@@ -354,6 +530,9 @@ struct Ck<'a> {
     generic_typarams: HashMap<String, Vec<String>>,
     /// Wave-19：泛型函数名 → 类型参数名表，供 `check_call` 回填返回类型（只做尽力推断）。
     generic_fn_typarams: HashMap<String, Vec<String>>,
+    /// 程序里出现过调用点的函数名集合：从未被调用的「返回位置类型参数」原型仍在
+    /// 声明层拦 E3023；被调用的原型能否实例化交给 mono 阶段判定（含期望类型回填）。
+    called: HashSet<String>,
     errors: Vec<CkError>,
 }
 
@@ -377,6 +556,7 @@ impl<'a> Ck<'a> {
             generic_structs: HashSet::new(),
             generic_typarams: HashMap::new(),
             generic_fn_typarams: HashMap::new(),
+            called: collect_called_names(prog),
             errors: Vec::new(),
         }
     }
@@ -670,10 +850,13 @@ impl<'a> Ck<'a> {
         self.typarams = f.typarams.clone();
         // G2：泛型原型的函数体不在原型层检查——单态化后按具体类型在实例上检查
         // （类型变量 T 此时还是占位具名类型，按原型直接查会把算术/比较全部误报）。
+        // 类型参数只出现在返回位置的原型：若从未被调用，属于死原型，声明层仍拦 E3023；
+        // 有调用点的原型能否实例化交给 mono 判定（标注局部的期望类型可回填 σ），
+        // 推不出的形状 mono 仍报 E3023，口径不变。
         if !f.typarams.is_empty() {
             for tp in &f.typarams {
                 let in_params = f.params.iter().any(|p| type_has_name(&p.ty, tp));
-                if !in_params {
+                if !in_params && !self.called.contains(&f.name) {
                     self.push_err(CkError {
                         code: "E3023",
                         msg: format!(
@@ -1073,7 +1256,7 @@ impl<'a> Ck<'a> {
                 }
             },
             Exp::Binary(op, a, b) => self.check_binary(*op, a, b, want),
-            Exp::Call(callee, args) => self.check_call(callee, args),
+            Exp::Call(callee, args) => self.check_call(callee, args, want),
             Exp::Index(a, i) => {
                 let t = self.check_exp(a, None)?;
                 match t {
@@ -1453,7 +1636,7 @@ impl<'a> Ck<'a> {
         Ok(())
     }
 
-    fn check_call(&mut self, callee: &Exp, args: &[Exp]) -> R<Type> {
+    fn check_call(&mut self, callee: &Exp, args: &[Exp], want: Option<&Type>) -> R<Type> {
         if let Exp::Name(n) = callee {
             // G2：泛型原型在 mono 阶段按实参类型单态化；这里只宽松检查实参表达式
             // 本身，不做形参可赋值判定（形参类型里还有类型变量占位）。
@@ -1462,7 +1645,8 @@ impl<'a> Ck<'a> {
             // 再写 `x.value`，若把 `T` 当返回类型，字段访问会被判成「T 没有字段 value」
             // （E3006，Wave-19 实测）。这里按实参静态类型做一次**尽力而为**的 σ 推断，
             // 只用于回填返回类型；判不出来就原样返回，不因此报错（真正的推断失败仍由
-            // mono 阶段报 E3023，口径不变）。
+            // mono 阶段报 E3023，口径不变）。期望类型（标注局部的注解）也参与回填：
+            // 类型参数只出现在返回位置的零参构造器，靠返回类型与期望类型对齐补 σ。
             if self.generic_funcs.contains(n) {
                 let mut argts = Vec::with_capacity(args.len());
                 for a in args {
@@ -1475,9 +1659,30 @@ impl<'a> Ck<'a> {
                         for (p, a) in params.iter().zip(argts.iter()) {
                             unify_typaram_best_effort(p, a, &tps, &mut sigma);
                         }
-                        if !sigma.is_empty() {
-                            return Ok(crate::mono::subst_type(&ret, &sigma));
+                        if let Some(w) = want {
+                            unify_expected_ret(&ret, w, &tps, &mut sigma);
                         }
+                        let ret_resolved = crate::mono::subst_type(&ret, &sigma);
+                        // 仍未解析的类型参数：出现在返回类型里、σ 又没填上。
+                        let missing: Vec<String> = tps
+                            .iter()
+                            .filter(|tp| !sigma.contains_key(*tp) && type_has_name(&ret_resolved, tp))
+                            .cloned()
+                            .collect();
+                        // 没有期望类型（标注局部注解 / 形参类型等上下文）兜底，实参也推不出：
+                        // 与 mono 同口径报 E3023，消灭 check 绿 / build 红分裂。有期望类型
+                        // 时走上方回填，交 mono 实例化，不在此处误拦。
+                        if !missing.is_empty() && want.is_none() {
+                            return err(
+                                "E3023",
+                                format!(
+                                    "泛型函数 {} 的类型参数 {} 无法从实参推断（它只出现在返回位置或未确定的类型上）",
+                                    n,
+                                    missing.join(",")
+                                ),
+                            );
+                        }
+                        return Ok(ret_resolved);
                     }
                     return Ok(ret);
                 }

@@ -1065,3 +1065,70 @@ Wave-18 收盘时把「次日首选」切成三处不同文件域，Wave-19 按�
 - **G4 第一步**：同名普通/泛型函数共存、类型擦除——先交设计增量，不直接写码。
 - **P1-D1**：调试打印仍出实例名（`Box__int {value = 5}`）；`run` 兜底文案精度不如 check / build。
 - **S41 遗留三处**：`rt.rs` 被调闭包文案、`fetch_add` 两档形状、解释档 `Value::Func` 词表。
+
+## 实施记录（v0.23.0）：推断二期，check 不再和 build 打架
+
+Wave-19 收盘把「次日首选」切成三处不同文件域（`mono.rs`+`checker.rs` / 新增 `.lm` / 设计文档），
+Wave-20 就按这三处派活；S41 遗留三处（`rt.rs`+`interp.rs`+`selfhost/rt.c`）与那三处零交集，是数得出来的第 4 个包。
+这一轮的主题不是新能力，而是**把「同一个程序，四条路给出同一个答案」从字面变成口径**——四档 + `lumen check` 五路对拍。
+
+### 1. G2-infer-2：字段 / 下标当实参 + 期望类型通道（`mono.rs` + `checker.rs`）
+
+- **字段访问的静态类型**：`infer_exp` 原先对 `Field` 只按局部类型猜，`get(b.value)` 推断成 unknown、报
+  `E3023 实参类型无法确定`，而 `lumen check` 同时说 ok。现在单态化侧查两张表：泛型实例走 `struct_instances`，
+  普通结构体走 `struct_fields`；「字段 → 字段」「字段 → 数组下标」混合形状（`Box<Box<int>>` 内层、`bag.items[1]`）照样填得出。
+- **期望类型通道**：新增 `want` 形参贯通 `process_block → process_stat → process_exp → instantiate`，
+  `instantiate` 用 `fill_from_expected` 把标注类型对齐原型返回类型、回填 σ。`local s: Stack<int> = st_new()`
+  因此能定出 `T = int`；**无期望类型时仍报 `E3023`**，不默认成 `int`。
+- **三情形口径（`checker.rs::check_call`）**：死原型（从未被调用）仍由声明层拦 `E3023`；有期望类型放行；
+  被调用但无期望类型、实参也推不出 → 与单态化同句 `E3023`。基线那条「`check` 绿 / `build` 红」的裂缝就此关掉。
+- **合并态补正（复核提出，总管当场修）**：① `Mono::new` 把 `struct_fields` 局部表填好却给构造器传了空表 →
+  普通结构体的字段推断恒 unknown（`type Outer = struct inner: int end` 的 `id(o.inner)` 仍 check 绿 / run 红），
+  改为把表移进字段；② `Stat::Return` 分支传 `None` → `function f(): Stack<int> return mk() end` 仍 E3023，
+  改为以 `Mono::cur_ret`（本函数返回类型，已按 σ 改写，实例化时保存 / 恢复）当期望类型下传。
+  两处都补了四档 + check 级回归（`generics_infer2.rs` ⑦⑧，该文件 11 例）。
+
+### 2. `std/queue`：标准库第二个泛型容器
+
+`type Queue<T> = struct items: T[], head: int, tail: int end`，导出 `qn_new` / `qn_push` / `qn_pop` /
+`qn_peek` / `qn_len` / `qn_empty`。口径与 `std/stack` 同构：值语义（写操作返回新队列、必须接回）、
+空队列写错误槽后按契约返回。**实现如实登记为非环形**（`head` 只前进、弹出槽位写零值不回收，
+缓冲长度 = 生命周期内累计压入数），代价写进模块头注释与 `docs/std.md` §2.15，不硬凑环形。
+同轮把 `Stack<Stack<int>>` 从「实测可用、未固化」补进 `stdlib_stack.rs`。
+
+### 3. S41 遗留三处文案统一（`rt.rs` + `interp.rs` + `selfhost/rt.c`）
+
+- `fetch_add 需要 int，实际 <类型名>`：解释档原先打印**值**、原生档报「期望整数」，现在三档同句（新增 `lm_fatal_builtin_type`）。
+- `不可调用：<类型名>`：解释档原 `不可调用：<值>`、原生档原「调用了一个不是函数的值」，现在三档同句。
+- 解释档 `Value::Func` 词表「函数」→「闭包」，与原生档 `T_FN` 口径一致。
+`selfhost/rt.c` 由 `sync_rt.py` 重新生成并一起提交，严格 gcc 口径与自举固定点都复跑过。
+
+### 4. 设计增量（`docs/design/generics.md` §10，纯文档）
+
+四条判定：同名普通函数与泛型原型**禁止共存**（定义层新码 `E3026`，不做调用点消歧）；实例名撞名拆 `E3027`；
+类型擦除本轮不做、下一步不排期（会动 ABI 地基）；G4 分步顺序 `E3026 → E3027 → 推断二期 → spawn 泛型原型`。
+**只是设计结论，本轮零代码**。
+
+### 验收（2027-01-01 合并后实跑）
+
+| 项目 | 结果 |
+|---|---|
+| `cd lumen && cargo test --offline` | **330 passed / 0 failed / 4 ignored**（基线 316/0/4；+11 `generics_infer2`、+1 `stdlib_queue`、`stdlib_stack` 追加 1、`msg_parity_s41` 等） |
+| `./selfhost/bootstrap.sh` | 固定点 **C1 == C2**（C 产物 **195190 字节**，lumenc1 170784 / lumenc2 177392），21 示例黄金输出 + 框架冒烟 OK |
+| `FAST=1 ./verify.sh` | **21/21**（解释档）/ **21/21**（编译档） |
+| `./bench/fastcmp.sh` | **一致 56 / 跳过 7 / 问题 0** |
+| `./scripts/fmt-check.sh` | **70 文件**全绿 + 4 条负向自测 |
+| `./scripts/check-docs-liquid.sh` | 干净 |
+| `./bench/guard.sh`（25% 容差） | 九内核全绿（fingerprint 与基线同机：Platinum 8457C / 4 核）：fib +0.9%、loop −0.1%、sieve +1.4%、arr −11.2%、float −40.8%、map −4.0%、sort +0.1%、struct −10.3%、matmul −21.0% |
+| 五路对拍（README 示例 + 复核对抗探针） | 解释 / JIT / fast / legacy + `lumen check` 逐字节一致；负向形状断言错误码与文案 |
+
+**环境留档**：本机 `lumen/target` 会出现工件「陈旧 / 复活」（`cargo build` 秒回但二进制仍是旧的，
+`rm -rf target` 报 `Device or resource busy`）。本轮验收一律用独立 `CARGO_TARGET_DIR=.work/dbgtgt` 构建，
+再把正确工件覆盖回 `lumen/target/debug|lumen`，早先两次「假红」由此而来。规矩已进 `dev/ORG.md` 红线。
+
+### 遗留（下一轮入口）
+
+- **`E3026` 落地**：同名普通函数与泛型原型共存现在是静默现状，§10.2 第一步就把判定写死了，明日首选。
+- **期望类型通道二期**：只剩**赋值右侧**（`x = st_new()`）没接上；`return` 位置本轮已通。
+- **环形队列 + 跨模块字段表**：`std/queue` 非环形代价已登记；跨模块 / `extern` 结构体的字段表还没进推断查表。
+- **P1-D1 级小口径**：调试打印仍出实例名；`checker.rs:1518` 的 `E3005「f 不是函数」` 与本轮 S41 静态口径不统一。

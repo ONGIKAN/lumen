@@ -6,8 +6,8 @@
 //!   开头时「需要」后空一格，中文开头时不空格（`ord 需要 string` / `push 需要数组`）；
 //! - 取值非法 → `<内建名>(<实参>) 非法：<原因>`（`ord("")` 定为 `ord("") 非法：空字符串`）；
 //! - 类型名词表两侧逐字相同：int / float / bool / string / 数组 / map / 结构体 /
-//!   指针 / 函数 / 闭包 / chan / future / shared / void（解释档 `val_kind()`，
-//!   原生档 `lm_typename()`）。
+//!   指针 / 闭包 / chan / future / shared / void（解释档 `val_kind()`，
+//!   原生档 `lm_typename()`；S41 起 `Value::Func` / `T_FN` 口径统一为「闭包」）。
 //!
 //! 覆盖形状：`ord(1)`、`ord("")`、`parse_int(1)`、`parse_float(1)`、`char_at(1,0)`、
 //! `substr(1,0,1)`、`find(1,"a")`、`find("a",1)`（第二个参数类型不符）、`push(1,2)`。

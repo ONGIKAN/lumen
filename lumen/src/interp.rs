@@ -42,7 +42,7 @@ fn val_kind(v: &Value) -> &'static str {
         Value::Map(_) => "map",
         Value::Struct(_) => "结构体",
         Value::Ptr(_) => "指针",
-        Value::Func(_) => "函数",
+        Value::Func(_) => "闭包",
         Value::Closure(_) => "闭包",
         Value::Chan(_) => "chan",
         Value::Future(_) => "future",
@@ -475,7 +475,7 @@ impl<'a> Interp<'a> {
                 }
             }
             Value::Void => rterr!("调用了一个空值"),
-            other => rterr!("不可调用：{}", other),
+            other => rterr!("不可调用：{}", val_kind(&other)),
         }
     }
 
@@ -1228,7 +1228,7 @@ impl<'a> Interp<'a> {
                     let old = s.v.borrow().clone();
                     let d = match &_args[0] {
                         Value::Int(i) => *i,
-                        other => rterr!("fetch_add 需要 int，实际 {}", other),
+                        other => rterr!("fetch_add 需要 int，实际 {}", val_kind(other)),
                     };
                     let cur = match &old {
                         Value::Int(i) => *i,

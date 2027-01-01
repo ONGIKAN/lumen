@@ -59,7 +59,39 @@
 | 新：`std/stack` | **已合并**。标准库第一个泛型容器 `Stack<T>`：`st_new/push/pop/peek/len/empty`，`Stack<int>` 与 `Stack<string>` 同程序共存，三档与黄金输出逐字节一致；空栈写错误槽 | `lumen/tests/stdlib_stack.rs`；`std/examples/expected/stack_demo.out`；`docs/std.md` §2.14 |
 | 新（发现） | **泛型实参仍是「字面量才行」**：字段 / 下标表达式直传泛型函数（`get(b.value)`）报 `E3023`；零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只在返回位置、无从推断（`E3023`）；嵌套容器 `Stack<Stack<int>>` 三档实测可用但**未进回归** | 复核实测（见 `dev/reviews/2026-12-31-wave19.md`）；三条都进下方排队 |
 
-## 排队（Wave 19 收盘重排，2026-12-31 → 下一轮开工先看这里）
+## 已结案（Wave 20 收盘，2027-01-01，v0.23.0）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| G2-infer-2 | **已合并**。① `mono.rs` 字段访问表达式按普通结构体字段表取回静态类型再参与 σ 推断，穿过「字段 → 字段」「字段 → 数组下标」混合形状（`get(b.value)` 5、`Box<Box<int>>` 内层 9、`bag.items[1]` 6，四档一致）；② `want` 期望类型通道贯通 `process_block→process_stat→process_exp→instantiate`，标注局部 `local s: Stack<int> = st_new()` 回填 `T=int`；③ `checker.rs::check_call` 三情形口径：死原型声明层 `E3023` / 有期望类型放行 / 被调用无期望类型 `E3023`，`check` 与 `run`/`build` 不再分裂。两条主修复做过「拿掉守卫必挂」突变自证（拿掉字段推断 → 探针 A 挂；拿掉期望回填 → 探针 B 挂，互不影响） | `lumen/tests/generics_infer2.rs`（9 例：6 正向四档对拍 + 3 负向含 check 级）；`docs/design/generics.md` §10 |
+| 新：`std/queue` | **已合并**。标准库第二个泛型容器 `Queue<T>{items: T[], head: int, tail: int}`，6 个导出 `qn_new/qn_push/qn_pop/qn_peek/qn_len/qn_empty`；`int` 与 `string` 同程序共存；空队列写错误槽后按契约返回。**非环形实现**（弹出写零值不回收，缓冲=累计压入数），代价写进模块头注释 | `lumen/tests/stdlib_queue.rs`；`std/examples/expected/queue_demo.out`（三档逐字节）；`docs/std.md` §2.15 |
+| 嵌套容器固化 | **已合并**。`Stack<Stack<int>>` 从「实测可用、未固化」升级为回归用例（`stdlib_stack.rs` 追加，既有断言未动） | 同上 |
+| S41 遗留三处 | **已合并**。① `fetch_add 需要 int，实际 <类型名>`（原解释档打印值、原生档「期望整数」）；② `不可调用：<类型名>`（原解释档 `不可调用：1`、原生档「调用了一个不是函数的值」）；③ 解释档 `Value::Func` 词表「函数」→「闭包」。三档 stderr 逐字节一致（原生档需 `LUMEN_NO_CHECK=1` 才走到运行时分支） | `lumen/tests/msg_parity_s41.rs`（4 形状三档对拍）；`lumen/src/rt.rs`（新增 `lm_fatal_builtin_type`）、`lumen/src/interp.rs`、`selfhost/rt.c`（`sync_rt.py` 生成） |
+| G4 设计增量 | **已合并（仅设计，零代码）**。四条判定：同名普通/泛型函数**禁止共存**、定义层报新码 `E3026`（不做调用点消歧）；实例名撞名拆 `E3027`；类型擦除本轮不做且下一步不排期（会动 ABI 地基）；给出分步顺序 `E3026 → E3027 → 推断二期 → spawn 泛型原型` 与五路 15 条可抄进测试的断言 | `docs/design/generics.md` §10（193 行纯追加） |
+| 新（发现·环境） | **本机 `lumen/target` 工件会陈旧/复活**：`cargo build` 报 Finished 但生成的二进制仍是旧文案；`cargo clean` / `rm -rf target` 反复 `Device or resource busy`；把 target 移走后新建又出现同样陈旧工件。**解法**：验收一律用独立 `CARGO_TARGET_DIR`（本轮 `.work/dbgtgt`）构建，再把正确工件 `cp -f` 覆盖回 `lumen/target/debug/lumen`（`selfhost/bootstrap.sh` 与 `verify.sh` FAST 档都走这个路径）。早先两次「假红」（`stdlib_queue`、`msg_parity_s41`）即由此产生 | `.work/w20-test3.log`（换正确工件后 328/0/4）；`dev/ORG.md` 新红线 |
+
+## 排队（Wave 20 收盘重排，2027-01-01 → 下一轮开工先看这里）
+
+| # | 工作包 | 阻塞/风险 | 状态 |
+|---|---|---|---|
+| G4-a | **`E3026` 落地：同名普通函数与泛型原型禁止共存**——定义层直接拒绝，按 §10.2 顺序先做这一步（不动调用点消歧）。验收：同名共存报 `E3026`、不同名的普通/泛型混用不受影响、既有 328 用例零回归 | 动 `checker.rs` 声明收集（面小），但要与 `mono.rs` 的原型表口径对齐 | 排队（**次日首选 #1**） |
+| G2-infer-3 | **期望类型通道二期**：把 `want` 从「标注局部」扩到 `return` 表达式与赋值右侧（`function f(): Stack<int> return st_new() end`）。注意别把「真推不出」变成猜 | `mono.rs::process_stat` 的 Return/Assign 分支；需补四档 + check 用例 | 排队（**次日首选 #2**） |
+| std-queue-ring | **环形队列**：`std/queue` 改环形复用（head 回绕、缓冲=当前在队数），并把跨模块 / `extern` 结构体字段表纳入 mono 推断查表 | 环形要在值语义下验证标量字段不回写的行为边界；字段表要摸 `mono.rs` 的模块解析 | 排队（中） |
+| E3027 | **实例名撞名拆码**：把 `E3023` / `E3025` 只留推断失败与上限，撞名独立成 `E3027`（§10.2 第二步） | 动 `mono.rs` + 既有负向用例的错误码断言 | 排队（中） |
+| P1-D1 | 调试打印仍出实例名（`Box__int {value = 5}`）；`run` 兜底路径「不是泛型结构体」文案精度不如 check/build | 小口径 | 排队（低） |
+| E3005-msg | `checker.rs:1518` 的 `E3005「f 不是函数」` 与本轮 S41 的 `不可调用：<类型名>` 口径不统一（静态层未收） | 动 `checker.rs` 文案，需与既有负向用例断言对齐 | 排队（低） |
+| S18b / S10 | 跨平台发行清单、Windows FFI | 无 macOS / Windows 机器 | 排队（低） |
+
+### Wave-20 次日首选（下一轮开工直接照这个排）
+
+1. **`E3026` 落地**——今天只交了设计增量（零代码），「同名普通函数与泛型原型共存」现在仍是静默现状；
+   §10.2 已经把判定和分步顺序写死，明天照第一步实现即可，验收用例现成（§10.1 的五路 15 条断言）。
+2. **期望类型通道二期**——今天只通了「标注局部」，`return st_new()` / 赋值右侧仍是 `E3023`；
+   这是今天新量出来的**用户可见残留缺口**，且 `want` 形参已经串好，只剩两个表达式位置接上。
+3. **环形队列 + 跨模块字段表**——`std/queue` 的非环形代价今天如实登记进头注释与文档，明天若能改环形
+   就顺手把 `Stack<Stack<int>>` 那类「实测可用但没固化」的口子一起收敛。
+
+## 排队（Wave 19 收盘重排，2026-12-31；历史，已被上方 Wave-20 重排取代）
 
 | # | 工作包 | 阻塞/风险 | 状态 |
 |---|---|---|---|

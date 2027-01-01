@@ -456,7 +456,35 @@ end
 | `st_empty<T>(s: Stack<T>): bool` | 是否为空 | — |
 
 示例：`std/examples/stack_demo.lm`（三档输出与 `std/examples/expected/stack_demo.out` 逐字节一致）；
-回归：`lumen/tests/stdlib_stack.rs`。
+回归：`lumen/tests/stdlib_stack.rs`（含 v0.23.0 追加的嵌套 `Stack<Stack<int>>` 用例）。
+
+### 2.15 `std/queue.lm`（module `queue`，泛型容器 `Queue<T>`）
+
+> 标准库第二个**泛型容器**（v0.23.0）：用 G3 泛型结构体实现的 FIFO 队列，同一份代码对 `int` /
+> `string` 元素成立，两个实例可在同一程序里共存、互不踩。写法与 `std/stack`（§2.14）完全同构。
+>
+> - **值语义（务必注意）**：结构体按值拷贝、数组字段共享底层缓冲、标量字段（`head` / `tail`）不回写。
+>   **所有写操作都返回更新后的队列**，调用方必须重新接回：`q = qn_push(q, v)`；丢弃返回值等于丢写。
+> - **空队列约定**：`qn_pop` / `qn_peek` 先写全局错误槽（`set_error`），`qn_pop` 返回原队列（长度仍为 0）、
+>   `qn_peek` 返回元素零值（int `0` / string `""`）；用 `has_error()` / `last_error()` / `clear_error()` 读。
+> - **非环形实现（v0.23.0 的实测形状，不是笔误）**：`head` 只向尾端前进，已弹出的槽位写零值后留在
+>   `items` 里不回收；因此 `items` 长度 = 队列生命周期内**累计压入**的元素总数，而不是当前在队元素个数。
+>   长时间持续 push / pop 的场景下缓冲只增不减——需要环形复用的调用方应自备环形缓冲或等待后续版本，
+>   本模块不承诺环形语义。
+> - **边界（v0.23.0 实测）**：零参构造器 `qn_new<T>(): Queue<T>` 在没有任何预期类型时仍报 `E3023`，
+>   故 `qn_new` 保留一个仅承载类型推断、函数体不读取的 `sample: T` 形参。
+
+| 签名 | 行为 | 非法参数 / 限制 |
+|---|---|---|
+| `qn_new<T>(sample: T): Queue<T>` | 新建空队列（`sample` 只用来把 `T` 传给单态化，不会被读取） | — |
+| `qn_push<T>(q: Queue<T>, v: T): Queue<T>` | 队尾压入，返回压入后的新队列 | 需重新接回返回值 |
+| `qn_pop<T>(q: Queue<T>): Queue<T>` | 队首弹出，返回弹出后的新队列 | 空队列：`set_error("qn_pop: 空队列")`，原样返回 |
+| `qn_peek<T>(q: Queue<T>): T` | 读队首，不出队 | 空队列：`set_error("qn_peek: 空队列")`，返回元素零值 |
+| `qn_len<T>(q: Queue<T>): int` | 当前在队元素个数 | — |
+| `qn_empty<T>(q: Queue<T>): bool` | 是否为空 | — |
+
+示例：`std/examples/queue_demo.lm`（三档输出与 `std/examples/expected/queue_demo.out` 逐字节一致）；
+回归：`lumen/tests/stdlib_queue.rs`。
 
 ## 3. 错误约定
 
@@ -470,7 +498,8 @@ end
 ## 4. 已知边界（务必阅读）
 
 - **字节语义，不是字符语义**：`substr` / `split` / `trim` / `len` / 下标全部按字节工作。中文、emoji 等多字节序列可能被切到字符中间。按字符（码点）切割请用 2.2 节的码点 API（`char_substr` / `truncate_chars` / `utf8_len` 等）；那一组只切在码点边界，但不做整词换行、等宽字体宽度（全角 / 半角）等排版语义。
-- **泛型现状（v0.21.0 更新）**：函数级泛型已可用，`std/seq`（§2.13）提供一套通用序列工具，可直接作用于 `int[]` / `string[]` / `float[]`；旧的按类型分函数 API（`sum_int` / `sum_float` / `contains_string` …）仍在 `std/list`，未删除。泛型**容器类型**（结构体 / 集合 / 映射的类型参数，如 `Box<T>`、`List<T>`）仍未支持，待 G3 之后另论。
+- **泛型现状（v0.23.0 更新）**：函数级泛型（G2）与泛型结构体（G3）均已可用。`std/seq`（§2.13）提供一套通用序列工具，可直接作用于 `int[]` / `string[]` / `float[]`；旧的按类型分函数 API（`sum_int` / `sum_float` / `contains_string` …）仍在 `std/list`，未删除。泛型容器已有两个：`std/stack`（§2.14）与 `std/queue`（§2.15）。v0.23.0 起，字段访问表达式与下标表达式可以直接当泛型实参（`get(b.value)`、`id(bag.items[1])`），零参泛型构造器在标注局部处按注解类型回填类型参数（`local s: Stack<int> = st_new()`），且 `lumen check` 与 `run` / `build` 口径一致。仍未覆盖：`return` 表达式与赋值右侧的期望类型尚未贯通到单态化；跨模块 / `extern` 结构体字段表暂不参与推断；`map` / `set` / JSON 等第二批类型仍是固定类型（见下一条）。
+- **泛型容器的实现边界（v0.23.0 实测）**：`std/stack` 与 `std/queue` 都是**非环形**实现——弹出时只把槽位写零值、不回收，缓冲长度等于生命周期内累计压入数；`std/queue` 用 `sample: T` 形参承载类型传递（零参构造器只在有标注期望类型时可用，见 G2-infer-2）。
 - **溢出不检测**：`pow_int` / `lcm` / 乘法等结果超出 `int64` 时按整数回绕，本批不做溢出检查。
 - **同名内建遮蔽（已统一两档口径）**：`str.len`、`str.substr` 与语言内建函数同名。现行解析规则为**用户定义优先于内建**：顶层用户函数 / `extern` / 局部绑定遮蔽同名内建，内建只在没有任何用户定义时才参与解析；调用表达式、标识符当值、checker 签名判定三处口径一致，解释档（`lumen run`）与 C 后端（`lumen build`）行为逐字节一致。标准库模块内部不依赖被遮蔽的内建同名函数；需要访问原内建语义时，本语言不提供绕过遮蔽的语法，应在遮蔽前另起名字调用。
 - **字符串按字节复制**：拼接、切分都会产生新字符串，没有 rope 或写时共享；长文本处理性能见使用手册第 18 章。

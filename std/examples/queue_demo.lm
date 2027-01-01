@@ -1,0 +1,66 @@
+-- std/examples/queue_demo.lm —— std/queue.lm 泛型队列演示
+-- 说明：全部入参为固定值，不读取运行环境；解释档 / 编译档（含 --legacy）输出逐字节一致。
+import "../queue.lm"
+
+function main(): int
+  print("## queue demo");
+
+  -- int 队列：压入与先进先出
+  local qi = qn_new(0);
+  qi = qn_push(qi, 10);
+  qi = qn_push(qi, 20);
+  qi = qn_push(qi, 30);
+  print("int peek", to_string(qn_peek(qi)));
+  print("int len", to_string(qn_len(qi)));
+  qi = qn_pop(qi);
+  print("int pop peek", to_string(qn_peek(qi)));
+  print("int len after pop", to_string(qn_len(qi)));
+  qi = qn_pop(qi);
+  print("int pop peek", to_string(qn_peek(qi)));
+  print("int len after pop", to_string(qn_len(qi)));
+  qi = qn_pop(qi);
+  print("int empty", to_string(qn_empty(qi)));
+  print("int len after all pop", to_string(qn_len(qi)));
+
+  -- 空 int 队列：peek / pop 写错误槽
+  local ei = qn_new(0);
+  print("empty int peek", to_string(qn_peek(ei)));
+  if has_error() == 1 then
+    print("empty int peek err: " .. last_error());
+    clear_error()
+  end;
+  ei = qn_pop(ei);
+  print("empty int pop len", to_string(qn_len(ei)));
+  if has_error() == 1 then
+    print("empty int pop err: " .. last_error());
+    clear_error()
+  end;
+
+  -- string 队列：中文与空串
+  local qs = qn_new("");
+  qs = qn_push(qs, "中文");
+  qs = qn_push(qs, "");
+  qs = qn_push(qs, "alpha");
+  print("str peek", qn_peek(qs));
+  print("str len", to_string(qn_len(qs)));
+  qs = qn_pop(qs);
+  print("str pop peek", qn_peek(qs));
+  print("str len after pop", to_string(qn_len(qs)));
+  qs = qn_pop(qs);
+  print("str pop peek", qn_peek(qs));
+  print("str len after pop", to_string(qn_len(qs)));
+
+  -- 两队列共存：int 已空，string 队列不受影响
+  print("coexist int len", to_string(qn_len(qi)));
+  print("coexist str len", to_string(qn_len(qs)));
+  print("str empty", to_string(qn_empty(qs)));
+
+  -- 空 string 队列：peek 写错误槽返回空串
+  local es = qn_new("");
+  print("empty str peek", qn_peek(es));
+  if has_error() == 1 then
+    print("empty str peek err: " .. last_error());
+    clear_error()
+  end;
+  return 0
+end

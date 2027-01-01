@@ -2,6 +2,56 @@
 
 本文件记录 Lumen 各版本的用户可见改动。条目只摘自仓库内 README.md、`docs/ROADMAP.md` 实施记录、git log 与配套文档；仓库未保留更早版本的提交明细。
 
+## [0.23.0] - 2027-01-01（Wave-20）
+
+**泛型实参推断二期：字段和下标能当实参，零参构造器看标注，`check` 不再和 `build` 打架。**
+
+### 新增
+
+- **`std/queue.lm`（module `queue`）：标准库第二个泛型容器**：`type Queue<T> = struct items: T[], head: int, tail: int end`，
+  导出 `qn_new` / `qn_push` / `qn_pop` / `qn_peek` / `qn_len` / `qn_empty`；`int` 与 `string` 两个实例同程序共存。
+  写操作返回更新后的队列（值语义，必须 `q = qn_push(q, v)` 接回）；空队列上 `qn_pop` / `qn_peek` 先写全局错误槽
+  再按契约返回（`qn_pop` 原样返回空队列、`qn_peek` 返回元素零值）。**实现如实登记为非环形**：`head` 只前进、
+  已弹槽位写零值不回收，缓冲长度等于生命周期内累计压入数。示例 `std/examples/queue_demo.lm` 三档输出与
+  `std/examples/expected/queue_demo.out` 逐字节一致，回归 `lumen/tests/stdlib_queue.rs`；`docs/std.md` 新增 §2.15。
+- **泛型实参推断二期（G2-infer-2，`mono.rs`）**：字段访问表达式按普通结构体字段表取回静态类型再参与 σ 推断，
+  穿过「字段 → 字段」「字段 → 数组下标」混合形状照样填得出类型实参。原先 `get(b.value)`、`id(bag.items[1])`、
+  `Box<Box<int>>` 取内层字段一律 `E3023 实参类型无法确定`。
+- **期望类型通道（`mono.rs`）**：新增 `want` 形参贯通 `process_block → process_stat → process_exp → instantiate`，
+  标注局部（`local s: Stack<int> = st_new()`）的注解类型作为期望类型回填零参泛型构造器的返回位置类型参数
+  （`st_new<T>(): Stack<T>` 定出 `T = int`）；无期望类型时仍报 `E3023`，不默认成 `int`。
+- **内置容器回归补位**：`lumen/tests/stdlib_stack.rs` 追加嵌套 `Stack<Stack<int>>` 用例（v0.22.0 实测可用但未固化）。
+
+### 修复
+
+- **`lumen check` 与 `run` / `build` 口径分裂（`checker.rs::check_call`）**：基线里 `get(b.value)` 是
+  `check` 说 ok、`run` / `build` 报 `E3023`。现在泛型调用返回类型按期望类型尽力回填；回填后仍含未解析类型参数
+  且无期望类型时直接报 `E3023`（文案与单态化同句）。三情形口径：① 原型从未被调用 → 声明层 `E3023`；
+  ② 有期望类型 → 放行；③ 被调用但无期望类型、实参推不出 → `E3023`（三档一致）。
+- **`shared[int].fetch_add(<非 int>)` 文案跨档不一致（`rt.rs`）**：解释档原先打印**值**（`fetch_add 需要 int，实际 x`），
+  原生档报「期望整数」。现在三档统一 `fetch_add 需要 int，实际 <类型名>`（新增 `lm_fatal_builtin_type`），
+  与 `push 需要数组，实际 int` 同惯例。
+- **把非闭包值当函数调用（`rt.rs`）**：解释档原 `不可调用：<值>`、原生档原「调用了一个不是函数的值」。
+  现在三档统一 `不可调用：<类型名>`，`[文件:行]` 定位保留。
+- **`Value::Func` 类型名词表（`interp.rs`）**：「函数」统一为「闭包」，与原生档 `T_FN` 口径一致。
+
+### 设计与验证留档
+
+- **泛型设计增量（`docs/design/generics.md` §10）**：① 同名普通函数与泛型原型禁止共存，定义层报新码 `E3026`
+  （不做调用点消歧）；② 实例名撞名拆出 `E3027`（`E3023` / `E3025` 只留推断失败与上限）；③ 类型擦除本轮不做、
+  下一步不排期（会动 ABI 地基）；④ G4 分步顺序（`E3026` → `E3027` → 推断二期 → `spawn` 泛型原型）。
+  **`E3026` / `E3027` 仅为设计结论，代码尚未实现。**
+- **文案一致性回归网**：新增 `lumen/tests/msg_parity_s41.rs`，覆盖 `fetch_add` 的 string / float 两种实参与
+  `int` / `string` 两种不可调用值，三档 stderr 逐字节比对（原生档以 `LUMEN_NO_CHECK=1` 走到运行时分支）。
+- **合并态补正（复核 P1-D1/D2，author 补丁之外由总管当场修）**：① 普通（非泛型）结构体的字段表在 `Mono::new`
+  里填了却没传给构造器（构造器传的是空表），导致 `type Outer = struct inner: int end` 的 `id(o.inner)` 仍是
+  `check` 绿 / `run` 红——修正为把局部表移进 `struct_fields`，泛型实例与普通结构体两条分支都查得到；
+  ② `Stat::Return` 分支原本把期望类型传 `None`，`function f(): Stack<int> return mk() end` 仍 E3023；现在以
+  「本函数返回类型（已按 σ 改写）」为期望类型下传（`Mono::cur_ret`，实例化时保存 / 恢复），`return` 位置可用。
+  两处都补了四档 + `check` 级回归用例（`generics_infer2.rs` ⑦⑧）。
+- **仍然不做**：赋值右侧的期望类型贯通、跨模块与 `extern` 结构体字段表纳入推断、
+  环形队列（缓冲复用）、`E3026` / `E3027` 实现。四项进 `dev/BACKLOG.md`。
+
 ## [0.22.0] - 2026-12-31（Wave-19）
 
 **推断不再闹脾气，标准库有了第一个泛型容器。**

@@ -348,8 +348,10 @@ end
     assert!(out.contains("zz"), "缺少 wrap2 结果 zz：{out:?}");
 }
 
-// ⑦ 负向：形参位置确实推不出静态类型（字段访问结果在 mono 推断里仍是 unknown），
+// ⑦ 负向：形参位置确实推不出静态类型（算术二元表达式结果在 mono 推断里仍是 unknown），
 //    仍报 E3023，不许把 unknown 默认成 int 蒙混。
+//    注：Wave-20 起结构体字段访问已经能推断静态类型，原「字段访问 unknown」形状已转正，
+//    挪到 generics_infer2.rs 做正向回归；这里换成二元算术表达式这条仍推不出的形状。
 #[test]
 fn unknown_arg_still_e3023() {
     let src = r#"
@@ -361,7 +363,7 @@ end
 
 function main(): int
   local b: Box<int> = Box<int>{ value = 5 };
-  local z = id(b.value);
+  local z = id(b.value + 1);
   return 0
 end
 "#;

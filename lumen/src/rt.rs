@@ -1113,7 +1113,11 @@ static inline lm_val lm_mkfn(lm_fnp fp, void* ep) {
   lm_val v; memset(&v, 0, sizeof v); v.t = T_FN; v.u.p = o; return v;
 }
 static inline lm_val lm_call_fn(lm_val f, i64 argc, lm_val* a) {
-  if (f.t != T_FN) lm_fatal("调用了一个不是函数的值");
+  if (f.t != T_FN) {
+    char b[320];
+    snprintf(b, sizeof b, "不可调用：%s", lm_typename(f));
+    lm_fatal(b);
+  }
   lm_fnobj* o = (lm_fnobj*)f.u.p;
   return o->fp(o->ep, argc, a);
 }
@@ -1684,6 +1688,7 @@ static lm_val lm_shared_store(lm_val sv, lm_val v) {
 }
 static lm_val lm_shared_fetch_add(lm_val sv, lm_val d) {
   if (sv.t != T_SHARED) lm_fatal("fetch_add 需要 shared");
+  if (d.t != T_INT) lm_fatal_builtin_type("fetch_add", "int", d);
   lm_shared* s = (lm_shared*)sv.u.p;
   pthread_mutex_lock(&s->m);
   if (s->v.t != T_INT) { pthread_mutex_unlock(&s->m); lm_fatal("fetch_add 仅支持 shared[int]"); }

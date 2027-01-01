@@ -214,3 +214,63 @@ fn stdlib_stack_three_modes_match_golden() {
 
     let _ = fs::remove_dir_all(&tmp);
 }
+
+/// 嵌套 `Stack<Stack<int>>` 回归用例：外栈装内栈，压入后
+/// `st_peek(st_peek(outer))` 应取回内栈元素 42。
+///
+/// 基线 v0.22.0 实测三档（解释 / fast / legacy）可用，但此前没有固化进回归网；
+/// 本用例把该形状钉住，防止后续单态化 / 装箱 / 值拷贝改造把它打回。
+#[test]
+fn stdlib_stack_nested_stack_of_stack() {
+    let stack_lm = root().join("std").join("stack.lm");
+    assert!(stack_lm.exists(), "std/stack.lm 不存在");
+
+    let tmp = std::env::temp_dir().join(format!("lumen_stdstack_nested_{}", std::process::id()));
+    fs::create_dir_all(&tmp).unwrap();
+    let src = format!(
+        "import \"{}\"\n\nfunction main(): int\n  local inner = st_new(0);\n  inner = st_push(inner, 42);\n  local outer = st_new(st_new(0));\n  outer = st_push(outer, inner);\n  print(\"nested peek\", to_string(st_peek(st_peek(outer))));\n  return 0\nend\n",
+        stack_lm.display()
+    );
+    let entry = tmp.join("nested.lm");
+    fs::write(&entry, &src).unwrap();
+
+    let prog = match load_stack_case(&entry) {
+        Ok(p) => p,
+        Err(e) => panic!("载入 / 单态化失败：\n{}", e),
+    };
+
+    let (interp_code, interp) = run_interp(&prog).expect("解释档运行失败");
+    assert_eq!(interp_code, 0, "解释档退出码应为 0\n输出：\n{}", interp);
+    assert!(
+        interp.contains("nested peek\t42"),
+        "解释档嵌套栈未取回 42\n实际输出：\n{}",
+        interp
+    );
+
+    let cc = find_cc();
+    if cc.is_none() {
+        return; // 缺 C 编译器跳过原生两档，不算失败
+    }
+
+    let native_tmp = std::env::temp_dir().join(format!("lumen_stdstack_native_{}", std::process::id()));
+    fs::create_dir_all(&native_tmp).unwrap();
+
+    for (fast, label) in [(true, "fast"), (false, "legacy")] {
+        let (code, out) = run_native(&prog, &native_tmp, "stack_nested", fast)
+            .unwrap_or_else(|e| panic!("编译档 [{}] 运行失败：{}", label, e));
+        assert_eq!(code, 0, "编译档 [{}] 退出码应为 0\n输出：\n{}", label, out);
+        assert!(
+            out.contains("nested peek\t42"),
+            "编译档 [{}] 嵌套栈未取回 42\n实际输出：\n{}",
+            label, out
+        );
+        assert_eq!(
+            interp, out,
+            "编译档 [{}] 与解释档输出不一致\n--- 解释档 ---\n{}--- {} ---\n{}",
+            label, interp, label, out
+        );
+    }
+
+    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&native_tmp);
+}

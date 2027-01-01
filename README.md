@@ -1,7 +1,7 @@
-# Lumen v0.22.0
+# Lumen v0.23.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.22.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.23.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,9 +9,86 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本把上一版自己撞出来的推断缺口收干净，并把泛型容器第一次放进标准库：同一泛型函数传正数与负数不再撞实例名、泛型结构体字面量可以直接当实参、闭包跨边界的两处原生档硬伤（env 槽名冲突、返回结构体局部没类型）全部修掉、`spawn` 拒绝口径四档统一；`std/stack` 成为第一个 `Stack<T>` 泛型容器。
+这个版本把泛型实参推断补到二期，并让「检查」与「编译」不再各说一套：字段访问、结构体字段里的数组下标可以直接当泛型实参传出去，零参泛型构造器在有标注的地方能定出类型参数，`lumen check` 与 `run` / `build` 对同一段代码口径一致；标准库收下第二个泛型容器 `std/queue`；`fetch_add` 类型不符、把非闭包值当闭包调用、闭包类型名三处运行时文案在解释档与两个原生档统一成逐字节相同；设计文档同时把下一轮口径锁死（同名普通函数与泛型原型不许共存，定义层报新码 `E3026`）。
 
-## v0.22.0 新增了什么
+## v0.23.0 新增了什么
+
+**泛型实参推断二期：字段和下标能当实参，零参构造器看标注，check 不再和 build 打架。**
+
+- **字段 / 下标表达式可以当泛型实参（G2-infer-2）**：以前 `get(b.value)`、`id(bag.items[1])`、`Box<Box<int>>` 取内层字段这类形状，单态化把表达式推断成 unknown、报 `E3023 类型参数 T 的实参类型无法确定`，而 `lumen check` 同时说 ok（check 绿 / build 红的裂缝）。现在单态化阶段按结构体字段表取回静态类型（泛型实例 `Box<int>` 与**普通结构体** `type Outer = struct inner: int end` 两条路都查得到），穿过「字段 → 字段」「字段 → 数组下标」混合形状照样填得出类型实参，四档输出一致。
+- **零参泛型构造器按标注回填**：`function st_new<T>(): Stack<T>` 这种「类型参数只出现在返回位置」的构造器，`local s: Stack<int> = st_new()` 现在能定出 `T = int`（期望类型通道贯通 `process_block → process_stat → process_exp → instantiate`）；`return` 位置同样带期望类型，`function f(): Stack<int> return st_new() end` 也能定出实例；而删掉标注写成 `local s = st_new()` 仍然**必须**报 `E3023`——不猜、不默认成 `int`。
+- **check 与 build 不再分裂（三情形口径）**：① 原型从未被调用 → 声明层 `E3023`；② 被调用且有期望类型 → 放行；③ 被调用但没有期望类型、实参也推不出 → `check` / `run` / `build` 同句 `E3023`，不再出现一个绿一个红。回归用例断言错误码与文案片段，不只看非零退出。
+- **`std/queue`：标准库第二个泛型容器（新）**：`type Queue<T> = struct items: T[], head: int, tail: int end`，导出 `qn_new` / `qn_push` / `qn_pop` / `qn_peek` / `qn_len` / `qn_empty`。`int` 与 `string` 两个实例同程序共存；写操作返回值语义要接回（`q = qn_push(q, v)`）；空队列上 `qn_pop` / `qn_peek` 先写全局错误槽再按契约返回。**如实登记：非环形实现**——弹出只把槽位写零值、不回收，缓冲长度等于生命周期内累计压入数。示例 `std/examples/queue_demo.lm` 三档输出与 `std/examples/expected/queue_demo.out` 逐字节一致；`Stack<Stack<int>>` 也这一轮补进回归（`stdlib_stack.rs`）。文档见 `docs/std.md` §2.15。
+- **运行时文案跨档统一（S41 三处）**：`shared[int]` 上的 `fetch_add("x")` 由「打印值」改成打印类型名——解释档 / fast / legacy 三档都是 `fetch_add 需要 int，实际 string`；把非闭包值当函数调用统一为 `不可调用：<类型名>`（原来是解释档 `不可调用：1`、原生档 `调用了一个不是函数的值`）；解释档 `Value::Func` 的类型名词表「函数」统一为「闭包」，与原生档 `T_FN` 口径一致，`[文件:行]` 定位保留。
+- **设计增量（`docs/design/generics.md` §10）**：四条判定收口——① 同名普通函数与泛型原型**禁止共存**，定义层报新码 `E3026`（不做调用点消歧）；② 实例名撞名拆出 `E3027`（`E3023` / `E3025` 只留推断失败与上限）；③ 类型擦除本轮**不做、下一步不排期**（会动 ABI 地基，收益未实测成瓶颈）；④ 给出 G4 分步顺序（`E3026` → `E3027` → 推断二期 → `spawn` 泛型原型）。**注意：`E3026` / `E3027` 只是设计结论，代码尚未实现，仍是下一轮的头号积压项。**
+
+下面是本机实跑（`README` 示例，四档逐字节一致：字段实参 5、嵌套字段 9、零参构造器 0）：
+
+```lm
+type Box<T> = struct value: T end
+type Stack<T> = struct items: T[], top: int end
+
+function st_new<T>(): Stack<T>
+  local items: T[] = [];
+  return Stack<T>{items = items, top = 0}
+end
+
+function get<T>(x: T): T
+  return x
+end
+
+function main(): int
+  local b = Box<int>{ value = 5 };
+  print(to_string(get(b.value)));
+
+  local bag = Box<Box<int>>{ value = Box<int>{ value = 9 } };
+  print(to_string(get(bag.value.value)));
+
+  local s: Stack<int> = st_new();
+  print(to_string(s.top));
+  return 0
+end
+```
+
+```bash
+$ lumen check r23.lm && lumen run r23.lm
+r23.lm: ok（类型检查通过）
+5
+9
+0
+$ lumen build r23.lm -o r1 && ./r1        # 默认原生后端
+5
+9
+0
+$ lumen build --legacy r23.lm -o r2 && ./r2
+5
+9
+0
+```
+
+`std/queue` 的用法（摘自上例同仓的 `std/examples/queue_demo.lm`，导入路径相对源文件）：
+
+```lm
+import "../queue.lm"
+
+local qi = qn_new(0);        -- 与 std/stack 同构：sample 只承载类型推断，函数体不读
+qi = qn_push(qi, 10);        -- 写操作返回新队列，必须接回
+qi = qn_push(qi, 20);
+print(to_string(qn_peek(qi)), to_string(qn_len(qi)));   -- 10	2
+```
+
+S41 那三处文案现在三档同一句（原生档需 `LUMEN_NO_CHECK=1` 才走到运行时分支）：
+
+```bash
+$ lumen run f1.lm        # local acc = shared[int] (0);  acc.fetch_add("x");
+lumen runtime error: fetch_add 需要 int，实际 string  [f1.lm:3]
+$ lumen run f2.lm        # local a = [1];  a[0]();
+lumen runtime error: 不可调用：int  [f2.lm:3]
+```
+
+> 已知限制（本轮如实登记）：① 期望类型通道覆盖**标注局部**（`local s: Stack<int> = …`）与**`return` 位置**，赋值右侧（`x = st_new()` 这类）还没贯通到单态化；② 跨模块 / `extern` 结构体字段表暂不参与字段推断（同模块的普通与泛型结构体都已覆盖）；③ `std/queue` 非环形，长时间持续 push / pop 时缓冲只增不减；④ 同名普通函数与泛型原型共存的现状未改（`E3026` 是设计结论，代码待下一轮）。四项都记在 `dev/BACKLOG.md`。
+
+## v0.22.0 新增了什么（历史）
 
 **推断不再闹脾气，标准库有了第一个泛型容器。**
 
@@ -78,7 +155,7 @@ s = st_push(s, 20);
 print(to_string(st_peek(s)), to_string(st_len(s)));   -- 20	2
 ```
 
-> 已知限制（本轮如实登记）：① 零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只出现在返回位置、实参侧无从推断，仍报 `E3023`——标准库用「只承载类型推断、函数体不读」的 `sample: T` 形参绕过；② 字段 / 下标表达式直接当泛型实参（`get(b.value)`）仍报 `E3023`（守卫拦下，不猜）；③ 嵌套容器 `Stack<Stack<int>>` 三档实测可用，但还没进回归用例。三项都记在 `dev/BACKLOG.md`。
+> 已知限制（v0.22.0 当时如实登记，现状态见上面的 v0.23.0 段）：① 零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只出现在返回位置、实参侧无从推断，仍报 `E3023`——标准库用「只承载类型推断、函数体不读」的 `sample: T` 形参绕过（**v0.23.0 已补标注回填**，形参保留）；② 字段 / 下标表达式直接当泛型实参（`get(b.value)`）仍报 `E3023`（**v0.23.0 已修**）；③ 嵌套容器 `Stack<Stack<int>>` 三档实测可用，但还没进回归用例（**v0.23.0 已补进 `stdlib_stack.rs`**）。
 
 ## v0.21.0 新增了什么（历史）
 

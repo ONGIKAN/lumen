@@ -1,0 +1,24 @@
+## queue demo
+int peek	10
+int len	3
+int pop peek	20
+int len after pop	2
+int pop peek	30
+int len after pop	1
+int empty	true
+int len after all pop	0
+empty int peek	0
+empty int peek err: qn_peek: 空队列
+empty int pop len	0
+empty int pop err: qn_pop: 空队列
+str peek	中文
+str len	3
+str pop peek	
+str len after pop	2
+str pop peek	alpha
+str len after pop	1
+coexist int len	0
+coexist str len	1
+str empty	false
+empty str peek	
+empty str peek err: qn_peek: 空队列

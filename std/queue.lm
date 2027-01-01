@@ -1,0 +1,78 @@
+-- std/queue.lm —— 标准库第二个泛型容器：先进先出队列（G3 泛型结构体）
+--
+-- 口径（锁死，调用方务必阅读）：
+-- 1. 容器类型：`Queue<T>` 为 G3 泛型结构体，字段顺序即 ABI，后续加字段只能追加在末尾；
+--    目前元素类型实测可实例化为 `int` 与 `string`，同一程序里两个实例共存、互不踩。
+-- 2. 值语义（务必注意）：结构体按值拷贝，数组字段共享底层缓冲，标量字段（head / tail）
+--    在被调函数里的修改**不会**回写调用方。因此所有写操作（`qn_push` / `qn_pop`）
+--    都返回更新后的队列，调用方必须重新接回：`q = qn_push(q, v)`；丢弃返回值等于
+--    本次写操作丢失。
+-- 3. 错误约定：本模块无异常、无 Result；空队列上 `qn_pop` / `qn_peek` 先写全局错误槽
+--    （`set_error`），再按契约返回（`qn_pop` 原样返回空队列，`qn_peek` 返回元素零值）；
+--    调用方用 `has_error()` / `last_error()` / `clear_error()` 读取并清除。
+-- 4. 实现形状（非环形，基线 v0.22.0 实测能力边界，未硬凑环形）：
+--    - 本实现为**非环形**：`head` 只向尾端前进，已弹出的槽位写零值后留在 `items` 里，
+--      不回收、不复用。
+--    - 代价：`items` 缓冲长度等于队列生命周期内累计压入的元素总数，而不是当前在队
+--      元素个数；长时间持续 push / pop 的场景下缓冲只增不减。需要环形复用的调用方应
+--      等待后续版本，本模块不承诺环形语义。
+-- 5. 边界与不支持的形状（基线 v0.22.0 实测，未硬凑）：
+--    - 零参构造器 `qn_new<T>(): Queue<T>`：类型参数只出现在返回位置。无期望类型的调用
+--      （`local q = qn_new()`）仍报 E3023 无法从实参推断；v0.23.0 起，标注局部
+--      （`local q: Queue<int> = qn_new()`）按注解类型回填类型参数、可用。本模块仍保留一个
+--      仅承载类型推断的形参 `sample: T`（函数体不读取），让无标注调用也能工作。
+--    - 局部变量可以写 `local qi: Queue<int> = qn_new(0)`：检查层会把泛型函数的返回
+--      类型按实参回填（`Queue<T>` → `Queue<int>`），注解与返回值口径一致。
+
+module queue
+  -- 字段顺序即 ABI：items 为元素缓冲（与队列体共享底层数组），head 为队首下标，
+  -- tail 为已压入元素总数（下一个压入槽位的下标）。当前在队长度 = tail - head。
+  type Queue<T> = struct items: T[], head: int, tail: int end
+
+  -- 新建空队列。`sample` 仅用于把 T 传给单态化（基线不支持零参泛型构造器，见模块头注释），
+  -- 函数体不读取它；返回的队列长度为 0。
+  export function qn_new<T>(sample: T): Queue<T>
+    local items: T[] = [];
+    return Queue<T>{items = items, head = 0, tail = 0}
+  end
+
+  -- 队尾压入元素 v，返回压入后的新队列；调用方必须重新接回 `q = qn_push(q, v)`。
+  export function qn_push<T>(q: Queue<T>, v: T): Queue<T>
+    push(q.items, v);
+    q.tail = q.tail + 1;
+    return q
+  end
+
+  -- 弹出队首元素：先把被弹槽位写成元素零值，再回传队首前进后的队列。
+  -- 空队列时写错误槽并原样返回。
+  export function qn_pop<T>(q: Queue<T>): Queue<T>
+    if q.head == q.tail then
+      set_error("qn_pop: 空队列");
+      return q
+    end;
+    local zero: T;
+    q.items[q.head] = zero;
+    q.head = q.head + 1;
+    return q
+  end
+
+  -- 读取队首元素（不弹出）。空队列写错误槽并返回元素零值（int 0 / string ""）。
+  export function qn_peek<T>(q: Queue<T>): T
+    if q.head == q.tail then
+      set_error("qn_peek: 空队列");
+      local zero: T;
+      return zero
+    end;
+    return q.items[q.head]
+  end
+
+  -- 队列内元素个数。
+  export function qn_len<T>(q: Queue<T>): int
+    return q.tail - q.head
+  end
+
+  -- 是否为空队列。
+  export function qn_empty<T>(q: Queue<T>): bool
+    return q.tail == q.head
+  end
+end
