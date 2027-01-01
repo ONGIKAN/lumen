@@ -1192,7 +1192,8 @@ Wave-20 就按这三处派活；S41 遗留三处（`rt.rs`+`interp.rs`+`selfhost
 - **浏览器内（无头 Chromium 146 + CDP，真页面 `index.html`）**：11 条断言全过——5 条示例 stdout 与 CLI 逐字节一致、exit 0；
   改代码再运行出现新句子；坏语法回 `main.lm:1:16: error[E2001]: 期望标识符，实际得到 关键字 end`、exit 1；
   wasm 资源确实被 fetch（`performance.getEntriesByType('resource')` 抓到 `lumen-web.wasm`，`transferSize=609919`/`decodedBody=609619`）；
-  三张截图（桌面 1440×900 结果态、移动 390×844、报错态）存 `dev/artifacts/2027-01-01-wasm/`。
+  三张截图（桌面 1440×900 结果态、移动 390×844、报错态）存 `dev/artifacts/2027-01-01-wasm/`，
+  且是对**线上真站** `https://ongikan.github.io/lumen/` 抓的（不是本地副本）。
 - **宿主零回归**：`cargo test --offline` **330 passed / 0 failed / 4 ignored**；`selfhost/bootstrap.sh` C1 == C2（195,190 字节的 C，
   lumenc1 170,784 / lumenc2 177,392）；`FAST=1 ./verify.sh` 解释档 **21/21** + 编译档 **21/21**；`bench/fastcmp.sh` 一致 **56** / 跳过 **7** / 问题 **0**；
   `bench/guard.sh` 九内核全在 25% 容差内（`struct` +18.0% CV 17.07%、`arr` +13.1% CV 12.75%、`sieve` +9.5%、`float` −37.5%、`matmul` −17.5%，
