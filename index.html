@@ -3045,9 +3045,12 @@ var playExit = document.getElementById("playExit");
 var playOff = document.getElementById("playOff");
 
 /* 模块与示例清单路径：相对 index.html；两组候选同时兼容 Pages 根路径与子目录部署 */
-var PLAY_LOADER_CANDIDATES = ["assets/wasm/lumen-loader.js", "../assets/wasm/lumen-loader.js"];
-var PLAY_EXAMPLES_CANDIDATES = ["assets/wasm/examples.json", "../assets/wasm/examples.json"];
-var PLAY_WASM_URL = "assets/wasm/lumen-web.wasm"; // 与 scripts/build-wasm.sh 产物同名
+/* 路径一律带 "./" 前缀：ES module 的 import() 说明符必须形如 "./x" 或 "/x"，
+   写成 "assets/x" 会被当成裸包名、直接报 Failed to resolve module specifier；
+   而 "../x" 会从 /lumen/ 子路径逃到站点根，正好 404。两条候选都是坑，只留一条相对路径即可。 */
+var PLAY_LOADER_CANDIDATES = ["./assets/wasm/lumen-loader.js"];
+var PLAY_EXAMPLES_CANDIDATES = ["./assets/wasm/examples.json"];
+var PLAY_WASM_URL = "./assets/wasm/lumen-web.wasm"; // 与 scripts/build-wasm.sh 产物同名
 
 /* P3 未产出 examples.json 时的内建兜底示例（结构同 examples.json：id/title/blurb/source） */
 var PLAY_FALLBACK_EXAMPLES = [
