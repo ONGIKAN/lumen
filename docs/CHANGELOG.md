@@ -40,6 +40,15 @@
 - **CI**：新增 `wasm` job（装 `wasm32-unknown-unknown`、`OFFLINE=0` 构建、`node scripts/wasm-smoke.mjs`、
   站点资源在位检查）。原生两 job 不变。
 
+### 修掉的线上缺陷（只有真站点会暴露）
+
+`index.html` 原先把 loader / 清单 / wasm 三条路径写成 `"assets/…"` 与 `"../assets/…"` 两条候选。
+本地静态服务器把站点放在**根目录**，`"../assets/…"` 恰好命中同一目录，所以本机 11/11 全过；
+但 ES module 的 `import()` 说明符必须是 `./x` 或 `/x`，`"assets/x"` 会被当成裸包名报
+`Failed to resolve module specifier`，而它逃到站点根后 `"../assets/x"` 又 404——
+线上 Pages 的 `/lumen/` 子路径下 wasm 永远不就绪。已改成单一 `"./assets/…"` 候选，
+并用 `./scripts/wasm-browser-check.sh --url https://ongikan.github.io/lumen/` 对**线上真站**复跑 11/11。
+
 ### 实测
 
 - `assets/wasm/lumen-web.wasm` **609,619 字节**（约 595 KiB），release 直出未过 `wasm-opt`；导入表为空。

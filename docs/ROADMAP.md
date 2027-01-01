@@ -1200,6 +1200,19 @@ Wave-20 就按这三处派活；S41 遗留三处（`rt.rs`+`interp.rs`+`selfhost
 - **浏览器内能力桩**：`read_file` / `time_ms` / `env` / `run` / `exec` / `sys_pid` / `sys_setenv` / `cpu_count` / `exit` / `net_connect` / `gui_open`
   逐个探针均返回 `lumen runtime error: 浏览器内不可用（桶）：…`，exit 1，无 trap；`get_args()` 返回 0 项（浏览器内确实没有命令行参数）。
 
+### 上线后才暴露的缺陷：`import()` 的说明符规则
+
+`PLAY_LOADER_CANDIDATES` 原来写 `["assets/wasm/lumen-loader.js", "../assets/wasm/lumen-loader.js"]`。
+本机静态服务器把仓库根当站点根，`"../assets/…"` 与 `"assets/…"` 落到同一个目录，所以本地 11/11 全过、
+CI 的 node 冒烟（走 `wasmBuffer`）也全过；但线上 Pages 的页面在 `/lumen/` 子路径下：
+`import("assets/x")` 被浏览器当成**裸包名**直接抛 `Failed to resolve module specifier`，
+`"../assets/x"` 又从 `/lumen/` 逃到站点根、404 —— 真站上 wasm 根本加载不到。
+改成单一 `"./assets/wasm/lumen-loader.js"`（清单与 wasm 地址同口径）后，用
+`./scripts/wasm-browser-check.sh --url https://ongikan.github.io/lumen/` 对线上真站复跑 **11/11**
+（`transferSize=196402`、`decodedBody=609619`，浏览器 negotiated 压缩后实际传输约 192 KB）。
+**教训：本地 server 的根路径恰好等于站点根，会掩盖子路径部署的一切相对路径问题；
+验收脚本必须支持 `--url` 打线上。**
+
 ### 已知限制（下一轮入口）
 
 - **浏览器内文件名固定 `main.lm`**：CLI 用真实路径，这是唯一约定差异，写进 loader 契约。
