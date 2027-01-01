@@ -1,17 +1,20 @@
 [package]
 name = "lumen"
-version = "0.23.0"
+version = "0.24.0"
 edition = "2021"
 
 [lib]
 name = "lumen"
 path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "lumen"
 path = "src/main.rs"
 
-[dependencies]
+# cranelift JIT 链只在原生目标编译；wasm32-unknown-unknown 没有 codegen backend，
+# 对应模块在 lib.rs 里用 wasm_stub.rs 桩替换。不引入 wasm-bindgen / wasm-pack。
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cranelift-jit = "0.115"
 cranelift-module = "0.115"
 cranelift-codegen = "0.115"

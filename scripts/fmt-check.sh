@@ -60,6 +60,7 @@ SCOPE_GLOBS=(
   'std/*.lm'
   'examples/*.lm'
   'apps/*.lm'
+  'web/examples/*.lm'
 )
 
 # 逐文件检查。按 ORG 红线：`set -o pipefail` 下不用 `... | grep -q` 收前端可能早退的

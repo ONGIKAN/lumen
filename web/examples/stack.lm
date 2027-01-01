@@ -1,0 +1,55 @@
+-- 泛型栈 Stack<T>：后进先出；定义摘自 std/stack.lm（内联，以便浏览器无文件系统环境运行）
+type Stack<T> = struct items: T[], top: int end
+
+function st_new<T>(sample: T): Stack<T>
+  local items: T[] = [];
+  return Stack<T>{items = items, top = 0}
+end
+
+function st_push<T>(s: Stack<T>, v: T): Stack<T>
+  push(s.items, v);
+  s.top = s.top + 1;
+  return s
+end
+
+function st_pop<T>(s: Stack<T>): Stack<T>
+  if s.top == 0 then
+    return s
+  end;
+  local zero: T;
+  s.items[s.top - 1] = zero;
+  s.top = s.top - 1;
+  return s
+end
+
+function st_peek<T>(s: Stack<T>): T
+  if s.top == 0 then
+    local zero: T;
+    return zero
+  end;
+  return s.items[s.top - 1]
+end
+
+function st_len<T>(s: Stack<T>): int
+  return s.top
+end
+
+function main(): int
+  local si = st_new(0);
+  si = st_push(si, 10);
+  si = st_push(si, 20);
+  si = st_push(si, 30);
+  print("int peek", to_string(st_peek(si)));
+  print("int len", to_string(st_len(si)));
+  si = st_pop(si);
+  print("int pop peek", to_string(st_peek(si)));
+
+  local ss = st_new("");
+  ss = st_push(ss, "中文");
+  ss = st_push(ss, "alpha");
+  print("str peek", st_peek(ss));
+  print("str len", to_string(st_len(ss)));
+  print("coexist int len", to_string(st_len(si)));
+  print("coexist str len", to_string(st_len(ss)));
+  return 0
+end

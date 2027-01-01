@@ -578,6 +578,70 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
   padding:4px 10px;font-family:var(--mono);font-size:11.5px;color:var(--ink-2);background:var(--paper);
 }
 
+/* ---------- 在线试用（playground） ---------- */
+.play-card{
+  background:var(--paper);border:1px solid var(--line);border-radius:16px;
+  padding:24px;box-shadow:0 24px 50px -44px rgba(23,18,15,.55);
+}
+.play-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.play-chip{
+  font:inherit;font-size:13.5px;font-weight:600;cursor:pointer;
+  background:var(--paper);color:var(--mute);border:1px solid var(--line-2);
+  border-radius:999px;padding:7px 14px;
+}
+.play-chip:hover{color:var(--ink);background:var(--paper-2);border-color:var(--ink)}
+.play-chip.on,.play-chip[aria-pressed="true"]{
+  background:var(--red-soft);color:var(--red-deep);border-color:var(--red-line);
+}
+.play-blurb{font-size:13.5px;color:var(--mute);margin:0 0 16px;min-height:1.4em}
+.play-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.play-field label{display:block;font-size:13px;font-weight:600;color:var(--ink-2);margin-bottom:8px}
+.play-source{
+  width:100%;min-height:280px;resize:vertical;
+  font-family:var(--mono);font-size:13.5px;line-height:1.75;color:var(--ink);
+  background:var(--paper-2);border:1px solid var(--line-2);border-radius:10px;
+  padding:14px 15px;tab-size:2;white-space:pre;overflow:auto;
+}
+.play-source:focus{background:var(--paper)}
+.play-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:14px}
+.play-run{
+  display:inline-flex;align-items:center;gap:8px;font:inherit;font-size:14.5px;font-weight:600;
+  border-radius:10px;padding:10px 20px;cursor:pointer;border:1px solid transparent;
+  background:var(--red);color:#fff;
+}
+.play-run:hover{background:var(--red-lit)}
+.play-run:disabled{opacity:.6;cursor:not-allowed;transform:none}
+.play-run[aria-busy="true"]{opacity:.7}
+.play-hint{font-size:12.8px;color:var(--mute);font-family:var(--mono)}
+.play-hint kbd{font-family:var(--mono);font-size:11px;border:1px solid var(--line);border-radius:5px;padding:0 5px;color:var(--ink-2)}
+.play-output{display:flex;flex-direction:column;gap:14px;min-width:0}
+.out-block{border:1px solid var(--line-2);border-radius:12px;overflow:hidden}
+.out-head{
+  display:flex;align-items:center;gap:10px;padding:8px 13px;
+  font-family:var(--mono);font-size:11.5px;color:var(--mute);border-bottom:1px solid var(--line);
+  background:var(--paper-2);
+}
+.out-head .out-title{font-weight:600;color:var(--ink-2)}
+.out-badge{margin-left:auto;font-family:var(--mono);font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 10px}
+.out-badge.ok{background:#eef6f0;color:#0f6b34}
+.out-badge.err{background:var(--red-soft);color:var(--red-deep)}
+.out-pre{
+  margin:0;padding:13px 15px;font-family:var(--mono);font-size:13px;line-height:1.75;
+  white-space:pre-wrap;overflow-wrap:break-word;word-break:break-word;min-height:64px;
+}
+.out-stdout .out-pre{background:#14100f;color:#e8ddd6}
+.out-stdout .out-pre .out-placeholder{color:#a2938c}
+.out-stderr{border-color:var(--red-line)}
+.out-stderr .out-head{background:var(--red-soft);border-bottom-color:var(--red-line)}
+.out-stderr .out-head .out-title{color:var(--red-deep)}
+.out-stderr .out-pre{background:var(--red-soft);color:var(--red-deep)}
+.play-off{
+  display:flex;gap:10px;align-items:flex-start;border:1px solid var(--red-line);
+  background:var(--red-soft);border-radius:12px;padding:12px 15px;
+  font-size:13.5px;color:var(--red-deep);line-height:1.6;
+}
+.play-off[hidden]{display:none}
+
 /* ---------- 响应式 ---------- */
 @media (max-width:960px){
   .trio,.pgrid{grid-template-columns:1fr 1fr}
@@ -611,6 +675,15 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
   /* 表格与代码块只在容器内横向滚动，不撑破单列布局 */
   .tblscroll,.code pre,.term pre{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .code,.term,.tblwrap{max-width:100%}
+  /* 在线试用：编辑器与输出上下堆叠，按钮全宽，字号不小于 14px */
+  .play-card{padding:16px}
+  .play-source{min-height:220px;font-size:14px}
+  .play-bar{flex-direction:column;align-items:stretch;gap:10px}
+  .play-run{width:100%;justify-content:center}
+  .out-pre{font-size:14px}
+}
+@media (max-width:960px){
+  .play-grid{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -629,15 +702,16 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
         <svg width="15" height="15" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 7v15h10" stroke="#fff" stroke-width="3.4" fill="none" stroke-linecap="square"/></svg>
       </span>
       <span>Lumen</span>
-      <span class="nav-ver">v0.23.0</span>
+      <span class="nav-ver">v0.24.0</span>
     </a>
     <button class="burger" id="burger" aria-label="打开菜单" aria-expanded="false" aria-controls="navlinks">☰</button>
     <nav class="nav-links" id="navlinks" aria-label="主导航">
       <a href="#why">特性</a>
-      <a href="#v0230">v0.23.0</a>
+      <a href="#v0240">v0.24.0</a>
       <a href="#perf">性能</a>
       <a href="#scale">规模</a>
       <a href="#start">上手</a>
+      <a href="#play">试用</a>
       <a href="#limits">边界</a>
       <button class="search-btn" id="searchBtn" type="button" aria-label="打开站内搜索" aria-expanded="false" aria-controls="searchOverlay">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -656,7 +730,7 @@ footer{background:var(--paper-2);color:var(--mute);padding:56px 0 40px;border-to
 <!-- ===== 首屏 ===== -->
 <section class="hero" id="top">
   <div class="wrap hero-in">
-    <span class="eyebrow"><span class="pulse"></span>v0.23.0 · 自举通过 · MITNC-1.0</span>
+    <span class="eyebrow"><span class="pulse"></span>v0.24.0 · 自举通过 · MITNC-1.0</span>
     <h1>一门为<em>大型工程</em>而生的语言</h1>
     <p class="hero-sub">
       Lumen 自己编译自己。Rust 写的编译器把源码变成原生可执行文件，同一份源码也能交给内置 JIT 直接跑——
@@ -1250,6 +1324,60 @@ FAST=1 ./verify.sh</pre>
           <span class="ok">中文文本渲染正常</span>
         </div>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===== v0.24.0 新增 ===== -->
+<section class="sec release" id="v0240">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">v0.24.0</span>
+      <h2>浏览器里也能跑：解释器编成 wasm，官网即开即用</h2>
+      <p>这一版把解释档整条管线——词法、语法、<code>spawn</code> 窄检查、单态化、实例化后类型检查、树遍历解释——编成 <code>wasm32-unknown-unknown</code>，用裸 C ABI 暴露出去，挂在官网这块页面里。同一份源码，命令行 <code>lumen run</code> 与浏览器内执行的结果一致；<code>assets/wasm/</code> 里就一个 <code>.wasm</code> 加一个 loader，没有 wasm-bindgen、没有 wasm-pack，编译依赖零新增。</p>
+    </div>
+
+    <div class="mock-wrap">
+      <div class="mock-note">
+        <h3>剥离面有多大：两处门控、一个桩模块</h3>
+        <p>解释档本身一行没改语义。要挪开的只有 JIT：<code>cranelift</code> 五个 crate 按 <code>cfg(not(target_arch = "wasm32"))</code> 门控，<code>lib.rs</code> 在 wasm 下把 <code>jit</code> / <code>jit_rt</code> 换成桩（<code>Jit::get()</code> 恒 <code>None</code>），再补一个 <code>clock()</code> 的空实现补上链接缺口。</p>
+        <ul>
+          <li>产物 <b>609,619 字节</b>（约 595 KiB），release 直出，未上 <code>wasm-opt</code>；导入表为空，不跟宿主交换任何东西。</li>
+          <li>宿主能力一律明确失败：<code>fs</code> / <code>net</code> / <code>gui</code> / <code>time</code> / <code>process</code> 五类原语在浏览器里报 <code>浏览器内不可用（…）：xxx 只能在本机 lumen run 下使用</code>，不静默返回空串、不落成 wasm 陷阱。</li>
+          <li>报错照实显示：语法错、<code>E3023</code> 泛型推断失败、运行时错误都按 CLI 同一套文案回给页面，退出码一是 1、一是返回值的低 8 位。</li>
+        </ul>
+      </div>
+      <div class="code">
+        <div class="code-h"><span class="path">assets/wasm/lumen-loader.js</span><button class="copy" aria-label="复制这段代码" title="复制">复制</button></div>
+        <pre><span class="c">// 页面上就这么用：懒加载、跑一段、拿回三件套</span>
+<span class="k">import</span> { createLumen } <span class="k">from</span> <span class="s">"./assets/wasm/lumen-loader.js"</span>;
+
+<span class="k">const</span> lumen = <span class="k">await</span> <span class="f">createLumen</span>({ wasmUrl: <span class="s">"assets/wasm/lumen-web.wasm"</span> });
+<span class="k">const</span> r = lumen.<span class="f">run</span>(<span class="s">'function main(): int\n  print("hello, lumen");\n  return 0\nend'</span>);
+<span class="c">// r === { stdout: "hello, lumen\n", stderr: "", exit: 0 }</span></pre>
+      </div>
+    </div>
+
+    <div class="code" style="margin-top:18px">
+      <div class="code-h"><span class="path">浏览器内实跑（v0.24.0，无头 Chromium 抓的真输出）</span></div>
+      <pre><span class="c">$</span> 点「入门速览」示例 → 运行
+hello, lumen
+43
+3
+1
+hi!
+1
+2
+3
+<span class="c">exit 0</span>
+<span class="c">$</span> 把源码改成 function main( end 再运行
+main.lm:1:16: error[E2001]: 期望标识符，实际得到 关键字 `end`
+<span class="c">exit 1</span></pre>
+    </div>
+
+    <div class="mock-note" style="margin-top:18px">
+      <h3>为什么不做第二个编译器</h3>
+      <p>官网跑的和命令行跑的是<b>同一份解释器源码</b>，只换了编译目标。四档一致性靠的不是「再写一遍逻辑」，而是根本只有一套逻辑：<code>scripts/build-wasm.sh</code> 一条命令出产物，<code>scripts/wasm-browser-check.sh</code> 起无头浏览器，把每个内置示例的输出与 <code>lumen run</code> 的 stdout 逐字节比对，不一致就非零退出。</p>
     </div>
   </div>
 </section>
@@ -2223,6 +2351,42 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
   </div>
 </section>
 
+<!-- ===== 在线试用 ===== -->
+<section class="sec" id="play">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="kicker">在线试用</span>
+      <h2>不想装工具链？直接在浏览器里跑一段</h2>
+      <p>编辑器内置了几个 Lumen 示例，可以改代码、点运行，由浏览器内的 wasm 解释器执行；若当前环境未加载 wasm，编辑器仍可查看与修改示例代码。文件、网络、GUI、时钟和进程类原语在浏览器里一律明说「浏览器内不可用」——不静默返回空值；浏览器里也没有命令行参数（<code>get_args()</code> 为空）。</p>
+    </div>
+    <div class="play-card">
+      <div class="play-chips" id="playChips" role="group" aria-label="内置示例"></div>
+      <p class="play-blurb" id="playBlurb"></p>
+      <div class="play-grid">
+        <div class="play-field">
+          <label for="playSource">示例代码</label>
+          <textarea id="playSource" class="play-source" spellcheck="false" autocomplete="off" aria-label="Lumen 源码编辑器，可直接修改"></textarea>
+        </div>
+        <div class="play-output">
+          <div class="play-off" id="playOff" hidden></div>
+          <div class="out-block out-stdout">
+            <div class="out-head"><span class="out-title">标准输出</span><span class="out-badge" id="playExit" hidden></span></div>
+            <pre class="out-pre" id="playStdout"><span class="out-placeholder">（无输出）</span></pre>
+          </div>
+          <div class="out-block out-stderr" id="playStderrBox" hidden>
+            <div class="out-head"><span class="out-title">错误</span></div>
+            <pre class="out-pre" id="playStderr"></pre>
+          </div>
+        </div>
+      </div>
+      <div class="play-bar">
+        <button type="button" class="play-run" id="playRun" aria-label="运行 Lumen 程序" aria-busy="false">▶ 运行</button>
+        <span class="play-hint">快捷键 <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Enter</kbd> 运行 · Tab 插入缩进</span>
+      </div>
+    </div>
+  </div>
+</section>
+
 <!-- ===== 代码地图 ===== -->
 <section class="sec">
   <div class="wrap">
@@ -2324,7 +2488,7 @@ lumen build --verbose   <span class="c"># 看增量命中</span></pre>
       </div>
     </div>
     <div class="fbottom">
-      <span>© 2026 ONGIKAN · Lumen v0.23.0</span>
+      <span>© 2026 ONGIKAN · Lumen v0.24.0</span>
       <span>页面里的每一个数字都来自仓库内的实测记录</span>
     </div>
   </div>
@@ -2642,6 +2806,7 @@ var spyMap = [
   {id:"perf",  href:"#perf"},
   {id:"scale", href:"#scale"},
   {id:"start", href:"#start"},
+  {id:"play",  href:"#play"},
   {id:"limits",href:"#limits"}
 ];
 var navAnchors = {};
@@ -2867,6 +3032,219 @@ document.addEventListener("keydown", function(e){
   if (editing) return;
   if (e.key === "/" && searchOverlay.hidden){ e.preventDefault(); openSearch(); }
 });
+
+/* ============ 在线试用：浏览器内跑 Lumen ============ */
+var playSource = document.getElementById("playSource");
+var playChips = document.getElementById("playChips");
+var playBlurb = document.getElementById("playBlurb");
+var playRun = document.getElementById("playRun");
+var playStdout = document.getElementById("playStdout");
+var playStderr = document.getElementById("playStderr");
+var playStderrBox = document.getElementById("playStderrBox");
+var playExit = document.getElementById("playExit");
+var playOff = document.getElementById("playOff");
+
+/* 模块与示例清单路径：相对 index.html；两组候选同时兼容 Pages 根路径与子目录部署 */
+var PLAY_LOADER_CANDIDATES = ["assets/wasm/lumen-loader.js", "../assets/wasm/lumen-loader.js"];
+var PLAY_EXAMPLES_CANDIDATES = ["assets/wasm/examples.json", "../assets/wasm/examples.json"];
+var PLAY_WASM_URL = "assets/wasm/lumen-web.wasm"; // 与 scripts/build-wasm.sh 产物同名
+
+/* P3 未产出 examples.json 时的内建兜底示例（结构同 examples.json：id/title/blurb/source） */
+var PLAY_FALLBACK_EXAMPLES = [
+  {
+    id: "hello",
+    title: "你好世界",
+    blurb: "print、加法、数组与 for 循环",
+    source: "function main(): int\n  local x: int = 42;\n  local arr: int[] = [1, 2, 3];\n  print(\"hello, lumen\");\n  print(x + 1);\n  print(#arr);\n  for i = 0, #arr - 1 do\n    print(arr[i])\n  end;\n  return 0\nend"
+  },
+  {
+    id: "fib",
+    title: "递归斐波那契",
+    blurb: "递归调用 + 区间循环",
+    source: "function fib(n: int): int\n  if n < 2 then\n    return n\n  end;\n  return fib(n - 1) + fib(n - 2)\nend\n\nfunction main(): int\n  for i = 0, 10 do\n    print(fib(i))\n  end;\n  return 0\nend"
+  },
+  {
+    id: "strings",
+    title: "字符串",
+    blurb: "拼接、切片、查找与字符码",
+    source: "function main(): int\n  local s = \"hello, world\";\n  print(#s);\n  print(substr(s, 0, 5));\n  print(substr(s, 7, 12));\n  print(find(s, \"world\"));\n  print(\"n=\" .. 7 .. \", f=\" .. 1.25);\n  print(ord(\"A\"));\n  print(chr(66));\n  return 0\nend"
+  },
+  {
+    id: "structs",
+    title: "结构体值语义",
+    blurb: "结构体是副本，改副本不影响原值",
+    source: "type Point = struct x: int, y: int end\n\nfunction main(): int\n  local p: Point = Point{x = 1, y = 2};\n  local q = p;\n  q.x = 100;\n  print(p.x);\n  print(q.x);\n  return 0\nend"
+  }
+];
+
+var playExamples = PLAY_FALLBACK_EXAMPLES.slice();
+var playActiveId = null;
+var playRunning = false;
+var playClient = null;
+var playClientFailed = false;
+
+function playRenderChips(){
+  playChips.innerHTML = "";
+  playExamples.forEach(function(ex){
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "play-chip" + (ex.id === playActiveId ? " on" : "");
+    b.setAttribute("aria-pressed", ex.id === playActiveId ? "true" : "false");
+    /* 供无头验收脚本按 id 定位示例 chip（也方便外部自动化） */
+    b.setAttribute("data-example-id", ex.id);
+    b.textContent = ex.title;
+    b.addEventListener("click", function(){ playSelectExample(ex.id); });
+    playChips.appendChild(b);
+  });
+}
+
+function playSelectExample(id){
+  var ex = null;
+  for (var i=0;i<playExamples.length;i++){ if (playExamples[i].id === id){ ex = playExamples[i]; break; } }
+  if (!ex) return;
+  playActiveId = ex.id;
+  playSource.value = ex.source;
+  playBlurb.textContent = ex.blurb || "";
+  playRenderChips();
+}
+
+function playPlaceholder(el){
+  el.innerHTML = "";
+  var ph = document.createElement("span");
+  ph.className = "out-placeholder";
+  ph.textContent = "（无输出）";
+  el.appendChild(ph);
+}
+
+function playClearOutput(){
+  playPlaceholder(playStdout);
+  playStderr.textContent = "";
+  playStderrBox.hidden = true;
+  playExit.hidden = true;
+  playExit.textContent = "";
+  playExit.className = "out-badge";
+}
+
+function playShowOff(msg){
+  playOff.hidden = false;
+  playOff.textContent = msg;
+}
+
+async function playLoadClient(){
+  if (playClient) return playClient;
+  if (playClientFailed) throw new Error("wasm 运行环境不可用");
+  var lastErr = null;
+  for (var i=0;i<PLAY_LOADER_CANDIDATES.length;i++){
+    try{
+      var mod = await import(PLAY_LOADER_CANDIDATES[i]);
+      if (mod && typeof mod.createLumen === "function"){
+        playClient = await mod.createLumen({wasmUrl: PLAY_WASM_URL});
+        /* 就绪标志：无头验收脚本据此判断 wasm 已可运行 */
+        window.lumenWasmReady = true;
+        return playClient;
+      }
+      lastErr = new Error("loader 模块未导出 createLumen");
+    }catch(err){ lastErr = err; }
+  }
+  playClientFailed = true;
+  throw lastErr || new Error("loader 加载失败");
+}
+
+function playRenderResult(res){
+  var stdout = (res && res.stdout != null) ? String(res.stdout) : "";
+  var stderr = (res && res.stderr != null) ? String(res.stderr) : "";
+  var exit = (res && res.exit != null) ? Number(res.exit) : 0;
+  /* 最近一次运行结果：无头验收脚本直接读这个对象，避免解析 DOM 文本 */
+  window.lumenLastRun = { stdout: stdout, stderr: stderr, exit: exit };
+  if (stdout.trim() === ""){
+    playPlaceholder(playStdout);
+  }else{
+    playStdout.textContent = stdout;
+  }
+  if (stderr.trim() !== ""){
+    playStderr.textContent = stderr;
+    playStderrBox.hidden = false;
+  }else{
+    playStderr.textContent = "";
+    playStderrBox.hidden = true;
+  }
+  playExit.hidden = false;
+  playExit.textContent = "exit " + exit;
+  playExit.className = "out-badge " + (exit === 0 ? "ok" : "err");
+}
+
+async function playRunProgram(){
+  if (playRunning) return;
+  playRunning = true;
+  playRun.disabled = true;
+  playRun.setAttribute("aria-busy","true");
+  playRun.textContent = "运行中…";
+  playOff.hidden = true;
+  playClearOutput();
+  try{
+    var client = await playLoadClient();
+    var res = client.run(playSource.value);
+    playRenderResult(res);
+  }catch(err){
+    var msg = (err && err.message) ? err.message : String(err);
+    playRenderResult({stdout:"", stderr:"在线运行不可用：wasm 加载或执行失败（" + msg + "）。编辑器仍可查看与修改示例代码。", exit:1});
+    playShowOff("在线运行不可用：wasm 尚未就绪或加载失败。编辑器仍可查看与修改示例代码；加载成功后此处会显示标准输出、错误与退出码。");
+  }finally{
+    playRunning = false;
+    playRun.disabled = false;
+    playRun.setAttribute("aria-busy","false");
+    playRun.textContent = "▶ 运行";
+  }
+}
+
+async function playLoadExamples(){
+  for (var i=0;i<PLAY_EXAMPLES_CANDIDATES.length;i++){
+    try{
+      var r = await fetch(PLAY_EXAMPLES_CANDIDATES[i]);
+      if (!r.ok) continue;
+      var data = await r.json();
+      if (Array.isArray(data) && data.length){
+        playExamples = data;
+        if (playExamples.some(function(x){return x.id === playActiveId;})){
+          playSelectExample(playActiveId);
+        }else{
+          playSelectExample(playExamples[0].id);
+        }
+        return true;
+      }
+    }catch(e){ /* 继续下一个候选 */ }
+  }
+  return false;
+}
+
+function initPlayground(){
+  playRenderChips();
+  playSelectExample(playExamples[0].id);
+  playRun.addEventListener("click", playRunProgram);
+  playSource.addEventListener("keydown", function(e){
+    if (e.key === "Tab"){
+      e.preventDefault();
+      var ta = e.target;
+      var s = ta.selectionStart, en = ta.selectionEnd;
+      ta.value = ta.value.slice(0, s) + "  " + ta.value.slice(en);
+      ta.selectionStart = ta.selectionEnd = s + 2;
+    }else if ((e.ctrlKey || e.metaKey) && e.key === "Enter"){
+      e.preventDefault();
+      playRunProgram();
+    }
+  });
+  playLoadExamples();
+  /* 预热 wasm：进页面就把解释器实例化好，第一次点「运行」不用等加载 */
+  playLoadClient().then(function(){
+    playOff.hidden = true;
+    playRun.textContent = "▶ 运行";
+  }).catch(function(err){
+    var msg = (err && err.message) ? err.message : String(err);
+    playShowOff("在线运行不可用：wasm 实例化失败（" + msg + "）。编辑器仍可查看与修改示例代码；换用支持 WebAssembly 的浏览器或检查 assets/wasm/ 是否随站点一起发布。");
+  });
+}
+
+initPlayground();
 
 // 初始化
 buildSearchIndex();

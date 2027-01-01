@@ -118,3 +118,43 @@ jobs:
       - name: cargo build --release（编译冒烟，不跑测试）
         working-directory: lumen
         run: cargo build --release
+
+  wasm:
+    name: wasm32 构建冒烟（浏览器内解释器 + 示例逐字节比对）
+    runs-on: ubuntu-latest
+    # 说明：这一 job 守住「官网在线试用」那条链——把解释档编成 wasm32-unknown-unknown，
+    # 再用 node 直连裸 C ABI 跑内置示例，与 web/examples/expected.json 逐字节比对。
+    # 不跑浏览器（无头 chromium 的完整验收见 scripts/wasm-browser-check.sh，本机跑）。
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 安装 stable Rust + wasm32 目标
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: 缓存 cargo 注册表与 wasm 构建产物
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            wasmtgt
+          key: ${{ runner.os }}-wasm-${{ hashFiles('lumen/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-wasm-
+
+      - name: 构建 wasm 产物（scripts/build-wasm.sh）
+        run: OFFLINE=0 ./scripts/build-wasm.sh
+
+      - name: node 直连 ABI 冒烟（示例输出逐字节比对）
+        run: node scripts/wasm-smoke.mjs
+
+      - name: 站点资源在位（index.html 里的在线试用块与产物互相对得上）
+        run: |
+          test -f assets/wasm/lumen-web.wasm
+          test -f assets/wasm/lumen-loader.js
+          test -f assets/wasm/examples.json
+          grep -q 'id="play"' index.html
+          grep -q 'assets/wasm/lumen-web.wasm' index.html

@@ -59,6 +59,15 @@
 | 新：`std/stack` | **已合并**。标准库第一个泛型容器 `Stack<T>`：`st_new/push/pop/peek/len/empty`，`Stack<int>` 与 `Stack<string>` 同程序共存，三档与黄金输出逐字节一致；空栈写错误槽 | `lumen/tests/stdlib_stack.rs`；`std/examples/expected/stack_demo.out`；`docs/std.md` §2.14 |
 | 新（发现） | **泛型实参仍是「字面量才行」**：字段 / 下标表达式直传泛型函数（`get(b.value)`）报 `E3023`；零参泛型构造器 `st_new<T>(): Stack<T>` 的 `T` 只在返回位置、无从推断（`E3023`）；嵌套容器 `Stack<Stack<int>>` 三档实测可用但**未进回归** | 复核实测（见 `dev/reviews/2026-12-31-wave19.md`）；三条都进下方排队 |
 
+## 已结案（Wave 21 收盘，2027-01-01，v0.24.0，加开轮）
+
+| # | 结论 | 证据 |
+|---|---|---|
+| WASM-1 | **已交付**：官网在线试用（解释档编 wasm32 走裸 C ABI）。剥离面 = cranelift 按 target 门控 + `jit`/`jit_rt` 桩 + `clock()` 空实现，解释器语义零改动；新增构建依赖 0 | 产物 609,619 字节、导入表为空；`scripts/wasm-smoke.mjs` 5 示例逐字节 + 3 桶桩全过；`scripts/wasm-browser-check.sh` 11/11（真 index.html，无头 Chromium）；截图 `dev/artifacts/2027-01-01-wasm/` |
+| WASM-2 | **补漏（P1 遗留）**：宿主/进程类原语原来不在桩里——`sys_pid`/`sys_setenv`/`exit` 会 panic 成 `unreachable`，`env`/`sys_cwd`/`sys_hostname`/`cpu_count` 静默返回空串/1 | 新增 `process` 桶（`interp.rs::wasm_capability_bucket`），逐个探针改为 `浏览器内不可用（process）：…` + exit 1；`wasm-smoke.mjs` 固化三桶断言 |
+| WASM-3 | **遗留**：`exit()` 无法在浏览器里终止解释器（已明确报错并提示改用 `return`）；wasm 不展开 `import`（示例内联 `std/stack` 定义）；`wasm-opt` 未上（595 KB 带 name/producers 段）；loader streaming 回退只在浏览器验证，node 侧只走 `wasmBuffer` | `docs/ROADMAP.md` v0.24.0「已知限制」 |
+| WASM-4 | **遗留（下一轮候选）**：给解释器加跨层「提前退出码」通道，让 `exit(n)` 在浏览器里也成立；把 `wasm-opt` 体积压缩做成「可装 + 不给 CI 加依赖」再上 | 同上报 |
+
 ## 已结案（Wave 20 收盘，2027-01-01，v0.23.0）
 
 | # | 结论 | 证据 |

@@ -1,0 +1,7 @@
+{
+  "hello": "hello, lumen\n43\n3\n1\nhi!\n1\n2\n3\n",
+  "strings": "12\n104\nhello\n7\n-1\n65\nB\n3.5\nn=7, f=1.25, b=true\n123\n0\neq ok\nlt ok\n",
+  "structs": "Point {x = 1, y = 2}\n1\n1\n100\n9801\n1\nseg\n2\nseg\n3\n",
+  "control": "25\n4\n22\n3\n-3\n1\n-1\nzero\n",
+  "stack": "int peek\t30\nint len\t3\nint pop peek\t20\nstr peek\talpha\nstr len\t2\ncoexist int len\t2\ncoexist str len\t2\n"
+}

@@ -1,7 +1,7 @@
-# Lumen v0.23.0
+# Lumen v0.24.0
 
 [![License: MITNC-1.0](https://img.shields.io/badge/license-MITNC--1.0-b31b0f)](LICENSE)
-[![Version](https://img.shields.io/badge/version-v0.23.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
+[![Version](https://img.shields.io/badge/version-v0.24.0-17120f)](https://github.com/ONGIKAN/lumen/releases)
 [![CI](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/ONGIKAN/lumen/actions/workflows/ci.yml)
 [![Website](https://img.shields.io/badge/website-ongikan.github.io%2Flumen-b31b0f)](https://ongikan.github.io/lumen/)
 
@@ -9,7 +9,37 @@
 
 自举的小语言编译器：Rust 写的编译器 + 用 Lumen 自己写的编译器（`selfhost/`），C 后端生成原生可执行文件。
 
-这个版本把泛型实参推断补到二期，并让「检查」与「编译」不再各说一套：字段访问、结构体字段里的数组下标可以直接当泛型实参传出去，零参泛型构造器在有标注的地方能定出类型参数，`lumen check` 与 `run` / `build` 对同一段代码口径一致；标准库收下第二个泛型容器 `std/queue`；`fetch_add` 类型不符、把非闭包值当闭包调用、闭包类型名三处运行时文案在解释档与两个原生档统一成逐字节相同；设计文档同时把下一轮口径锁死（同名普通函数与泛型原型不许共存，定义层报新码 `E3026`）。
+这个版本把解释器搬进了浏览器：解释档整条管线编成 `wasm32-unknown-unknown`，官网首页就能改代码、点运行、看到 stdout / 错误与退出码，跑的和命令行是同一份解释器源码。上一轮把泛型实参推断补到二期，并让「检查」与「编译」不再各说一套：字段访问、结构体字段里的数组下标可以直接当泛型实参传出去，零参泛型构造器在有标注的地方能定出类型参数，`lumen check` 与 `run` / `build` 对同一段代码口径一致；标准库收下第二个泛型容器 `std/queue`；`fetch_add` 类型不符、把非闭包值当闭包调用、闭包类型名三处运行时文案在解释档与两个原生档统一成逐字节相同；设计文档同时把下一轮口径锁死（同名普通函数与泛型原型不许共存，定义层报新码 `E3026`）。
+
+## v0.24.0 新增了什么
+
+**官网能在线跑 Lumen：解释档编成 wasm，浏览器里改代码就能执行。**
+
+- **wasm 运行时（裸 C ABI，零新增构建依赖）**：解释档整条管线——词法、语法、`spawn` 窄检查、单态化、实例化后类型检查、树遍历解释——编成 `wasm32-unknown-unknown`，导出 `lumen_alloc` / `lumen_dealloc` / `lumen_run` / `lumen_result_ptr` / `lumen_version_{ptr,len}`，结果 JSON 固定 `{"stdout","stderr","exit"}`。**不引 wasm-bindgen、不引 wasm-pack、不需要 `wasm-opt` 或 `clang`**。
+- **剥离面只有 JIT**：`cranelift` 五个 crate 按 `cfg(not(target_arch = "wasm32"))` 门控，`lib.rs` 在 wasm 下把 `jit` / `jit_rt` 换成桩（`Jit::get()` 恒 `None`、`build()` 恒 `None`），链接期补一个 `clock()` 空实现。**解释器语义一行没改**。
+- **宿主能力明确失败，不静默**：`fs` / `net` / `gui` / `time` / `process` 五类原语在浏览器里报 `浏览器内不可用（<桶>）：<原语> 只能在本机 lumen run 下使用`。`process` 桶是实测补的：`sys_pid` / `sys_setenv` / `exit` 在 wasm 上原本会 panic 成 `unreachable`，`env` / `sys_cwd` / `sys_hostname` 原本静默返回空串。
+- **官网「在线试用」块**：5 个内置示例一键切换、可改代码再运行，输出区显示 stdout、stderr（红底）与退出码徽章；wasm 进页面即预热；loader / wasm / 清单任一失败走降级横幅，编辑器仍可读可改、不白屏；移动端上下堆叠、按钮全宽；导航加「试用」锚点，站内搜索自动收录。
+- **两条 wasm 闸门**：`scripts/wasm-smoke.mjs`（node 直连 C ABI，示例 stdout 与 `web/examples/expected.json` 逐字节比对 + 报错路径 + 三桶桩，进 CI）与 `scripts/wasm-browser-check.sh`（无头 Chromium + CDP，11 条断言 + 三张截图，本机跑）。
+- **体积**：`assets/wasm/lumen-web.wasm` **609,619 字节**（约 595 KiB），导入表为空。
+
+本机实跑（无头 Chromium 抓的真输出，示例「入门速览」）：
+
+```
+$ 点「入门速览」示例 → 运行
+hello, lumen
+43
+3
+1
+hi!
+1
+2
+3
+exit 0
+
+$ 把源码改成 function main( end 再运行
+main.lm:1:16: error[E2001]: 期望标识符，实际得到 关键字 `end`
+exit 1
+```
 
 ## v0.23.0 新增了什么
 

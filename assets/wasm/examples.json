@@ -1,0 +1,32 @@
+[
+  {
+    "id": "hello",
+    "title": "入门速览",
+    "blurb": "变量、算术、数组、映射、字符串拼接与遍历，一个程序看完语言基本面。",
+    "source": "-- 第一个 Lumen 程序：变量、算术、数组、映射、字符串拼接与遍历\nfunction add(a: int, b: int): int\n  return a + b\nend\n\nfunction main(): int\n  local x: int = 42;\n  local s = \"hi\" .. \"!\";\n  local arr: int[] = [1, 2, 3];\n  local m: map[string, int] = {a = 1, b = 2};\n  print(\"hello, lumen\");\n  print(add(x, 1));\n  print(#arr);\n  print(m[\"a\"]);\n  print(s);\n  for i = 0, #arr - 1 do\n    print(arr[i])\n  end;\n  return 0\nend\n"
+  },
+  {
+    "id": "strings",
+    "title": "字符串",
+    "blurb": "长度、下标、子串、查找、字符编码与拼接转换等字符串内建函数。",
+    "source": "-- 字符串：不可变、按字节、内建函数\nfunction main(): int\n  local s = \"hello, world\";\n  print(#s);\n  print(s[0]);\n  print(substr(s, 0, 5));\n  print(find(s, \"world\"));\n  print(find(s, \"lumen\"));\n  print(ord(\"A\"));\n  print(chr(66));\n  print(to_string(3.5));\n  print(\"n=\" .. 7 .. \", f=\" .. 1.25 .. \", b=\" .. true);\n  print(parse_int(\"123\"));\n  print(parse_int(\"abc\"));\n  if s == \"hello, world\" then\n    print(\"eq ok\")\n  end;\n  if \"abc\" < \"abd\" then\n    print(\"lt ok\")\n  end;\n  return 0\nend\n"
+  },
+  {
+    "id": "structs",
+    "title": "结构体",
+    "blurb": "结构体值语义拷贝、嵌套字段与共享数组缓冲。",
+    "source": "-- 结构体：值语义 vs 引用语义\ntype Point = struct x: int, y: int end\ntype Line = struct a: Point, name: string, tags: int[] end\n\nfunction dist2(p: Point, q: Point): int\n  local dx = p.x - q.x;\n  local dy = p.y - q.y;\n  return dx * dx + dy * dy\nend\n\nfunction main(): int\n  local p: Point = Point{x = 1, y = 2};\n  print(p);\n  print(p.x);\n\n  -- 值语义：q 是副本，改 q 不影响 p\n  local q = p;\n  q.x = 100;\n  print(p.x);\n  print(q.x);\n  print(dist2(p, q));\n\n  -- 嵌套结构体 + 数组字段（数组是引用，共享缓冲）\n  local l: Line = Line{a = p, name = \"seg\", tags = [1, 2]};\n  print(l.a.x);\n  print(l.name);\n  print(#l.tags);\n  local m = l;\n  m.name = \"copy\";\n  print(l.name);\n  push(m.tags, 3);\n  print(#l.tags);\n  return 0\nend\n"
+  },
+  {
+    "id": "control",
+    "title": "控制流",
+    "blurb": "for/while、break/continue、降序循环与 if/elseif 分支。",
+    "source": "-- 控制流：for / while / break / continue / 分支与整除取模\nfunction main(): int\n  -- continue 跳到步进\n  local s: int = 0;\n  for i = 1, 10 do\n    if i % 2 == 0 then\n      continue\n    end;\n    s = s + i\n  end;\n  print(s);  -- 1+3+5+7+9 = 25\n\n  -- break\n  local k: int = 0;\n  while true do\n    k = k + 1;\n    if k == 4 then\n      break\n    end\n  end;\n  print(k);\n\n  -- 降序 for\n  local acc: int = 0;\n  for i = 10, 1, -3 do\n    acc = acc + i\n  end;\n  print(acc);  -- 10+7+4+1 = 22\n\n  -- 整除 / 取模（截断）\n  print(7 / 2);\n  print(-7 / 2);\n  print(7 % 3);\n  print(-7 % 3);\n\n  -- 嵌套 if/elseif\n  local n: int = 0;\n  if n < 0 then\n    print(\"neg\")\n  elseif n == 0 then\n    print(\"zero\")\n  else\n    print(\"pos\")\n  end;\n  return 0\nend\n"
+  },
+  {
+    "id": "stack",
+    "title": "泛型栈",
+    "blurb": "泛型结构体 Stack<T>，int 与 string 两个实例同程序共存。",
+    "source": "-- 泛型栈 Stack<T>：后进先出；定义摘自 std/stack.lm（内联，以便浏览器无文件系统环境运行）\ntype Stack<T> = struct items: T[], top: int end\n\nfunction st_new<T>(sample: T): Stack<T>\n  local items: T[] = [];\n  return Stack<T>{items = items, top = 0}\nend\n\nfunction st_push<T>(s: Stack<T>, v: T): Stack<T>\n  push(s.items, v);\n  s.top = s.top + 1;\n  return s\nend\n\nfunction st_pop<T>(s: Stack<T>): Stack<T>\n  if s.top == 0 then\n    return s\n  end;\n  local zero: T;\n  s.items[s.top - 1] = zero;\n  s.top = s.top - 1;\n  return s\nend\n\nfunction st_peek<T>(s: Stack<T>): T\n  if s.top == 0 then\n    local zero: T;\n    return zero\n  end;\n  return s.items[s.top - 1]\nend\n\nfunction st_len<T>(s: Stack<T>): int\n  return s.top\nend\n\nfunction main(): int\n  local si = st_new(0);\n  si = st_push(si, 10);\n  si = st_push(si, 20);\n  si = st_push(si, 30);\n  print(\"int peek\", to_string(st_peek(si)));\n  print(\"int len\", to_string(st_len(si)));\n  si = st_pop(si);\n  print(\"int pop peek\", to_string(st_peek(si)));\n\n  local ss = st_new(\"\");\n  ss = st_push(ss, \"中文\");\n  ss = st_push(ss, \"alpha\");\n  print(\"str peek\", st_peek(ss));\n  print(\"str len\", to_string(st_len(ss)));\n  print(\"coexist int len\", to_string(st_len(si)));\n  print(\"coexist str len\", to_string(st_len(ss)));\n  return 0\nend\n"
+  }
+]

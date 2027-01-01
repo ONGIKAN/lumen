@@ -7,8 +7,16 @@ pub mod codegen;
 pub mod error;
 pub mod fmt;
 pub mod interp;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod jit;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod jit_rt;
+#[cfg(target_arch = "wasm32")]
+#[path = "wasm_stub.rs"]
+pub mod jit;
+// wasm 桩只编译一份：jit_rt 直接重导出 jit 桩，避免桩文件双绑定产生重复符号。
+#[cfg(target_arch = "wasm32")]
+pub use jit as jit_rt;
 pub mod lexer;
 pub mod loader;
 pub mod lsp;
@@ -33,3 +41,7 @@ pub use parser::parse_program;
 /// `main.rs`，导致 `lumen version` 一直报 0.7.0（Wave-7 审查发现）。现在只认 Cargo 元数据，
 /// `lumen/tests/version.rs` 会核对 `lumen version` 的输出与之一致。
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// 浏览器（wasm32-unknown-unknown）侧裸 C ABI 入口，仅在 wasm 目标编译。
+#[cfg(target_arch = "wasm32")]
+pub mod web;

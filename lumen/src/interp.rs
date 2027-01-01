@@ -80,6 +80,41 @@ fn classify_io_errno(e: &std::io::Error) -> i64 {
     }
 }
 
+/// wasm32 侧能力分类：把依赖宿主操作系统的内建原语归到 fs / net / gui / time / process
+/// 五个不可用桶；返回 None 表示纯语言内原语，浏览器内照常执行。
+///
+/// `process` 桶是必须的：`run`/`exec`/`sys_pid`/`sys_setenv`/`exit` 在 wasm32 上会 panic
+/// 成 `unreachable` 陷阱（整次运行直接断开、无文案），`env`/`sys_cwd`/`sys_hostname`/`cpu_count`
+/// 则静默返回空串或 1——两者都违背「不许静默、不许无提示失败」，故统一改走明确报错。
+#[cfg(target_arch = "wasm32")]
+fn wasm_capability_bucket(name: &str) -> Option<&'static str> {
+    if name.starts_with("net_") {
+        return Some("net");
+    }
+    if name.starts_with("gui_") {
+        return Some("gui");
+    }
+    match name {
+        "time_ms" | "sys_sleep_ms" | "sys_mono_ms" | "sys_timefmt" | "clock" => Some("time"),
+        "read_file"
+        | "write_file"
+        | "read_file_ok"
+        | "append_file_ok"
+        | "write_file_ok"
+        | "file_exists"
+        | "sys_mkdir"
+        | "sys_remove"
+        | "sys_rename"
+        | "sys_list"
+        | "sys_is_dir"
+        | "sys_size"
+        | "sys_mtime_ms" => Some("fs"),
+        "run" | "exec" | "env" | "sys_setenv" | "sys_cwd" | "sys_hostname" | "sys_pid"
+        | "cpu_count" | "exit" => Some("process"),
+        _ => None,
+    }
+}
+
 enum Flow {
     Normal,
     Break,
@@ -373,6 +408,20 @@ impl<'a> Interp<'a> {
                 v => rterr!("extern {} 的第 {} 个实参期望数值，实际 {}", e.name, i + 1, val_kind(v)),
             }
         };
+        // wasm（浏览器）侧：extern 里依赖宿主 OS 的原语同样不许静默。
+        // 典型是 `clock()`——桩实现恒返回 0（宿主是毫秒级 tick），拿去做差值计时会得到
+        // 「永远 0 秒」，比报错更危险；故与内建原语同走能力桶。
+        #[cfg(target_arch = "wasm32")]
+        if let Some(bucket) = wasm_capability_bucket(e.name.as_str()) {
+            return Err(RtError {
+                msg: format!(
+                    "浏览器内不可用（{}）：extern {} 只能在本机 lumen run / build 下使用",
+                    bucket, e.name
+                ),
+                short: None,
+                loc: None,
+            });
+        }
         let n = e.name.as_str();
         // 一元数学函数
         let one: Option<fn(f64) -> f64> = match n {
@@ -1254,6 +1303,26 @@ impl<'a> Interp<'a> {
     // ---------- 内建函数 ----------
 
     fn call_builtin(&mut self, name: &str, args: Vec<Value>) -> RResult<Value> {
+        // wasm（浏览器）侧：fs / net / gui / time / process 类宿主能力一律不可用，
+        // 明确报错，不静默返回空值 / 零值、也不落到 wasm 陷阱。仅在 wasm32 目标编译，
+        // 原生路径零影响。
+        #[cfg(target_arch = "wasm32")]
+        if let Some(bucket) = wasm_capability_bucket(name) {
+            let msg = if name == "exit" {
+                "浏览器内不可用（process）：exit 无法在浏览器里终止解释器，请改用 return 返回退出码"
+                    .to_string()
+            } else {
+                format!(
+                    "浏览器内不可用（{}）：{} 只能在本机 lumen run 下使用",
+                    bucket, name
+                )
+            };
+            return Err(RtError {
+                msg,
+                short: None,
+                loc: None,
+            });
+        }
         match name {
             "print" => {
                 let mut buf = self.out.borrow_mut();

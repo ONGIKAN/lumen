@@ -1132,3 +1132,80 @@ Wave-20 就按这三处派活；S41 遗留三处（`rt.rs`+`interp.rs`+`selfhost
 - **期望类型通道二期**：只剩**赋值右侧**（`x = st_new()`）没接上；`return` 位置本轮已通。
 - **环形队列 + 跨模块字段表**：`std/queue` 非环形代价已登记；跨模块 / `extern` 结构体的字段表还没进推断查表。
 - **P1-D1 级小口径**：调试打印仍出实例名；`checker.rs:1518` 的 `E3005「f 不是函数」` 与本轮 S41 静态口径不统一。
+
+---
+
+## 实施记录（v0.24.0，Wave-21 加开轮）：官网在线跑 Lumen——解释档编成 wasm
+
+**这一轮不走「新语言特性」线，用户提的是发布面需求**：官网（GitHub Pages）要能在浏览器里真跑 Lumen 程序，
+先把编译器/解释器编成 WASM，内置几个示例。已确认「路线 A 优先、B 兜底」，A 的定义是把**解释档**（而不是 C 后端 + clang）
+编到 `wasm32-unknown-unknown`，裸 C ABI 暴露 `run(source) -> {stdout, stderr, exit}`。
+
+### 路线裁定：走 A，且不引任何 wasm 工具链依赖
+
+剥离可行性在开工前做过 spike（`.work/w21spike`），实测三步：
+
+1. 直接 `cargo build --lib --target wasm32-unknown-unknown` 死在 `cranelift-codegen` 的 build.rs：
+   `error when identifying target: "no supported isa found for arch wasm32"`。
+2. 把 `cranelift-{jit,module,codegen,frontend,native}` 五项挪进
+   `[target.'cfg(not(target_arch = "wasm32"))'.dependencies]` 后，只剩 `jit` / `jit_rt` 的 11 个 `unresolved import cranelift_*`。
+3. 用 `#[cfg]` 把 `pub mod jit; pub mod jit_rt;` 在 wasm 下换成 `#[path = "wasm_stub.rs"]` 桩 →
+   **lib 干净编过（7.23 s）**；加 `crate-type = ["cdylib","rlib"]` 与 `web.rs` 后，链接期只剩一个未定义符号
+   `rust-lld: undefined symbol: clock`（`interp.rs` 的 `extern "C" fn clock()`；`localtime_r` / `strftime` 声明在 `#[cfg(unix)]` 下，wasm 不参与）。
+
+结论：**A 完全可行，剥离面 = 「cranelift 按 target 门控」+「jit/jit_rt 两模块桩」+「clock 桩」，语法/检查/单态化/解释器零改动**；
+新增构建依赖 **0**（不引 wasm-bindgen、wasm-pack、wasm-opt、clang）。B 路线（云端 Lumen → C → clang wasm，只能跑预编译示例）
+未启用，也不需要 apt 装 clang。
+
+### 三个工作包（文件零交集）+ 一支复核
+
+| 包 | 归属文件 | 要点 |
+|---|---|---|
+| P1 | `lumen/Cargo.toml`、`src/lib.rs`、新增 `src/wasm_stub.rs`、`src/web.rs`、`scripts/build-wasm.sh`、`assets/wasm/lumen-loader.js` | 构建链 + C ABI + loader；四档文案口径逐条对齐 `main.rs` 的 `run` 分支 |
+| P2 | 只改 `index.html` | `#play` 试用块（示例 chip、编辑器、stdout/stderr/退出码、降级横幅、移动端堆叠、搜索收录） |
+| P3 | 新增 `web/examples/*.lm`、`web/examples/expected.json`、`assets/wasm/examples.json`、`scripts/wasm-browser-check.sh` | 5 条真实示例（取自 `examples/`）+ 无头浏览器验收脚本 |
+
+总管兼 SYS/UI 的合并态收口（这些是三个包各自看不到的接缝，全部当场修并复验）：
+
+- **P2 猜错的 wasm 产物名**（`assets/wasm/lumen.wasm` vs 实际 `lumen-web.wasm`）→ 改 `PLAY_WASM_URL` 一处，页面才真的 fetch 到产物。
+- **P3 的验收契约与 P2 的 DOM 不一致** → 页面侧补 `data-example-id`（chip）、`window.lumenWasmReady`、`window.lumenLastRun`，
+  脚本侧把四个选择器对齐真实 id（`playSource` / `playRun` / `playStdout` / `playStderr`）。
+- **wasm 预热**：原文只在首次点「运行」时才实例化，验收断言「进页面就绪」因此失败；改为 `initPlayground` 里后台 `playLoadClient()`，
+  失败才亮降级横幅——顺带让首次点运行不用等加载。
+- **P3 断言 2 的自伤**：原写法把 `print("在线试改")` 追加在 `end` 之后（顶层语句），必然编不过；改成插在最后一个 `return` 之前，才真正验证「改代码再运行」。
+- **截图不含试用块**：原 `shot()` 只截当前视口（页面还在 hero），加 `scrollIntoView` 后才拿到「chip + 编辑器 + 输出区」的证据图。
+- **`process` 桶（实测补的漏项）**：原实现只桩 `fs`/`net`/`gui`/`time`，实测 `sys_pid`、`sys_setenv`、`exit` 会 panic 成 `unreachable`
+  （整次运行无声断开），`env`、`sys_cwd`、`sys_hostname`、`cpu_count` 静默返回空串/1。补第五桶后全部改成明确报错；`exit` 单独给
+  「请改用 return 返回退出码」的提示。
+- **`scripts/build-wasm.sh`**：`CARGO_TARGET_DIR` 尊重外部值（CI / 验收可指到别处）；新增 `OFFLINE=0` 供 CI 首次联网拉 crates。
+- **`extern clock()` 漏桩（复核 P2-1）**：`clock()` 是 time 类原语，但只在 `wasm_stub.rs` 里给了个恒返回 0 的桩、
+  未进 time 桶——`extern fn clock(): int` 的程序在浏览器里会拿到 0 而宿主是毫秒级 tick，差值计时永远为 0。
+  已在 `call_extern` 入口补同一道能力桶拦截，并把 `clock` 加进 `time` 桶；`wasm-smoke.mjs` 固化这条断言。
+- **`scripts/wasm-smoke.mjs`（新）**：node 直连 C ABI 的轻量闸门（示例逐字节 + 报错路径 + 三桶桩），不依赖浏览器，进 CI。
+- **`scripts/fmt-check.sh` 作用域加 `web/examples/*.lm`**：示例也是手写 `.lm`，不该落在格式化闸门外。
+- **CI 新增 `wasm` job**：装 `wasm32-unknown-unknown` → `OFFLINE=0 ./scripts/build-wasm.sh` → `node scripts/wasm-smoke.mjs`
+  → 站点资源在位检查（`assets/wasm/*` 三件 + `index.html` 里 `id="play"` 与产物名）。
+
+### 实测数字
+
+- **wasm 体积**：609,619 字节（约 595 KiB）。导入表为空（`WebAssembly.Module.imports` 为空列表），不跟宿主交换任何东西。
+- **浏览器内（无头 Chromium 146 + CDP，真页面 `index.html`）**：11 条断言全过——5 条示例 stdout 与 CLI 逐字节一致、exit 0；
+  改代码再运行出现新句子；坏语法回 `main.lm:1:16: error[E2001]: 期望标识符，实际得到 关键字 end`、exit 1；
+  wasm 资源确实被 fetch（`performance.getEntriesByType('resource')` 抓到 `lumen-web.wasm`，`transferSize=609919`/`decodedBody=609619`）；
+  三张截图（桌面 1440×900 结果态、移动 390×844、报错态）存 `dev/artifacts/2027-01-01-wasm/`。
+- **宿主零回归**：`cargo test --offline` **330 passed / 0 failed / 4 ignored**；`selfhost/bootstrap.sh` C1 == C2（195,190 字节的 C，
+  lumenc1 170,784 / lumenc2 177,392）；`FAST=1 ./verify.sh` 解释档 **21/21** + 编译档 **21/21**；`bench/fastcmp.sh` 一致 **56** / 跳过 **7** / 问题 **0**；
+  `bench/guard.sh` 九内核全在 25% 容差内（`struct` +18.0% CV 17.07%、`arr` +13.1% CV 12.75%、`sieve` +9.5%、`float` −37.5%、`matmul` −17.5%，
+  其余 ≤1%，与「本轮只动 wasm 侧门控、原生路径零改动」一致）。
+- **浏览器内能力桩**：`read_file` / `time_ms` / `env` / `run` / `exec` / `sys_pid` / `sys_setenv` / `cpu_count` / `exit` / `net_connect` / `gui_open`
+  逐个探针均返回 `lumen runtime error: 浏览器内不可用（桶）：…`，exit 1，无 trap；`get_args()` 返回 0 项（浏览器内确实没有命令行参数）。
+
+### 已知限制（下一轮入口）
+
+- **浏览器内文件名固定 `main.lm`**：CLI 用真实路径，这是唯一约定差异，写进 loader 契约。
+- **`exit()` 无法在浏览器里终止解释器**：明确报错并提示改用 `return`；若要真支持，得给解释器加跨层「提前退出码」通道。
+- **wasm 不做 `import` 展开**：示例把 `std/stack` 定义内联进单文件，绕开浏览器无文件系统。
+- **loader 的 streaming 回退**：浏览器里跑过 `instantiateStreaming` → `fetch + instantiate` 回退；node 侧只用了 `wasmBuffer` 路径。
+- **`wasm-opt` 未上**：595 KB 里仍带 name/producers 段；若要压缩体积得先证明可装且不给 CI 加依赖。
+- **移动端页面级横向溢出**：390 视口下 `documentElement.scrollWidth` 854 是基线既有问题（其它版块长代码块），本轮未加剧，
+  试用块自身 `scrollWidth` 零溢出。
